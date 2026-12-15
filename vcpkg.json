@@ -5,6 +5,7 @@
   "description": "Simulation-first engine for space and sci-fi environments",
   "dependencies": [
     "glm",
+    "sdl3",
     "doctest"
   ]
 }

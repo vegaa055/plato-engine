@@ -1,5 +1,6 @@
 find_package(Threads REQUIRED)
 
+# --- plato::core --------------------------------------------------------------
 add_executable(plato_core_tests
     main.cpp
     core/test_arena.cpp
@@ -18,5 +19,17 @@ add_executable(plato_core_tests
 target_include_directories(plato_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(plato_core_tests PRIVATE plato::core doctest::doctest Threads::Threads)
 plato_set_compile_options(plato_core_tests)
-
 add_test(NAME plato_core_tests COMMAND plato_core_tests)
+
+# --- plato::platform ----------------------------------------------------------
+# Links SDL3 directly as well: the tests push synthetic SDL events.
+add_executable(plato_platform_tests
+    main.cpp
+    platform/test_actions.cpp
+    platform/test_input.cpp
+    platform/test_platform.cpp
+)
+target_include_directories(plato_platform_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(plato_platform_tests PRIVATE plato::platform SDL3::SDL3 doctest::doctest)
+plato_set_compile_options(plato_platform_tests)
+add_test(NAME plato_platform_tests COMMAND plato_platform_tests)

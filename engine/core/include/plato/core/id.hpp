@@ -1,9 +1,10 @@
 // Identifiers.
 //
-// AssetId: a 64-bit hash of a readable asset name ("body.earth"). Stable across
-//          runs and platforms, and computable at compile time ("body.earth"_id).
-// Uuid:    a random 128-bit ID (RFC 9562 version 4) for things created at runtime
-//          or in the editor that need a persistent identity (entities in a saved world).
+// NamedId<Tag>: a 64-bit hash of a readable name. Stable across runs and platforms,
+//               and computable at compile time. The Tag keeps kinds of IDs apart.
+// AssetId:      NamedId for assets ("body.earth"_id).
+// Uuid:         a random 128-bit ID (RFC 9562 version 4) for things created at runtime
+//               or in the editor that need a persistent identity (entities in a saved world).
 #pragma once
 
 #include <plato/core/result.hpp>
@@ -28,14 +29,15 @@ namespace plato {
     return hash;
 }
 
-class AssetId {
+template <class Tag>
+class NamedId {
 public:
-    constexpr AssetId() noexcept = default;
-    constexpr explicit AssetId(std::string_view name) noexcept
+    constexpr NamedId() noexcept = default;
+    constexpr explicit NamedId(std::string_view name) noexcept
         : value_(hash_fnv1a_64(name)) {}
 
-    [[nodiscard]] static constexpr AssetId from_value(u64 value) noexcept {
-        AssetId id;
+    [[nodiscard]] static constexpr NamedId from_value(u64 value) noexcept {
+        NamedId id;
         id.value_ = value;
         return id;
     }
@@ -43,11 +45,14 @@ public:
     [[nodiscard]] constexpr u64 value() const noexcept { return value_; }
     [[nodiscard]] constexpr bool is_valid() const noexcept { return value_ != 0; }
 
-    constexpr auto operator<=>(const AssetId&) const noexcept = default;
+    constexpr auto operator<=>(const NamedId&) const noexcept = default;
 
 private:
     u64 value_ = 0;
 };
+
+struct AssetIdTag {};
+using AssetId = NamedId<AssetIdTag>;
 
 class Uuid {
 public:
@@ -90,9 +95,9 @@ consteval AssetId operator""_id(const char* text, std::size_t length) {
 } // namespace literals
 } // namespace plato
 
-template <>
-struct std::hash<plato::AssetId> {
-    std::size_t operator()(const plato::AssetId& id) const noexcept {
+template <class Tag>
+struct std::hash<plato::NamedId<Tag>> {
+    std::size_t operator()(const plato::NamedId<Tag>& id) const noexcept {
         return id.value(); // already a well-mixed 64-bit hash
     }
 };
@@ -108,10 +113,10 @@ struct std::hash<plato::Uuid> {
     }
 };
 
-template <>
-struct std::formatter<plato::AssetId> {
+template <class Tag>
+struct std::formatter<plato::NamedId<Tag>> {
     constexpr auto parse(std::format_parse_context& ctx) { return ctx.begin(); }
-    auto format(const plato::AssetId& id, std::format_context& ctx) const {
+    auto format(const plato::NamedId<Tag>& id, std::format_context& ctx) const {
         return std::format_to(ctx.out(), "{:#018x}", id.value());
     }
 };

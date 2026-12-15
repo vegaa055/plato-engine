@@ -26,6 +26,23 @@ FetchContent_Declare(glm
 )
 FetchContent_MakeAvailable(glm)
 
+# --- SDL3: windows, input, OS events ---------------------------------------
+# Built as a static library, so apps don't need an SDL DLL next to them.
+set(SDL_SHARED        OFF CACHE BOOL "" FORCE)
+set(SDL_STATIC        ON  CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY  OFF CACHE BOOL "" FORCE)
+set(SDL_TESTS         OFF CACHE BOOL "" FORCE)
+set(SDL_EXAMPLES      OFF CACHE BOOL "" FORCE)
+set(SDL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
+FetchContent_Declare(SDL3
+    GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+    GIT_TAG        release-3.4.22
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    FIND_PACKAGE_ARGS CONFIG
+)
+FetchContent_MakeAvailable(SDL3)
+
 # --- doctest: unit tests ----------------------------------------------------
 if(PLATO_BUILD_TESTS)
     set(DOCTEST_WITH_TESTS  OFF CACHE BOOL "" FORCE)

@@ -12,8 +12,13 @@ physics at the core, with rendering as an observer of the simulation.
 ## Building
 
 Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 18+ or MSVC 17.10+).
-Dependencies are downloaded automatically on first configure. If `VCPKG_ROOT` is set,
-you can use the `vcpkg-*` presets instead.
+Dependencies (GLM, SDL3, doctest) are downloaded automatically on first configure, which takes
+a few minutes because SDL3 is built from source. If `VCPKG_ROOT` is set, you can use the
+`vcpkg-*` presets instead.
+
+On Linux, SDL needs the usual windowing development packages for real windows
+(`libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxkbcommon-dev
+libwayland-dev wayland-protocols libdecor-0-dev`); without them it still builds, headless.
 
 ```powershell
 cmake --preset debug
@@ -41,7 +46,8 @@ uvx --from clang-format==18.1.8 clang-format -i (Get-ChildItem engine,apps,tests
 ```
 engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O,
                allocators (arena, pool), containers (SlotMap, RingBuffer, TripleBuffer)
-apps/sandbox/  interactive test-bed
+engine/platform/  SDL3 layer: window, events, input state, input actions
+apps/sandbox/  interactive test-bed (`sandbox --frames N` exits after N frames)
 tests/         unit tests (doctest)
 docs/          architecture, roadmap, decisions
 ```
