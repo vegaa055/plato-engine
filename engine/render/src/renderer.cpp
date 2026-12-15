@@ -2,6 +2,7 @@
 #include <plato/core/time.hpp>
 #include <plato/platform/window.hpp>
 #include <plato/render/renderer.hpp>
+#include <plato/render/shader_library.hpp>
 #include <plato/rhi/deletion_queue.hpp>
 #include <plato/rhi/swapchain.hpp>
 #include <plato/rhi/timeline.hpp>
@@ -11,6 +12,8 @@
 #include <optional>
 #include <utility>
 #include <vector>
+
+#include "background_pass.hpp"
 
 namespace plato::render {
 namespace {
@@ -76,6 +79,9 @@ struct Renderer::Impl {
     std::optional<rhi::Swapchain> swapchain;
     std::optional<rhi::Timeline> timeline;
     rhi::DeletionQueue deletions;
+    std::optional<ShaderLibrary> shaders;
+    /// Empty when the background shader is missing: frames are then a plain clear.
+    std::optional<BackgroundPass> background;
     std::vector<FrameSlot> frames;
     /// One per swapchain image: presentation may hold an image's semaphore after the
     /// frame that signalled it finished, so it is reused only when that image is
@@ -101,6 +107,8 @@ struct Renderer::Impl {
         }
         device.wait_idle();
         deletions.flush();
+        background.reset();
+        shaders.reset();
         for (const VkSemaphore semaphore : render_finished) {
             vkDestroySemaphore(vk, semaphore, nullptr);
         }
@@ -119,7 +127,8 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> create_frame_slots(u32 count);
     [[nodiscard]] Result<void> create_present_semaphores();
     [[nodiscard]] Result<void> rebuild_swapchain(ivec2 pixels);
-    void record_clear(const FrameSlot& frame, u32 image_index, const vec4& color) const;
+    void reload_shaders();
+    void record(const FrameSlot& frame, u32 image_index, const FrameView& view) const;
     [[nodiscard]] Result<void> submit(FrameSlot& frame, u32 image_index);
 };
 
@@ -194,8 +203,29 @@ Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
     return create_present_semaphores();
 }
 
-void Renderer::Impl::record_clear(const FrameSlot& frame, u32 image_index,
-                                  const vec4& color) const {
+void Renderer::Impl::reload_shaders() {
+    const std::vector<std::string> changed = shaders->poll();
+    const bool shader_changed = std::ranges::contains(changed, std::string("background"));
+    const bool format_changed = background && background->format() != swapchain->format();
+    if (!background || (!shader_changed && !format_changed)) {
+        return;
+    }
+    // Frames already submitted may still be using the old pipeline.
+    if (auto rebuilt =
+            background->rebuild(swapchain->format(), deletions, timeline->last_submitted());
+        !rebuilt) {
+        ++stats.failed_shader_reloads;
+        PLATO_LOG_ERROR("Background pipeline not rebuilt; keeping the previous one: {}",
+                        rebuilt.error());
+        return;
+    }
+    if (shader_changed) {
+        ++stats.shader_reloads;
+    }
+}
+
+void Renderer::Impl::record(const FrameSlot& frame, u32 image_index, const FrameView& view) const {
+    const vec4& color = view.background_color;
     const VkCommandBuffer cmd = frame.command_buffer;
     const VkImage image = swapchain->images()[image_index];
     const VkExtent2D extent = swapchain->extent();
@@ -227,6 +257,9 @@ void Renderer::Impl::record_clear(const FrameSlot& frame, u32 image_index,
     rendering.colorAttachmentCount = 1;
     rendering.pColorAttachments = &attachment;
     vkCmdBeginRendering(cmd, &rendering);
+    if (background) {
+        background->record(cmd, extent, view);
+    }
     // Geometry goes here from Phase 1.4.
     vkCmdEndRendering(cmd);
 
@@ -309,7 +342,23 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     if (auto created = impl->create_present_semaphores(); !created) {
         return std::unexpected(created.error());
     }
-    PLATO_LOG_INFO("Renderer ready: {} frames in flight", desc.frames_in_flight);
+
+    auto shaders = ShaderLibrary::create(
+        impl->device, {.directory = desc.shader_directory, .hot_reload = desc.shader_hot_reload});
+    if (!shaders) {
+        return std::unexpected(shaders.error());
+    }
+    impl->shaders.emplace(std::move(*shaders));
+    auto background =
+        BackgroundPass::create(impl->device, *impl->shaders, impl->swapchain->format());
+    if (background) {
+        impl->background.emplace(std::move(*background));
+    } else {
+        // Not fatal: a build without the Vulkan SDK has no compiled shaders.
+        PLATO_LOG_WARN("No background ({}); frames will be a plain clear", background.error());
+    }
+    PLATO_LOG_INFO("Renderer ready: {} frames in flight, shaders from {}", desc.frames_in_flight,
+                   impl->shaders->directory().string());
     return Renderer(std::move(impl));
 }
 
@@ -319,7 +368,7 @@ Renderer::~Renderer() = default;
 Renderer::Renderer(Renderer&& other) noexcept = default;
 Renderer& Renderer::operator=(Renderer&& other) noexcept = default;
 
-Result<FrameStatus> Renderer::draw_clear(const vec4& color) {
+Result<FrameStatus> Renderer::draw(const FrameView& view) {
     Impl& r = *impl_;
     FrameSlot& frame = r.frames[r.frame_counter % r.frames.size()];
     ++r.frame_counter;
@@ -338,6 +387,7 @@ Result<FrameStatus> Renderer::draw_clear(const vec4& color) {
         return std::unexpected(completed.error());
     }
     r.deletions.collect(*completed);
+    r.reload_shaders();
 
     // 3. A minimized window has no surface to draw to: draw nothing, rebuild nothing.
     const ivec2 pixels = r.window->size_in_pixels();
@@ -370,7 +420,7 @@ Result<FrameStatus> Renderer::draw_clear(const vec4& color) {
 
     // 6. Record into this slot's pool (the GPU is done with it) and submit.
     PLATO_VK_VERIFY(vkResetCommandPool(r.device.device(), frame.command_pool, 0));
-    r.record_clear(frame, index, color);
+    r.record(frame, index, view);
     if (auto submitted = r.submit(frame, index); !submitted) {
         return std::unexpected(submitted.error());
     }
@@ -406,6 +456,8 @@ const rhi::Device& Renderer::device() const noexcept {
 RendererStats Renderer::stats() const noexcept {
     RendererStats stats = impl_->stats;
     stats.pending_deletions = impl_->deletions.size();
+    // Compile errors are counted by the library; pipeline rejections here.
+    stats.failed_shader_reloads += impl_->shaders->failed_reloads();
     return stats;
 }
 

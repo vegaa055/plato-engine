@@ -225,6 +225,12 @@ Result<void> Device::Impl::choose_physical_device(const DeviceDesc& desc) {
     features12.timelineSemaphore = VK_TRUE;
     features12.scalarBlockLayout = VK_TRUE; // C++-like struct layout in shader buffers
 
+    VkPhysicalDeviceVulkan11Features features11{};
+    features11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+    // SV_VertexID / SV_InstanceID: Slang emits them with BaseVertex/BaseInstance, which
+    // need draw parameters.
+    features11.shaderDrawParameters = VK_TRUE;
+
     VkPhysicalDeviceFeatures features10{};
     features10.samplerAnisotropy = VK_TRUE;
     features10.fillModeNonSolid = VK_TRUE; // wireframe debug views
@@ -234,6 +240,7 @@ Result<void> Device::Impl::choose_physical_device(const DeviceDesc& desc) {
                                                : vkb::PhysicalDeviceSelector(instance);
     selector.set_minimum_version(1, 3)
         .set_required_features(features10)
+        .set_required_features_11(features11)
         .set_required_features_12(features12)
         .set_required_features_13(features13)
         .require_present(surface != VK_NULL_HANDLE)

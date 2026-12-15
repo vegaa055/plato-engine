@@ -6,6 +6,7 @@ add_executable(plato_core_tests
     core/test_arena.cpp
     core/test_assert.cpp
     core/test_file.cpp
+    core/test_file_watcher.cpp
     core/test_fixed_step.cpp
     core/test_id.cpp
     core/test_log.cpp
@@ -28,10 +29,12 @@ add_executable(plato_platform_tests
     main.cpp
     platform/test_actions.cpp
     platform/test_input.cpp
+    platform/test_os.cpp
     platform/test_platform.cpp
 )
 target_include_directories(plato_platform_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(plato_platform_tests PRIVATE plato::platform SDL3::SDL3 doctest::doctest)
+target_compile_definitions(plato_platform_tests PRIVATE PLATO_CMAKE_COMMAND="${CMAKE_COMMAND}")
 plato_set_compile_options(plato_platform_tests)
 add_test(NAME plato_platform_tests COMMAND plato_platform_tests)
 
@@ -51,9 +54,33 @@ add_executable(plato_rhi_tests
     rhi/test_deletion_queue.cpp
     rhi/test_device.cpp
     rhi/test_gpu_selection.cpp
+    rhi/test_shader.cpp
     rhi/test_timeline.cpp
 )
 target_include_directories(plato_rhi_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(plato_rhi_tests PRIVATE plato::rhi doctest::doctest)
 plato_set_compile_options(plato_rhi_tests)
 add_test(NAME plato_rhi_tests COMMAND plato_rhi_tests)
+
+# Test shaders, compiled like the engine's (skipped, with the tests, without slangc).
+set(PLATO_TEST_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+plato_add_shaders(plato_test_shaders
+    SOURCES    shaders/reflect_test.slang shaders/pipeline_test.slang
+    OUTPUT_DIR ${PLATO_TEST_SHADER_DIR}
+)
+add_dependencies(plato_rhi_tests plato_test_shaders)
+target_compile_definitions(plato_rhi_tests PRIVATE PLATO_TEST_SHADER_DIR="${PLATO_TEST_SHADER_DIR}")
+
+# --- plato::render ------------------------------------------------------------
+add_executable(plato_render_tests
+    main.cpp
+    render/test_shader_library.cpp
+)
+target_include_directories(plato_render_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${PROJECT_SOURCE_DIR}/engine/render/src # internal headers under test
+)
+target_link_libraries(plato_render_tests PRIVATE plato::render doctest::doctest)
+target_compile_definitions(plato_render_tests PRIVATE PLATO_SLANGC="${PLATO_SLANGC}")
+plato_set_compile_options(plato_render_tests)
+add_test(NAME plato_render_tests COMMAND plato_render_tests)

@@ -4,6 +4,7 @@
 add_library(plato_platform
     src/actions.cpp
     src/input.cpp
+    src/os.cpp
     src/platform.cpp
     src/window.cpp
 )

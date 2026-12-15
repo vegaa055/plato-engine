@@ -1,7 +1,10 @@
-# plato::render: draws frames on top of plato::rhi. Phase 1.1: clear the screen.
+# plato::render: draws frames on top of plato::rhi: frame architecture, shader library
+# (hot reload), background starfield.
 
 add_library(plato_render
+    src/background_pass.cpp
     src/renderer.cpp
+    src/shader_library.cpp
 )
 add_library(plato::render ALIAS plato_render)
 
@@ -9,3 +12,11 @@ target_include_directories(plato_render PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inclu
 target_link_libraries(plato_render PUBLIC plato::core plato::platform plato::rhi)
 
 plato_set_compile_options(plato_render)
+
+# Engine shaders, compiled to <build>/bin/shaders/*.spv. Apps that render depend on
+# this target so the shaders are always up to date.
+plato_add_shaders(plato_render_shaders
+    SOURCES      shaders/background.slang
+    INCLUDE_DIRS shaders/lib
+)
+add_dependencies(plato_render plato_render_shaders)

@@ -1,9 +1,10 @@
 // Sandbox: the interactive test-bed.
 //
 // A tiny Newtonian "ship" (no friction: it keeps drifting) simulated at a fixed 60 Hz
-// and steered by input actions. The screen is cleared (Vulkan) to a colour that follows
-// the ship's velocity, and its numbers are in the window title. It demonstrates the
-// main-loop pattern:
+// and steered by input actions. The camera follows the ship over a procedural starfield
+// (three parallax layers and a nebula, drawn by a Slang shader); the deep-space colour
+// leans toward the ship's direction of travel, and its numbers are in the window title.
+// It demonstrates the main-loop pattern:
 //   - held inputs (thrust) are sampled once per frame into a controls value,
 //   - one-off presses (boost, reset) become commands the next tick consumes once,
 //   - render interpolates between the last two simulation states with alpha.
@@ -23,6 +24,11 @@
 //   --resize-stress                          resize, minimize and restore the window
 //                                            and toggle vsync on a schedule, to test
 //                                            swapchain rebuilds (use with --frames N)
+//   --no-hot-reload                          don't watch shader sources
+//
+// Shader hot reload: while the sandbox runs, edit engine/render/shaders/*.slang and save;
+// the starfield updates within a second. A compile error is logged and the previous
+// shader kept.
 //
 // A windowed run exits with a failure code if the validation layer reported errors.
 
@@ -72,6 +78,7 @@ struct Options {
     bool vsync = true;
     u32 frames_in_flight = 2;
     bool resize_stress = false;
+    bool hot_reload = true;
     std::string gpu;
 };
 
@@ -103,6 +110,8 @@ Options parse_options(std::span<char*> args) {
             options.gpu = args[++i];
         } else if (arg == "--resize-stress") {
             options.resize_stress = true;
+        } else if (arg == "--no-hot-reload") {
+            options.hot_reload = false;
         } else if (arg == "--frames-in-flight" && has_value) {
             const std::string_view text(args[++i]);
             if (const auto count = parse_count(text); count && *count <= 4) {
@@ -298,7 +307,11 @@ public:
         const dvec3 velocity = glm::mix(previous_.velocity, current_.velocity, frame.alpha);
 
         if (renderer_ != nullptr) {
-            const auto drawn = renderer_->draw_clear(clear_color(velocity));
+            // The camera rides with the ship, so the stars stream past as it drifts.
+            const auto drawn = renderer_->draw({.camera_position = shown,
+                                                .time = frame.loop.clock().sim_time(),
+                                                .background_color = space_color(velocity),
+                                                .nebula_tint = {0.20F, 0.08F, 0.30F, 0.5F}});
             if (!drawn) {
                 PLATO_LOG_FATAL("Rendering failed: {}", drawn.error());
                 render_failed_ = true;
@@ -329,8 +342,9 @@ public:
 
 private:
     /// Deep-space navy at rest; the faster the ship goes, the more the colour leans
-    /// toward its direction of travel (red/green from x/y). Linear RGB.
-    static vec4 clear_color(const dvec3& velocity) {
+    /// toward its direction of travel (red/green from x/y). Kept dark so the stars stand
+    /// out. Linear RGB.
+    static vec4 space_color(const dvec3& velocity) {
         const vec3 rest(0.004F, 0.006F, 0.02F);
         const f64 speed = glm::length(velocity);
         if (speed < 1e-9) {
@@ -339,8 +353,8 @@ private:
         const dvec3 direction = velocity / speed;
         const vec3 heading(static_cast<f32>(0.5 + 0.5 * direction.x),
                            static_cast<f32>(0.5 + 0.5 * direction.y), 0.6F);
-        const auto amount = static_cast<f32>(0.5 * (1.0 - std::exp(-speed / 25.0)));
-        return {glm::mix(rest, heading, amount), 1.0F};
+        const auto amount = static_cast<f32>(1.0 - std::exp(-speed / 25.0));
+        return {glm::mix(rest, heading * 0.06F, amount), 1.0F};
     }
 
     Window* window_;
@@ -403,7 +417,9 @@ int main(int argc, char** argv) {
                                  .synchronization_validation = options.sync_validation,
                                  .gpu = rhi::parse_gpu_preference(options.gpu)},
                       .vsync = options.vsync,
-                      .frames_in_flight = options.frames_in_flight});
+                      .frames_in_flight = options.frames_in_flight,
+                      .shader_directory = {},
+                      .shader_hot_reload = options.hot_reload});
         if (!created) {
             PLATO_LOG_FATAL("Could not start the renderer: {}", created.error());
             return EXIT_FAILURE;
@@ -441,6 +457,8 @@ int main(int argc, char** argv) {
                        "flight, {} deletions pending",
                        stats.frames_presented, stats.frames_skipped, stats.swapchain_rebuilds,
                        stats.frames_in_flight, stats.pending_deletions);
+        PLATO_LOG_INFO("Shader reloads: {} applied, {} rejected", stats.shader_reloads,
+                       stats.failed_shader_reloads);
         if (app.stress()) {
             app.stress()->report();
         }

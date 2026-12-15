@@ -95,6 +95,21 @@ FetchContent_Declare(VulkanMemoryAllocator
 )
 FetchContent_MakeAvailable(VulkanMemoryAllocator)
 
+# SPIRV-Reflect: reads descriptor sets, push constants and vertex inputs from
+# compiled shaders, so pipeline layouts never have to be written out by hand.
+# Built from source as a static library (C). Pinned to the same SDK version.
+set(SPIRV_REFLECT_EXECUTABLE   OFF CACHE BOOL "" FORCE)
+set(SPIRV_REFLECT_EXAMPLES     OFF CACHE BOOL "" FORCE)
+set(SPIRV_REFLECT_BUILD_TESTS  OFF CACHE BOOL "" FORCE)
+set(SPIRV_REFLECT_STATIC_LIB   ON  CACHE BOOL "" FORCE)
+FetchContent_Declare(SPIRV-Reflect
+    GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Reflect.git
+    GIT_TAG        vulkan-sdk-1.4.363.0
+    GIT_SHALLOW    TRUE
+    SYSTEM
+)
+FetchContent_MakeAvailable(SPIRV-Reflect)
+
 # --- doctest: unit tests ----------------------------------------------------
 if(PLATO_BUILD_TESTS)
     set(DOCTEST_WITH_TESTS  OFF CACHE BOOL "" FORCE)

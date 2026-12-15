@@ -1,0 +1,143 @@
+// SPIR-V reflection and pipeline creation, against shaders compiled by the build
+// (tests/shaders). Skipped when the build had no shader compiler.
+#include <plato/rhi/device.hpp>
+#include <plato/rhi/pipeline.hpp>
+#include <plato/rhi/shader.hpp>
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <optional>
+
+using namespace plato;
+using namespace plato::rhi;
+
+namespace {
+
+std::optional<std::vector<u32>> test_shader(const char* name) {
+    const std::filesystem::path file =
+        std::filesystem::path(PLATO_TEST_SHADER_DIR) / (std::string(name) + ".spv");
+    auto code = load_spirv(file);
+    if (!code) {
+        MESSAGE("Skipped: " << code.error().message << " (built without slangc?)");
+        return std::nullopt;
+    }
+    return std::move(*code);
+}
+
+} // namespace
+
+TEST_CASE("reflection reads entry points, push constants, bindings and vertex inputs") {
+    const auto code = test_shader("reflect_test");
+    if (!code) {
+        return;
+    }
+    auto reflected = reflect_spirv(*code);
+    REQUIRE(reflected.has_value());
+    const ShaderReflection& r = *reflected;
+
+    REQUIRE(r.entry_points.size() == 2);
+    REQUIRE(r.find_entry_point("vs_main") != nullptr);
+    CHECK(r.find_entry_point("vs_main")->stage == VK_SHADER_STAGE_VERTEX_BIT);
+    CHECK(r.find_entry_point(VK_SHADER_STAGE_FRAGMENT_BIT)->name == "fs_main");
+    CHECK(r.find_entry_point("main") == nullptr);
+
+    CHECK(r.push_constants.size == 96);
+    CHECK(r.push_constants.stages == (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT));
+    REQUIRE(r.push_constants.members.size() == 5);
+    CHECK(r.push_constants.members[0].name == "transform");
+    CHECK(r.push_constants.members[1].offset == 64);
+    CHECK(r.push_constants.members[2].name == "material");
+    CHECK(r.push_constants.members[2].offset == 80);
+    CHECK(r.push_constants.members[4].offset == 88);
+    CHECK(r.push_constants.members[4].size == 8);
+
+    REQUIRE(r.bindings.size() == 3); // sorted by (set, binding)
+    CHECK(r.bindings[0].name == "camera");
+    CHECK(r.bindings[0].set == 0);
+    CHECK(r.bindings[0].binding == 0);
+    CHECK(r.bindings[0].type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+    CHECK(r.bindings[0].stages == VK_SHADER_STAGE_VERTEX_BIT);
+    CHECK(r.bindings[1].binding == 1);
+    CHECK(r.bindings[1].type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+    CHECK(r.bindings[1].stages == VK_SHADER_STAGE_FRAGMENT_BIT);
+    CHECK(r.bindings[2].set == 1);
+    CHECK(r.bindings[2].type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    CHECK(r.bindings[2].count == 1);
+
+    REQUIRE(r.vertex_inputs.size() == 2); // built-ins excluded, sorted by location
+    CHECK(r.vertex_inputs[0].location == 0);
+    CHECK(r.vertex_inputs[0].format == VK_FORMAT_R32G32B32_SFLOAT);
+    CHECK(r.vertex_inputs[1].location == 1);
+    CHECK(r.vertex_inputs[1].format == VK_FORMAT_R32G32_SFLOAT);
+}
+
+TEST_CASE("a fullscreen-triangle shader has no vertex inputs") {
+    const auto code = test_shader("pipeline_test");
+    if (!code) {
+        return;
+    }
+    auto reflected = reflect_spirv(*code);
+    REQUIRE(reflected.has_value());
+    CHECK(reflected->vertex_inputs.empty()); // SV_VertexID is a built-in
+    CHECK(reflected->push_constants.size == 32);
+    REQUIRE(reflected->bindings.size() == 1);
+    CHECK(reflected->bindings[0].set == 1);
+}
+
+TEST_CASE("bad SPIR-V is rejected") {
+    const std::vector<u32> garbage = {0xDEADBEEF, 1, 2, 3};
+    CHECK_FALSE(reflect_spirv(garbage).has_value());
+    CHECK_FALSE(reflect_spirv({}).has_value());
+    CHECK(load_spirv("no/such/shader.spv").error().code == ErrorCode::NotFound);
+}
+
+TEST_CASE("pipelines get their layouts from reflection") {
+    const auto reflect_code = test_shader("reflect_test");
+    const auto pipeline_code = test_shader("pipeline_test");
+    if (!reflect_code || !pipeline_code) {
+        return;
+    }
+    auto device =
+        Device::create({.app_name = "Plato tests", .window = nullptr, .validation = true});
+    if (!device) {
+        MESSAGE("Skipped: " << device.error().message);
+        return;
+    }
+
+    auto fullscreen = ShaderModule::create(*device, *pipeline_code, "pipeline_test");
+    REQUIRE(fullscreen.has_value());
+    const ShaderStage stages[] = {{.module = &*fullscreen, .entry_point = "vs_main"},
+                                  {.module = &*fullscreen, .entry_point = "fs_main"}};
+    const VkFormat formats[] = {VK_FORMAT_B8G8R8A8_SRGB};
+    {
+        auto pipeline = GraphicsPipeline::create(
+            *device, {.name = "Test pipeline", .stages = stages, .color_formats = formats});
+        REQUIRE(pipeline.has_value());
+        CHECK(pipeline->handle() != VK_NULL_HANDLE);
+        CHECK(pipeline->set_layouts().size() == 2); // set 0 exists, empty
+        CHECK(pipeline->push_constants().size == 32);
+        CHECK(pipeline->push_constants().stages == VK_SHADER_STAGE_FRAGMENT_BIT);
+    }
+
+    {
+        // A missing entry point is an error.
+        const ShaderStage wrong[] = {{.module = &*fullscreen, .entry_point = "main"}};
+        auto pipeline = GraphicsPipeline::create(
+            *device, {.name = "Wrong", .stages = wrong, .color_formats = formats});
+        REQUIRE_FALSE(pipeline.has_value());
+        CHECK(pipeline.error().code == ErrorCode::NotFound);
+    }
+    {
+        // Vertex attributes need vertex buffers (Phase 1.4).
+        auto mesh = ShaderModule::create(*device, *reflect_code, "reflect_test");
+        REQUIRE(mesh.has_value());
+        const ShaderStage mesh_stages[] = {{.module = &*mesh, .entry_point = "vs_main"},
+                                           {.module = &*mesh, .entry_point = "fs_main"}};
+        auto pipeline = GraphicsPipeline::create(
+            *device, {.name = "Mesh", .stages = mesh_stages, .color_formats = formats});
+        REQUIRE_FALSE(pipeline.has_value());
+        CHECK(pipeline.error().code == ErrorCode::Unsupported);
+    }
+    CHECK(device->validation_counts().errors == 0);
+}

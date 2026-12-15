@@ -1,0 +1,86 @@
+// Pipelines built from shader reflection.
+//
+// The pipeline layout (descriptor set layouts and the push-constant range) comes from
+// the shaders' reflection, merged across stages. Rendering is dynamic (no render pass
+// objects); viewport and scissor are dynamic state, so a pipeline survives resizes.
+#pragma once
+
+#include <plato/core/result.hpp>
+#include <plato/core/types.hpp>
+#include <plato/rhi/shader.hpp>
+#include <plato/rhi/vulkan.hpp>
+
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace plato::rhi {
+
+class Device;
+
+/// One stage: a module and the entry point to run from it.
+struct ShaderStage {
+    const ShaderModule* module = nullptr;
+    std::string_view entry_point;
+};
+
+enum class BlendMode : u8 {
+    Opaque,   ///< Overwrite.
+    Alpha,    ///< Premultiplied alpha over.
+    Additive, ///< Add (glows, stars).
+};
+
+struct GraphicsPipelineDesc {
+    std::string_view name;
+    std::span<const ShaderStage> stages;
+    std::span<const VkFormat> color_formats;
+    VkFormat depth_format = VK_FORMAT_UNDEFINED;
+    VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkCullModeFlags cull_mode = VK_CULL_MODE_NONE;
+    BlendMode blend = BlendMode::Opaque;
+};
+
+/// A pipeline, its layout and its descriptor set layouts. Move-only; destroys them all.
+class GraphicsPipeline {
+public:
+    [[nodiscard]] static Result<GraphicsPipeline> create(const Device& device,
+                                                         const GraphicsPipelineDesc& desc);
+
+    GraphicsPipeline() = default;
+    ~GraphicsPipeline();
+    GraphicsPipeline(const GraphicsPipeline&) = delete;
+    GraphicsPipeline& operator=(const GraphicsPipeline&) = delete;
+    GraphicsPipeline(GraphicsPipeline&& other) noexcept;
+    GraphicsPipeline& operator=(GraphicsPipeline&& other) noexcept;
+
+    [[nodiscard]] VkPipeline handle() const noexcept { return pipeline_; }
+    [[nodiscard]] VkPipelineLayout layout() const noexcept { return layout_; }
+    [[nodiscard]] std::span<const VkDescriptorSetLayout> set_layouts() const noexcept {
+        return set_layouts_;
+    }
+    /// The merged push-constant block (size 0 if none).
+    [[nodiscard]] const PushConstantBlock& push_constants() const noexcept {
+        return push_constants_;
+    }
+    [[nodiscard]] explicit operator bool() const noexcept { return pipeline_ != VK_NULL_HANDLE; }
+
+    /// Push `size` bytes of constants to every stage that reads them. Asserts the size
+    /// matches the shaders' block.
+    void push(VkCommandBuffer cmd, const void* data, u32 size) const;
+
+private:
+    void destroy() noexcept;
+
+    VkDevice device_ = VK_NULL_HANDLE;
+    VkPipeline pipeline_ = VK_NULL_HANDLE;
+    VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSetLayout> set_layouts_{};
+    PushConstantBlock push_constants_{};
+};
+
+/// Merge the layouts several stages declare: bindings by (set, binding), push
+/// constants into one block. Fails if two stages disagree. Needs no GPU.
+[[nodiscard]] Result<ShaderReflection> merge_layouts(std::span<const ShaderStage> stages);
+
+} // namespace plato::rhi

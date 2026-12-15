@@ -55,12 +55,12 @@ plato-engine/
 │  ├─ voxel/      chunk storage, meshing, generation, voxel collision
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
 │  ├─ render/     render graph, passes, materials, camera, debug draw
+│  │  └─ shaders/ Slang sources (lib/ for shared modules), compiled at build time
 │  └─ ui/         Dear ImGui integration, inspectors
 ├─ apps/
 │  ├─ sandbox/    the interactive test-bed
 │  ├─ simrun/     headless CLI: runs a ScenarioDef, writes CSV/binary output
 │  └─ editor/     (later) the full editor
-├─ shaders/
 ├─ assets/        source assets (JSON defs, glTF, textures)
 ├─ tests/
 └─ docs/
@@ -237,7 +237,7 @@ FetchContent. See [decision 0001](decisions/0001-build-and-dependencies.md).
 |---|---|---|
 | Build | **CMake + presets**, **vcpkg** | Repeatable builds on Windows and Linux |
 | Vulkan setup | **volk**, **vk-bootstrap**, **VulkanMemoryAllocator (VMA)** | Function loading, less instance/device boilerplate, sane GPU memory |
-| Shaders | **Slang** (or GLSL via **shaderc**) + **SPIRV-Reflect** | Modern shading language, modules, reflection for descriptor layouts |
+| Shaders | **Slang** + **SPIRV-Reflect** | Modern shading language, modules, reflection for descriptor layouts (ADR 0004) |
 | ECS | **EnTT** (alternative: flecs) | Fast sparse-set ECS. Its views keep systems as plain functions |
 | Serialization | **glaze** (JSON + binary) | Compile-time reflection of aggregates means almost no boilerplate |
 | Tools UI | **Dear ImGui** (docking), **ImGuizmo**, **ImPlot** | Debug UI, gizmos, live plots of energy drift and orbits |
@@ -248,7 +248,7 @@ FetchContent. See [decision 0001](decisions/0001-build-and-dependencies.md).
 | Meshes | **fastgltf**, **meshoptimizer** | glTF import, index/vertex optimization, meshlets |
 | Textures | **stb_image**, **KTX-Software** (BasisU) | Load source images, ship compressed GPU textures |
 | Noise | **FastNoise2** | Voxel terrain, asteroids, planet surfaces |
-| Hot reload | **efsw** | Watch files, reload assets and shaders |
+| Hot reload | Plato's own polling `FileWatcher` (core); **efsw** if polling stops scaling | Watch files, reload assets and shaders |
 | Random | **PCG** | Small, fast, seedable, reproducible |
 | Audio | **miniaudio** (or SDL3 audio) | Simple, embeddable |
 | Astronomy data | **CSPICE** (JPL ephemerides), **ERFA** (time scales) | Real solar-system positions; TDB/UTC/TAI conversions |

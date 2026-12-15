@@ -12,13 +12,15 @@ physics at the core, with rendering as an observer of the simulation.
 ## Building
 
 Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 18+ or MSVC 17.10+).
-Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, doctest) are downloaded
+Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, SPIRV-Reflect, doctest) are downloaded
 automatically on first configure, which takes a few minutes because SDL3 is built from source.
 If `VCPKG_ROOT` is set, you can use the `vcpkg-*` presets instead.
 
-Building needs no Vulkan SDK: Vulkan is loaded at run time. Running needs a GPU and driver with
-Vulkan 1.3. Install the [Vulkan SDK](https://vulkan.lunarg.com) to get the validation layers,
-which Debug builds turn on.
+Running needs a GPU and driver with Vulkan 1.3. Install the
+[Vulkan SDK](https://vulkan.lunarg.com) for two things: the validation layers, which Debug
+builds turn on, and the Slang shader compiler (`slangc`), which the build uses to compile
+shaders to SPIR-V. Without the SDK everything still builds (Vulkan is loaded at run time), but
+shaders are skipped with a warning and the renderer falls back to a plain clear colour.
 
 On Linux, SDL needs the usual windowing development packages for real windows
 (`libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxkbcommon-dev
@@ -30,7 +32,15 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
-Executables are written to `build/<preset>/bin/`.
+Executables are written to `build/<preset>/bin/`, compiled shaders to `build/<preset>/bin/shaders/`.
+
+### Shader hot reload
+
+Shaders are written in [Slang](https://shader-slang.org) (`engine/render/shaders/`, shared
+modules in `shaders/lib/`). While the sandbox runs, edit one and save: it is recompiled in the
+background with the build's own command and swapped in within a second. A compile error is
+logged with the compiler's message and the previous shader keeps drawing. Recompiled shaders
+go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 
 | Preset | Use |
 |---|---|
@@ -48,17 +58,20 @@ uvx --from clang-format==18.1.8 clang-format -i (Get-ChildItem engine,apps,tests
 ## Layout
 
 ```
-engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O,
+engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O, file watcher,
                allocators (arena, pool), containers (SlotMap, RingBuffer, TripleBuffer)
-engine/platform/  SDL3 layer: window, events, input state, input actions
+engine/platform/  SDL3 layer: window, events, input state, input actions, running processes
 engine/runtime/   main loop: fixed-step simulation, interpolated render, headless mode
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
-                  GPU timeline, deferred deletion
-engine/render/    renderer: frames in flight, swapchain rebuilds (draws a clear colour so far)
+                  GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
+                  pipelines whose layouts come from reflection
+engine/render/    renderer: frames in flight, swapchain rebuilds, shader library (hot reload),
+                  procedural starfield background
+engine/render/shaders/  Slang shaders (compiled at build time; lib/ holds shared modules)
 apps/sandbox/  interactive test-bed: `sandbox`, `sandbox --headless [--realtime]`,
                `--ticks N` / `--frames N` stop after N ticks / frames,
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
-               `--no-vsync`, `--frames-in-flight N`, `--resize-stress`
-tests/         unit tests (doctest)
+               `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--no-hot-reload`
+tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions
 ```
