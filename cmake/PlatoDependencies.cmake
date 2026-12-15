@@ -43,6 +43,58 @@ FetchContent_Declare(SDL3
 )
 FetchContent_MakeAvailable(SDL3)
 
+# --- Vulkan -------------------------------------------------------------------
+# Building needs no Vulkan SDK: headers are fetched, and volk loads the Vulkan
+# loader (vulkan-1.dll / libvulkan.so.1) at run time instead of linking to it.
+# The SDK is only needed to run with validation layers (and, from Phase 1.3, for
+# the shader compiler). All four are pinned to the same Vulkan header version.
+FetchContent_Declare(VulkanHeaders
+    GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+    GIT_TAG        vulkan-sdk-1.4.363.0
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    FIND_PACKAGE_ARGS CONFIG
+)
+FetchContent_MakeAvailable(VulkanHeaders)
+
+# volk: Vulkan function loader. Built with VK_NO_PROTOTYPES, so nothing links
+# vulkan-1 directly.
+set(VOLK_PULL_IN_VULKAN ON  CACHE BOOL "" FORCE)
+set(VOLK_INSTALL        OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(volk
+    GIT_REPOSITORY https://github.com/zeux/volk.git
+    GIT_TAG        vulkan-sdk-1.4.363.0
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    FIND_PACKAGE_ARGS CONFIG
+)
+FetchContent_MakeAvailable(volk)
+
+# vk-bootstrap: instance, device and swapchain setup.
+set(VK_BOOTSTRAP_TEST          OFF CACHE BOOL "" FORCE)
+set(VK_BOOTSTRAP_INSTALL       OFF CACHE BOOL "" FORCE)
+set(VK_BOOTSTRAP_WERROR        OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(vk-bootstrap
+    GIT_REPOSITORY https://github.com/charles-lunarg/vk-bootstrap.git
+    GIT_TAG        v1.4.363
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    FIND_PACKAGE_ARGS CONFIG
+)
+FetchContent_MakeAvailable(vk-bootstrap)
+
+# VulkanMemoryAllocator: GPU memory. Header-only; one engine file compiles it.
+set(VMA_BUILD_DOCUMENTATION OFF CACHE BOOL "" FORCE)
+set(VMA_BUILD_SAMPLES       OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(VulkanMemoryAllocator
+    GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
+    GIT_TAG        v3.5.0
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    FIND_PACKAGE_ARGS CONFIG
+)
+FetchContent_MakeAvailable(VulkanMemoryAllocator)
+
 # --- doctest: unit tests ----------------------------------------------------
 if(PLATO_BUILD_TESTS)
     set(DOCTEST_WITH_TESTS  OFF CACHE BOOL "" FORCE)

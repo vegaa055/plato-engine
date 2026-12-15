@@ -3,6 +3,7 @@
 #include <plato/platform/window.hpp>
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
 
 #include <string>
 #include <utility>
@@ -93,6 +94,24 @@ void Window::set_relative_mouse_mode(bool enabled) noexcept {
 
 bool Window::relative_mouse_mode() const noexcept {
     return SDL_GetWindowRelativeMouseMode(window_);
+}
+
+std::span<const char* const> Window::vulkan_instance_extensions() const noexcept {
+    Uint32 count = 0;
+    const char* const* names = SDL_Vulkan_GetInstanceExtensions(&count);
+    if (names == nullptr) {
+        PLATO_LOG_ERROR("SDL_Vulkan_GetInstanceExtensions failed: {}", SDL_GetError());
+        return {};
+    }
+    return {names, count};
+}
+
+Result<VkSurfaceKHR_T*> Window::create_vulkan_surface(VkInstance_T* instance) const {
+    VkSurfaceKHR surface = nullptr;
+    if (!SDL_Vulkan_CreateSurface(window_, instance, nullptr, &surface)) {
+        return fail(ErrorCode::Unsupported, "SDL_Vulkan_CreateSurface failed: {}", SDL_GetError());
+    }
+    return surface;
 }
 
 } // namespace plato

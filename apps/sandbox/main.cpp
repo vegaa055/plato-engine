@@ -1,8 +1,9 @@
 // Sandbox: the interactive test-bed.
 //
-// Phase 0.5: a tiny Newtonian "ship" (no friction: it keeps drifting) simulated at a
-// fixed 60 Hz, steered by input actions, shown in the window title until a renderer
-// exists. It demonstrates the main-loop pattern:
+// A tiny Newtonian "ship" (no friction: it keeps drifting) simulated at a fixed 60 Hz
+// and steered by input actions. Phase 1.1 draws with Vulkan for the first time: the
+// screen is cleared to a colour that follows the ship's velocity, and its numbers are
+// in the window title. It demonstrates the main-loop pattern:
 //   - held inputs (thrust) are sampled once per frame into a controls value,
 //   - one-off presses (boost, reset) become commands the next tick consumes once,
 //   - render interpolates between the last two simulation states with alpha.
@@ -12,6 +13,14 @@
 //                                  as fast as possible, checked against the exact answer
 //   sandbox --headless --realtime  same, paced to real time
 //   sandbox --ticks N | --frames N stop after N ticks / frames
+//
+// Rendering options (windowed):
+//   --gpu N | --gpu NAME | --gpu integrated   choose a GPU (default: the fastest)
+//   --validation | --no-validation           Vulkan validation (default: on in Debug)
+//   --no-sync-validation                     skip the barrier checks (faster)
+//   --no-vsync                               present as fast as possible
+//
+// A windowed run exits with a failure code if the validation layer reported errors.
 
 #include <plato/core/log.hpp>
 #include <plato/core/math.hpp>
@@ -20,10 +29,12 @@
 #include <plato/platform/actions.hpp>
 #include <plato/platform/platform.hpp>
 #include <plato/platform/window.hpp>
+#include <plato/render/renderer.hpp>
 #include <plato/runtime/main_loop.hpp>
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <format>
 #include <optional>
@@ -40,11 +51,21 @@ using namespace plato::literals;
 
 // --- Command line ----------------------------------------------------------------
 
+#if defined(NDEBUG)
+constexpr bool validation_by_default = false;
+#else
+constexpr bool validation_by_default = true;
+#endif
+
 struct Options {
     bool headless = false;
     bool realtime = false;
     u64 ticks = 0;
     u64 frames = 0;
+    bool validation = validation_by_default;
+    bool sync_validation = true;
+    bool vsync = true;
+    std::string gpu;
 };
 
 std::optional<u64> parse_count(std::string_view text) {
@@ -65,6 +86,14 @@ Options parse_options(std::span<char*> args) {
             options.headless = true;
         } else if (arg == "--realtime") {
             options.realtime = true;
+        } else if (arg == "--validation" || arg == "--no-validation") {
+            options.validation = arg == "--validation";
+        } else if (arg == "--no-sync-validation") {
+            options.sync_validation = false;
+        } else if (arg == "--no-vsync") {
+            options.vsync = false;
+        } else if (arg == "--gpu" && has_value) {
+            options.gpu = args[++i];
         } else if ((arg == "--ticks" || arg == "--frames") && has_value) {
             const std::string_view text(args[++i]);
             if (const auto count = parse_count(text)) {
@@ -126,8 +155,9 @@ enum class ShipCommand : u8 { Boost, Reset };
 
 class SandboxApp final : public Application {
 public:
-    SandboxApp(Window* window, ActionMap actions, bool scripted)
+    SandboxApp(Window* window, render::Renderer* renderer, ActionMap actions, bool scripted)
         : window_(window)
+        , renderer_(renderer)
         , actions_(std::move(actions))
         , scripted_(scripted) {}
 
@@ -194,14 +224,25 @@ public:
     }
 
     void render(const Frame& frame) override {
-        title_timer_ += frame.real_dt;
-        if (window_ == nullptr || title_timer_ < 0.1) {
-            return; // the title is our only "display"; ten updates a second is plenty
-        }
-        title_timer_ = 0.0;
-
         // Interpolate between the last two ticks for smooth display at any frame rate.
         const dvec3 shown = glm::mix(previous_.position, current_.position, frame.alpha);
+        const dvec3 velocity = glm::mix(previous_.velocity, current_.velocity, frame.alpha);
+
+        if (renderer_ != nullptr) {
+            const auto drawn = renderer_->draw_clear(clear_color(velocity));
+            if (!drawn) {
+                PLATO_LOG_FATAL("Rendering failed: {}", drawn.error());
+                render_failed_ = true;
+                frame.loop.request_quit();
+                return;
+            }
+        }
+
+        title_timer_ += frame.real_dt;
+        if (window_ == nullptr || title_timer_ < 0.1) {
+            return; // ten title updates a second is plenty
+        }
+        title_timer_ = 0.0;
         const FixedStepClock& clock = frame.loop.clock();
         const LoopStats& stats = frame.loop.stats();
         const std::string status =
@@ -214,9 +255,27 @@ public:
     }
 
     [[nodiscard]] const ShipState& state() const noexcept { return current_; }
+    [[nodiscard]] bool render_failed() const noexcept { return render_failed_; }
 
 private:
+    /// Deep-space navy at rest; the faster the ship goes, the more the colour leans
+    /// toward its direction of travel (red/green from x/y). Linear RGB.
+    static vec4 clear_color(const dvec3& velocity) {
+        const vec3 rest(0.004F, 0.006F, 0.02F);
+        const f64 speed = glm::length(velocity);
+        if (speed < 1e-9) {
+            return {rest, 1.0F};
+        }
+        const dvec3 direction = velocity / speed;
+        const vec3 heading(static_cast<f32>(0.5 + 0.5 * direction.x),
+                           static_cast<f32>(0.5 + 0.5 * direction.y), 0.6F);
+        const auto amount = static_cast<f32>(0.5 * (1.0 - std::exp(-speed / 25.0)));
+        return {glm::mix(rest, heading, amount), 1.0F};
+    }
+
     Window* window_;
+    render::Renderer* renderer_;
+    bool render_failed_ = false;
     ActionMap actions_;
     bool scripted_;
     dvec3 thrust_{0.0}; ///< -1..1 per axis, sampled each frame.
@@ -257,12 +316,27 @@ int main(int argc, char** argv) {
 
     std::optional<Window> window;
     if (!options.headless) {
-        auto created = Window::create(*platform, {.title = "Plato sandbox"});
+        auto created = Window::create(*platform, {.title = "Plato sandbox", .vulkan = true});
         if (!created) {
             PLATO_LOG_FATAL("Could not open a window: {}", created.error());
             return EXIT_FAILURE;
         }
         window.emplace(std::move(*created));
+    }
+
+    std::optional<render::Renderer> renderer;
+    if (window) {
+        auto created = render::Renderer::create(
+            *window, {.device = {.app_name = "Plato sandbox",
+                                 .validation = options.validation,
+                                 .synchronization_validation = options.sync_validation,
+                                 .gpu = rhi::parse_gpu_preference(options.gpu)},
+                      .vsync = options.vsync});
+        if (!created) {
+            PLATO_LOG_FATAL("Could not start the renderer: {}", created.error());
+            return EXIT_FAILURE;
+        }
+        renderer.emplace(std::move(*created));
         PLATO_LOG_INFO("Controls: WASD / left stick thrust, Space boost, R reset, P pause,");
         PLATO_LOG_INFO("          . single step, [ ] time scale, Esc quit");
     }
@@ -275,7 +349,8 @@ int main(int argc, char** argv) {
         .max_ticks = options.ticks != 0 ? options.ticks : (options.headless ? 600 : 0),
     };
     MainLoop loop(*platform, config);
-    SandboxApp app(window ? &*window : nullptr, make_actions(), options.headless);
+    SandboxApp app(window ? &*window : nullptr, renderer ? &*renderer : nullptr, make_actions(),
+                   options.headless);
 
     const RunSummary summary = loop.run(app);
     PLATO_LOG_INFO("Ran {} frames and {} ticks: {:.2f} simulated s in {:.3f} real s",
@@ -283,5 +358,16 @@ int main(int argc, char** argv) {
     if (options.headless) {
         report_headless_check(app.state(), summary, loop.clock().tick_seconds());
     }
-    return EXIT_SUCCESS;
+
+    bool ok = !app.render_failed();
+    if (renderer) {
+        const rhi::ValidationCounts counts = renderer->device().validation_counts();
+        PLATO_LOG_INFO("Presented {} frames, {} swapchain rebuilds", renderer->frames_presented(),
+                       renderer->swapchain_rebuilds());
+        if (renderer->device().validation_enabled()) {
+            PLATO_LOG_INFO("Validation: {} errors, {} warnings", counts.errors, counts.warnings);
+            ok = ok && counts.errors == 0;
+        }
+    }
+    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -9,10 +9,15 @@
 #include <plato/core/result.hpp>
 #include <plato/core/types.hpp>
 
+#include <span>
 #include <string>
 #include <string_view>
 
-struct SDL_Window; // NOLINT(readability-identifier-naming): SDL's own name
+// Forward declarations of SDL and Vulkan handle types, so this header needs neither.
+// VkSurfaceKHR is `VkSurfaceKHR_T*` on 64-bit targets, the only ones Plato builds for.
+struct SDL_Window;     // NOLINT(readability-identifier-naming): SDL's own name
+struct VkInstance_T;   // NOLINT(readability-identifier-naming): Vulkan's own name
+struct VkSurfaceKHR_T; // NOLINT(readability-identifier-naming): Vulkan's own name
 
 namespace plato {
 
@@ -49,6 +54,13 @@ public:
     /// Hide and lock the cursor and report only motion: for mouse-look cameras.
     void set_relative_mouse_mode(bool enabled) noexcept;
     [[nodiscard]] bool relative_mouse_mode() const noexcept;
+
+    /// Instance extensions a Vulkan surface for this window needs (VK_KHR_surface plus
+    /// the OS-specific one). Requires a window created with `vulkan = true`.
+    [[nodiscard]] std::span<const char* const> vulkan_instance_extensions() const noexcept;
+    /// Create a VkSurfaceKHR for this window. The caller owns it and must destroy it
+    /// (vkDestroySurfaceKHR) before the instance. Requires `vulkan = true`.
+    [[nodiscard]] Result<VkSurfaceKHR_T*> create_vulkan_surface(VkInstance_T* instance) const;
 
     [[nodiscard]] SDL_Window* sdl_window() const noexcept { return window_; }
 

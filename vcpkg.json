@@ -6,6 +6,10 @@
   "dependencies": [
     "glm",
     "sdl3",
+    "vulkan-headers",
+    "volk",
+    "vk-bootstrap",
+    "vulkan-memory-allocator",
     "doctest"
   ]
 }

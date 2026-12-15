@@ -22,6 +22,7 @@ enum class ErrorCode : u16 {
     InvalidData,
     Unsupported,
     OutOfMemory,
+    GraphicsApi, ///< A graphics API (Vulkan) call failed.
 };
 
 [[nodiscard]] constexpr std::string_view to_string(ErrorCode code) noexcept {
@@ -35,6 +36,7 @@ enum class ErrorCode : u16 {
     case ErrorCode::InvalidData: return "invalid data";
     case ErrorCode::Unsupported: return "unsupported";
     case ErrorCode::OutOfMemory: return "out of memory";
+    case ErrorCode::GraphicsApi: return "graphics API error";
     }
     return "unknown";
 }

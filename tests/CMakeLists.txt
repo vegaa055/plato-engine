@@ -44,3 +44,14 @@ target_include_directories(plato_runtime_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(plato_runtime_tests PRIVATE plato::runtime SDL3::SDL3 doctest::doctest)
 plato_set_compile_options(plato_runtime_tests)
 add_test(NAME plato_runtime_tests COMMAND plato_runtime_tests)
+
+# --- plato::rhi ---------------------------------------------------------------
+add_executable(plato_rhi_tests
+    main.cpp
+    rhi/test_device.cpp
+    rhi/test_gpu_selection.cpp
+)
+target_include_directories(plato_rhi_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(plato_rhi_tests PRIVATE plato::rhi doctest::doctest)
+plato_set_compile_options(plato_rhi_tests)
+add_test(NAME plato_rhi_tests COMMAND plato_rhi_tests)

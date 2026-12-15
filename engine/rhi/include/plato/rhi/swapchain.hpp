@@ -1,0 +1,86 @@
+// Swapchain: the window's chain of presentable images.
+//
+// Images are sRGB (B8G8R8A8_SRGB where available), so shaders and clear colours work
+// in linear colour and the hardware encodes on write. Images can be cleared, rendered
+// to and copied into (transfer destination).
+//
+// Acquire and present report OutOfDate/Suboptimal instead of failing: the window was
+// resized or moved to another display, and the owner should recreate() the swapchain.
+// Only real failures (device lost, surface lost) come back as errors.
+#pragma once
+
+#include <plato/core/types.hpp>
+#include <plato/rhi/vulkan.hpp>
+
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace plato::rhi {
+
+class Device;
+
+struct SwapchainDesc {
+    u32 width = 0; ///< Window size in pixels.
+    u32 height = 0;
+    /// FIFO (vsync, always available) when true. When false, MAILBOX (no tearing, low
+    /// latency) if supported, else IMMEDIATE (may tear), else FIFO.
+    bool vsync = true;
+};
+
+enum class SwapchainStatus : u8 {
+    Ok,
+    Suboptimal, ///< Still works, but should be recreated soon (it no longer matches).
+    OutOfDate,  ///< Unusable until recreated. Nothing was acquired or presented.
+};
+
+struct AcquiredImage {
+    SwapchainStatus status = SwapchainStatus::Ok;
+    u32 index = 0; ///< Valid unless status is OutOfDate.
+};
+
+class Swapchain {
+public:
+    [[nodiscard]] static Result<Swapchain> create(const Device& device, const SwapchainDesc& desc);
+
+    ~Swapchain();
+    Swapchain(Swapchain&& other) noexcept;
+    Swapchain& operator=(Swapchain&& other) noexcept;
+    Swapchain(const Swapchain&) = delete;
+    Swapchain& operator=(const Swapchain&) = delete;
+
+    /// Replace the swapchain, e.g. after a resize. Waits for the GPU to go idle first.
+    [[nodiscard]] Result<void> recreate(const SwapchainDesc& desc);
+
+    /// Get the next image to render into. `signal` is signalled when it is ready.
+    [[nodiscard]] Result<AcquiredImage> acquire(VkSemaphore signal);
+    /// Queue image `index` for display once `wait` is signalled.
+    [[nodiscard]] Result<SwapchainStatus> present(VkQueue queue, VkSemaphore wait, u32 index);
+
+    [[nodiscard]] VkSwapchainKHR handle() const noexcept { return swapchain_; }
+    [[nodiscard]] VkFormat format() const noexcept { return format_; }
+    [[nodiscard]] VkExtent2D extent() const noexcept { return extent_; }
+    [[nodiscard]] VkPresentModeKHR present_mode() const noexcept { return present_mode_; }
+    [[nodiscard]] u32 image_count() const noexcept { return static_cast<u32>(images_.size()); }
+    [[nodiscard]] std::span<const VkImage> images() const noexcept { return images_; }
+    [[nodiscard]] std::span<const VkImageView> image_views() const noexcept { return views_; }
+
+private:
+    explicit Swapchain(const Device& device) noexcept
+        : device_(&device) {}
+    [[nodiscard]] Result<void> build(const SwapchainDesc& desc, VkSwapchainKHR old_swapchain);
+    void destroy() noexcept;
+
+    const Device* device_ = nullptr;
+    VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
+    VkFormat format_ = VK_FORMAT_UNDEFINED;
+    VkExtent2D extent_{};
+    VkPresentModeKHR present_mode_ = VK_PRESENT_MODE_FIFO_KHR;
+    std::vector<VkImage> images_;
+    std::vector<VkImageView> views_;
+};
+
+[[nodiscard]] std::string_view to_string(VkPresentModeKHR mode) noexcept;
+[[nodiscard]] std::string_view to_string(VkFormat format) noexcept;
+
+} // namespace plato::rhi
