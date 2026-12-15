@@ -1,0 +1,187 @@
+#include <plato/rhi/buffer.hpp>
+#include <plato/rhi/device.hpp>
+
+#include <utility>
+
+#include "vma.hpp"
+
+namespace plato::rhi {
+
+Result<Buffer> Buffer::create(const Device& device, const BufferDesc& desc) {
+    if (desc.size == 0) {
+        return fail(ErrorCode::InvalidArgument, "buffer '{}' has size 0", desc.name);
+    }
+    VkBufferCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    info.size = desc.size;
+    info.usage = desc.usage;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+    VmaAllocationCreateInfo alloc{};
+    alloc.usage = VMA_MEMORY_USAGE_AUTO;
+    switch (desc.memory) {
+    case MemoryUsage::GpuOnly: alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE; break;
+    case MemoryUsage::Upload:
+        alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                      VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        break;
+    case MemoryUsage::Readback:
+        alloc.flags =
+            VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        break;
+    }
+    if (desc.memory != MemoryUsage::GpuOnly) {
+        // Coherent: writes and reads through mapped() need no flush or invalidate.
+        // Every desktop GPU has coherent host-visible memory.
+        alloc.requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    }
+
+    Buffer buffer;
+    buffer.allocator_ = device.allocator();
+    VmaAllocationInfo allocation_info{};
+    if (const VkResult r = vmaCreateBuffer(buffer.allocator_, &info, &alloc, &buffer.buffer_,
+                                           &buffer.allocation_, &allocation_info);
+        r != VK_SUCCESS) {
+        return vk_fail("vmaCreateBuffer", r);
+    }
+    buffer.size_ = desc.size;
+    if (allocation_info.pMappedData != nullptr) {
+        buffer.mapped_ = {static_cast<std::byte*>(allocation_info.pMappedData), desc.size};
+    }
+    device.set_debug_name(buffer.buffer_, desc.name);
+    return buffer;
+}
+
+Buffer::~Buffer() {
+    destroy();
+}
+
+Buffer::Buffer(Buffer&& other) noexcept
+    : allocator_(std::exchange(other.allocator_, nullptr))
+    , allocation_(std::exchange(other.allocation_, nullptr))
+    , buffer_(std::exchange(other.buffer_, VK_NULL_HANDLE))
+    , size_(std::exchange(other.size_, 0))
+    , mapped_(std::exchange(other.mapped_, {})) {}
+
+Buffer& Buffer::operator=(Buffer&& other) noexcept {
+    if (this != &other) {
+        destroy();
+        allocator_ = std::exchange(other.allocator_, nullptr);
+        allocation_ = std::exchange(other.allocation_, nullptr);
+        buffer_ = std::exchange(other.buffer_, VK_NULL_HANDLE);
+        size_ = std::exchange(other.size_, 0);
+        mapped_ = std::exchange(other.mapped_, {});
+    }
+    return *this;
+}
+
+void Buffer::destroy() noexcept {
+    if (buffer_ != VK_NULL_HANDLE) {
+        vmaDestroyBuffer(allocator_, buffer_, allocation_);
+        buffer_ = VK_NULL_HANDLE;
+        allocation_ = nullptr;
+        size_ = 0;
+        mapped_ = {};
+    }
+}
+
+Result<Image> Image::create(const Device& device, const ImageDesc& desc) {
+    if (desc.extent.width == 0 || desc.extent.height == 0) {
+        return fail(ErrorCode::InvalidArgument, "image '{}' has zero size", desc.name);
+    }
+    VkImageCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = desc.format;
+    info.extent = {.width = desc.extent.width, .height = desc.extent.height, .depth = 1};
+    info.mipLevels = 1;
+    info.arrayLayers = 1;
+    info.samples = VK_SAMPLE_COUNT_1_BIT;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = desc.usage;
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+    VmaAllocationCreateInfo alloc{};
+    alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    // Render targets are recreated on every resize; give them their own memory block.
+    if ((desc.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0) {
+        alloc.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+    }
+
+    Image image;
+    image.device_ = device.device();
+    image.allocator_ = device.allocator();
+    if (const VkResult r = vmaCreateImage(image.allocator_, &info, &alloc, &image.image_,
+                                          &image.allocation_, nullptr);
+        r != VK_SUCCESS) {
+        return vk_fail("vmaCreateImage", r);
+    }
+    image.format_ = desc.format;
+    image.extent_ = desc.extent;
+    image.aspect_ = desc.aspect;
+    device.set_debug_name(image.image_, desc.name);
+
+    VkImageViewCreateInfo view{};
+    view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view.image = image.image_;
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = desc.format;
+    view.subresourceRange = {.aspectMask = desc.aspect,
+                             .baseMipLevel = 0,
+                             .levelCount = 1,
+                             .baseArrayLayer = 0,
+                             .layerCount = 1};
+    if (const VkResult r = vkCreateImageView(image.device_, &view, nullptr, &image.view_);
+        r != VK_SUCCESS) {
+        return vk_fail("vkCreateImageView", r);
+    }
+    device.set_debug_name(image.view_, desc.name);
+    return image;
+}
+
+Image::~Image() {
+    destroy();
+}
+
+Image::Image(Image&& other) noexcept
+    : device_(std::exchange(other.device_, VK_NULL_HANDLE))
+    , allocator_(std::exchange(other.allocator_, nullptr))
+    , allocation_(std::exchange(other.allocation_, nullptr))
+    , image_(std::exchange(other.image_, VK_NULL_HANDLE))
+    , view_(std::exchange(other.view_, VK_NULL_HANDLE))
+    , format_(other.format_)
+    , extent_(other.extent_)
+    , aspect_(other.aspect_) {}
+
+Image& Image::operator=(Image&& other) noexcept {
+    if (this != &other) {
+        destroy();
+        device_ = std::exchange(other.device_, VK_NULL_HANDLE);
+        allocator_ = std::exchange(other.allocator_, nullptr);
+        allocation_ = std::exchange(other.allocation_, nullptr);
+        image_ = std::exchange(other.image_, VK_NULL_HANDLE);
+        view_ = std::exchange(other.view_, VK_NULL_HANDLE);
+        format_ = other.format_;
+        extent_ = other.extent_;
+        aspect_ = other.aspect_;
+    }
+    return *this;
+}
+
+void Image::destroy() noexcept {
+    if (view_ != VK_NULL_HANDLE) {
+        vkDestroyImageView(device_, view_, nullptr);
+        view_ = VK_NULL_HANDLE;
+    }
+    if (image_ != VK_NULL_HANDLE) {
+        vmaDestroyImage(allocator_, image_, allocation_);
+        image_ = VK_NULL_HANDLE;
+        allocation_ = nullptr;
+    }
+}
+
+} // namespace plato::rhi

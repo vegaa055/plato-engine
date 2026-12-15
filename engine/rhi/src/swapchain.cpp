@@ -21,17 +21,6 @@ std::string_view to_string(VkPresentModeKHR mode) noexcept {
     }
 }
 
-std::string_view to_string(VkFormat format) noexcept {
-    switch (format) {
-    case VK_FORMAT_B8G8R8A8_SRGB: return "B8G8R8A8_SRGB";
-    case VK_FORMAT_R8G8B8A8_SRGB: return "R8G8B8A8_SRGB";
-    case VK_FORMAT_B8G8R8A8_UNORM: return "B8G8R8A8_UNORM";
-    case VK_FORMAT_R8G8B8A8_UNORM: return "R8G8B8A8_UNORM";
-    case VK_FORMAT_A2B10G10R10_UNORM_PACK32: return "A2B10G10R10_UNORM";
-    default: return "other";
-    }
-}
-
 Result<Swapchain> Swapchain::create(const Device& device, const SwapchainDesc& desc) {
     if (device.surface() == VK_NULL_HANDLE) {
         return fail(ErrorCode::InvalidArgument, "a headless device has no surface to present to");

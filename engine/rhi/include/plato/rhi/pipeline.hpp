@@ -3,6 +3,14 @@
 // The pipeline layout (descriptor set layouts and the push-constant range) comes from
 // the shaders' reflection, merged across stages. Rendering is dynamic (no render pass
 // objects); viewport and scissor are dynamic state, so a pipeline survives resizes.
+//
+// Vertex data is described in C++ (VertexLayout: stride, and per attribute its
+// location, format and offset) and checked against the vertex shader's reflected
+// inputs: every input the shader reads must be supplied, in the format it expects.
+//
+// Depth is reverse-Z (near = 1, far = 0): clear to 0 and keep the greater value.
+// Floating-point precision is densest near 0, which reverse-Z spends on the distance,
+// so precision stays useful from centimetres to planetary distances.
 #pragma once
 
 #include <plato/core/result.hpp>
@@ -25,6 +33,18 @@ struct ShaderStage {
     std::string_view entry_point;
 };
 
+struct VertexAttribute {
+    u32 location = 0;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    u32 offset = 0; ///< Bytes from the start of the vertex.
+};
+
+/// One interleaved vertex buffer (binding 0).
+struct VertexLayout {
+    u32 stride = 0; ///< 0: no vertex buffer (e.g. a fullscreen triangle).
+    std::span<const VertexAttribute> attributes{};
+};
+
 enum class BlendMode : u8 {
     Opaque,   ///< Overwrite.
     Alpha,    ///< Premultiplied alpha over.
@@ -35,11 +55,23 @@ struct GraphicsPipelineDesc {
     std::string_view name;
     std::span<const ShaderStage> stages;
     std::span<const VkFormat> color_formats;
+    VertexLayout vertex_layout{};
+    /// The render target's depth format (UNDEFINED: none). Must match the attachment
+    /// even for pipelines that do not test depth.
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
+    bool depth_test = true;
+    bool depth_write = true;
+    /// Reverse-Z: nearer is greater.
+    VkCompareOp depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
     VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    /// Counter-clockwise triangles (seen from outside) are the front faces.
     VkCullModeFlags cull_mode = VK_CULL_MODE_NONE;
     BlendMode blend = BlendMode::Opaque;
 };
+
+/// Check `layout` supplies every input `reflection` reads, in its format. Needs no GPU.
+[[nodiscard]] Result<void> check_vertex_layout(const ShaderReflection& reflection,
+                                               const VertexLayout& layout);
 
 /// A pipeline, its layout and its descriptor set layouts. Move-only; destroys them all.
 class GraphicsPipeline {

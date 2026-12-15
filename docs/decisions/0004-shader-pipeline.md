@@ -60,7 +60,8 @@ drift from the shaders, and edits that show up without restarting. The Vulkan SD
    `VertexIndex - BaseVertex`, which needs the Vulkan 1.1 draw-parameters feature.
    Every Vulkan 1.3 GPU has it.
 
-7. **The first shader is a procedural starfield.** It is one fullscreen triangle with
+7. **The first shader is a procedural starfield.** (Its parallax layers were replaced by
+   a sky at infinity in Phase 1.4: see ADR 0005, decision 7.) It is one fullscreen triangle with
    three parallax star layers and a faint fbm nebula. It exercises every part of the
    pipeline (an imported module, push constants checked by reflection, a pipeline
    rebuilt on reload) and gives the sandbox's drifting ship a frame of reference. The

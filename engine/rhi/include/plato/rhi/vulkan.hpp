@@ -25,6 +25,9 @@ inline constexpr u32 required_api_version = VK_API_VERSION_1_3;
 /// "1.3.280"
 [[nodiscard]] std::string format_api_version(u32 version);
 
+/// A format's name without the VK_FORMAT_ prefix ("R32G32B32_SFLOAT"), or "other".
+[[nodiscard]] std::string_view to_string(VkFormat format) noexcept;
+
 /// Turn a failed VkResult into an Error naming the call.
 [[nodiscard]] inline std::unexpected<Error> vk_fail(std::string_view what, VkResult result) {
     return fail(ErrorCode::GraphicsApi, "{} failed: {}", what, to_string(result));

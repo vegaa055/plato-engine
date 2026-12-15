@@ -20,9 +20,14 @@
 //
 // Shaders (Phase 1.3): compiled from Slang at build time and loaded through a
 // ShaderLibrary, which recompiles them while the program runs when their sources
-// change. Pipelines get their layouts from the shaders' reflection. What is drawn so
-// far is the background starfield (background.slang); without compiled shaders the
-// renderer falls back to a plain clear.
+// change. Pipelines get their layouts from the shaders' reflection. Without compiled
+// shaders the renderer falls back to a plain clear.
+//
+// Geometry (Phase 1.4): create_mesh() uploads vertices and indices through staging
+// buffers; the copies are recorded at the start of the next frame, so a mesh can be
+// drawn the frame it is created. A frame draws the sky (background.slang, by view
+// direction only), then the FrameView's mesh instances (mesh.slang) against a reverse-Z
+// depth buffer, all relative to the camera.
 //
 // The renderer only observes: it reads what it is given and never writes simulation
 // state.
@@ -31,10 +36,14 @@
 #include <plato/core/math.hpp>
 #include <plato/core/result.hpp>
 #include <plato/core/types.hpp>
+#include <plato/render/camera.hpp>
+#include <plato/render/mesh.hpp>
 #include <plato/rhi/device.hpp>
 
 #include <filesystem>
 #include <memory>
+#include <span>
+#include <string_view>
 
 namespace plato {
 
@@ -55,8 +64,9 @@ struct RendererDesc {
 
 /// What to draw this frame. The renderer only reads it.
 struct FrameView {
-    /// World position of the camera, metres. The starfield scrolls with x and y.
-    dvec3 camera_position{0.0};
+    Camera camera{};
+    /// What to draw. Instances of destroyed meshes are skipped.
+    std::span<const MeshInstance> meshes{};
     /// Seconds; drives the stars' twinkle. Pass simulated time to freeze it on pause.
     f64 time = 0.0;
     /// Deep-space colour behind the stars (linear RGB; alpha ignored).
@@ -83,6 +93,12 @@ struct RendererStats {
     /// layout the C++ side does not match). Rejected reloads keep the old shader.
     u32 shader_reloads = 0;
     u32 failed_shader_reloads = 0;
+    /// The last presented frame.
+    u32 draws = 0;
+    u64 triangles = 0;
+    /// Meshes alive, and bytes uploaded to the GPU so far.
+    usize meshes = 0;
+    u64 uploaded_bytes = 0;
 };
 
 class Renderer {
@@ -99,6 +115,13 @@ public:
     /// Draw `view` and present it. Errors are unrecoverable (device lost and the
     /// like); a bad shader edit is not an error, it is logged and the old one kept.
     [[nodiscard]] Result<FrameStatus> draw(const FrameView& view);
+
+    /// Upload `mesh` (copied now; drawn from the next frame on). `name` labels its
+    /// buffers in debuggers.
+    [[nodiscard]] Result<MeshHandle> create_mesh(const MeshData& mesh, std::string_view name);
+    /// Free a mesh once the GPU has finished with it. Its handle goes stale at once.
+    void destroy_mesh(MeshHandle mesh);
+    [[nodiscard]] bool has_mesh(MeshHandle mesh) const noexcept;
 
     /// Switch vsync; the swapchain is rebuilt on the next frame.
     void set_vsync(bool vsync) noexcept;

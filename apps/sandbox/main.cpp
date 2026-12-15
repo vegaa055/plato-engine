@@ -1,13 +1,20 @@
 // Sandbox: the interactive test-bed.
 //
-// A tiny Newtonian "ship" (no friction: it keeps drifting) simulated at a fixed 60 Hz
-// and steered by input actions. The camera follows the ship over a procedural starfield
-// (three parallax layers and a nebula, drawn by a Slang shader); the deep-space colour
-// leans toward the ship's direction of travel, and its numbers are in the window title.
+// A small scene simulated at a fixed 60 Hz: a cube spinning at the origin (its
+// orientation integrated from an angular velocity), a field of boxes for reference, a
+// big box 20 km away (reverse-Z keeps depth precise out there), and a tiny Newtonian
+// "ship" (no friction: it keeps drifting) steered by input actions. A free-fly camera
+// looks at it all over a procedural sky; the deep-space colour leans toward the ship's
+// direction of travel, and the numbers are in the window title.
 // It demonstrates the main-loop pattern:
 //   - held inputs (thrust) are sampled once per frame into a controls value,
 //   - one-off presses (boost, reset) become commands the next tick consumes once,
-//   - render interpolates between the last two simulation states with alpha.
+//   - render interpolates between the last two simulation states with alpha,
+//   - the camera moves in real time, so it still flies while the simulation is paused.
+//
+// Camera: hold the right mouse button to fly (mouse looks, WASD moves, Q/E down/up,
+// Shift faster, wheel changes speed); gamepad right stick looks. F follows the ship.
+// Otherwise WASD / left stick thrust the ship.
 //
 //   sandbox                        windowed
 //   sandbox --headless             no window: 10 simulated seconds of full thrust,
@@ -27,7 +34,7 @@
 //   --no-hot-reload                          don't watch shader sources
 //
 // Shader hot reload: while the sandbox runs, edit engine/render/shaders/*.slang and save;
-// the starfield updates within a second. A compile error is logged and the previous
+// the scene updates within a second. A compile error is logged and the previous
 // shader kept.
 //
 // A windowed run exits with a failure code if the validation layer reported errors.
@@ -145,6 +152,17 @@ constexpr ActionId boost_action = "ship.boost"_action;
 constexpr ActionId thrust_x_action = "ship.thrust_x"_action;
 constexpr ActionId thrust_y_action = "ship.thrust_y"_action;
 constexpr ActionId vsync_action = "render.vsync"_action;
+constexpr ActionId fly_action = "camera.fly"_action;
+constexpr ActionId follow_action = "camera.follow"_action;
+constexpr ActionId move_x_action = "camera.move_x"_action;
+constexpr ActionId move_y_action = "camera.move_y"_action;
+constexpr ActionId move_z_action = "camera.move_z"_action;
+constexpr ActionId fast_action = "camera.fast"_action;
+constexpr ActionId speed_action = "camera.speed"_action;
+constexpr ActionId mouse_x_action = "camera.mouse_x"_action;
+constexpr ActionId mouse_y_action = "camera.mouse_y"_action;
+constexpr ActionId stick_x_action = "camera.stick_x"_action;
+constexpr ActionId stick_y_action = "camera.stick_y"_action;
 
 ActionMap make_actions() {
     ActionMap actions;
@@ -164,6 +182,19 @@ ActionMap make_actions() {
     actions.bind("ship.thrust_y", KeyAxisBinding{.negative = Key::S, .positive = Key::W});
     // SDL reports stick-up as negative Y; flip it so "forward" is positive.
     actions.bind("ship.thrust_y", GamepadAxisBinding{.axis = GamepadAxis::LeftY, .scale = -1.0F});
+
+    // Camera. WASD drive the ship unless the right mouse button is held.
+    actions.bind("camera.fly", MouseButtonBinding{.button = MouseButton::Right});
+    actions.bind("camera.follow", KeyBinding{.key = Key::F});
+    actions.bind("camera.move_x", KeyAxisBinding{.negative = Key::A, .positive = Key::D});
+    actions.bind("camera.move_y", KeyAxisBinding{.negative = Key::Q, .positive = Key::E});
+    actions.bind("camera.move_z", KeyAxisBinding{.negative = Key::S, .positive = Key::W});
+    actions.bind("camera.fast", KeyBinding{.key = Key::LeftShift});
+    actions.bind("camera.speed", MouseAxisBinding{.axis = MouseAxis::WheelY});
+    actions.bind("camera.mouse_x", MouseAxisBinding{.axis = MouseAxis::X});
+    actions.bind("camera.mouse_y", MouseAxisBinding{.axis = MouseAxis::Y});
+    actions.bind("camera.stick_x", GamepadAxisBinding{.axis = GamepadAxis::RightX});
+    actions.bind("camera.stick_y", GamepadAxisBinding{.axis = GamepadAxis::RightY});
     return actions;
 }
 
@@ -209,28 +240,103 @@ private:
     u32 vsync_toggles_ = 0;
 };
 
-// --- The simulated ship ----------------------------------------------------------
+// --- The scene -----------------------------------------------------------------------
 
 constexpr f64 ship_mass = 1.0_tonne;
 constexpr f64 max_thrust = 2000.0; // newtons -> 2 m/s^2 at full thrust
 constexpr f64 boost_delta_v = 10.0_mps;
 
+/// Radians per pixel of mouse motion, and per second at full stick.
+constexpr f32 mouse_look_rate = 0.0025F;
+constexpr f32 stick_look_rate = 2.5F;
+
 struct ShipState {
-    dvec3 position{0.0};
+    dvec3 position{0.0, -6.0, 0.0};
     dvec3 velocity{0.0};
+};
+
+/// The spinning cube: an orientation integrated from a constant angular velocity.
+struct SpinState {
+    dquat orientation{1.0, 0.0, 0.0, 0.0};
 };
 
 enum class ShipCommand : u8 { Boost, Reset };
 
+/// The meshes the scene draws, uploaded once at start-up.
+struct SceneMeshes {
+    render::MeshHandle cube; ///< A different colour on each face.
+    render::MeshHandle box;  ///< White unit cube, tinted per instance.
+    render::MeshHandle ship;
+};
+
+std::optional<SceneMeshes> create_scene_meshes(render::Renderer& renderer) {
+    const vec3 face_colors[6] = {{0.9F, 0.2F, 0.15F},  {0.25F, 0.9F, 0.9F}, // +x red, -x cyan
+                                 {0.25F, 0.85F, 0.2F}, {0.9F, 0.3F, 0.85F}, // +y green, -y magenta
+                                 {0.2F, 0.35F, 0.95F}, {0.95F, 0.85F, 0.2F}}; // +z blue, -z yellow
+    auto cube = renderer.create_mesh(render::make_box(vec3(1.0F), face_colors), "Cube");
+    auto box = renderer.create_mesh(render::make_box(vec3(0.5F), vec3(1.0F)), "Box");
+    auto ship = renderer.create_mesh(
+        render::make_box(vec3(0.35F, 0.8F, 0.2F), vec3(0.85F, 0.8F, 0.7F)), "Ship");
+    for (const auto* created : {&cube, &box, &ship}) {
+        if (!*created) {
+            PLATO_LOG_FATAL("Could not create the scene's meshes: {}", created->error());
+            return std::nullopt;
+        }
+    }
+    return SceneMeshes{.cube = *cube, .box = *box, .ship = *ship};
+}
+
+/// Boxes scattered around the origin, for a sense of depth and motion. Deterministic.
+std::vector<render::MeshInstance> make_box_field(render::MeshHandle box) {
+    u64 seed = 0x9E3779B97F4A7C15ULL;
+    const auto random = [&seed] { // splitmix64, mapped to [0, 1)
+        seed += 0x9E3779B97F4A7C15ULL;
+        u64 z = seed;
+        z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+        z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
+        return static_cast<f64>((z ^ (z >> 31U)) >> 11U) * 0x1.0p-53;
+    };
+
+    std::vector<render::MeshInstance> field;
+    for (int i = 0; i < 400; ++i) {
+        const dvec3 position(random() * 2.0 - 1.0, random() * 2.0 - 1.0, random() * 2.0 - 1.0);
+        if (glm::length(position) > 1.0 || glm::length(position) < 0.1) {
+            continue; // a ball, with room left around the spinning cube
+        }
+        const dvec3 axis = glm::normalize(dvec3(random() - 0.5, random() - 0.5, random() - 0.5));
+        const f64 size = 0.4 + 2.0 * random() * random();
+        const auto shade = static_cast<f32>(0.35 + 0.5 * random());
+        field.push_back({.mesh = box,
+                         .position = position * 120.0,
+                         .orientation = glm::angleAxis(random() * 6.28, axis),
+                         .scale = dvec3(size, size * (0.5 + random()), size),
+                         .tint = vec3(shade, shade * 0.95F, shade * 0.9F)});
+    }
+    // Something big and far away: 2 km across, 20 km out.
+    field.push_back({.mesh = box,
+                     .position = dvec3(-8000.0, 3000.0, -18000.0),
+                     .orientation = glm::angleAxis(0.6, glm::normalize(dvec3(1.0, 2.0, 0.5))),
+                     .scale = dvec3(2000.0),
+                     .tint = vec3(0.55F, 0.5F, 0.6F)});
+    return field;
+}
+
 class SandboxApp final : public Application {
 public:
-    SandboxApp(Window* window, render::Renderer* renderer, ActionMap actions, bool scripted,
-               std::optional<ResizeStress> stress)
+    SandboxApp(Window* window, render::Renderer* renderer, std::optional<SceneMeshes> meshes,
+               ActionMap actions, bool scripted, std::optional<ResizeStress> stress)
         : window_(window)
         , renderer_(renderer)
+        , meshes_(meshes)
         , actions_(std::move(actions))
         , scripted_(scripted)
-        , stress_(stress) {}
+        , stress_(stress) {
+        camera_.position = dvec3(0.0, 2.0, 20.0);
+        controller_.look_at(camera_, dvec3(0.0, -1.0, 0.0));
+        if (meshes_) {
+            field_ = make_box_field(meshes_->box);
+        }
+    }
 
     void update(const Frame& frame) override {
         if (scripted_) {
@@ -264,6 +370,8 @@ public:
             PLATO_LOG_INFO("Time scale x{}", clock.time_scale());
         }
 
+        const bool flying = update_camera(frame.real_dt);
+
         // Edges become commands, consumed exactly once by the next tick.
         if (actions_.pressed(boost_action)) {
             commands_.push_back(ShipCommand::Boost);
@@ -272,9 +380,13 @@ public:
             commands_.push_back(ShipCommand::Reset);
         }
 
-        // Held input is sampled; every tick this frame reads the same value.
+        // Held input is sampled; every tick this frame reads the same value. While the
+        // camera flies, the keys are the camera's (the stick still steers the ship).
         thrust_ = dvec3(static_cast<f64>(actions_.value(thrust_x_action)),
                         static_cast<f64>(actions_.value(thrust_y_action)), 0.0);
+        if (flying) {
+            thrust_ = dvec3(0.0);
+        }
         if (glm::length(thrust_) > 1.0) {
             thrust_ = glm::normalize(thrust_);
         }
@@ -299,16 +411,35 @@ public:
         const dvec3 acceleration = thrust_ * (max_thrust / ship_mass);
         current_.velocity += acceleration * tick.dt;
         current_.position += current_.velocity * tick.dt;
+
+        // dq/dt = 1/2 w q, with w the angular velocity (rad/s, world frame) as a
+        // quaternion. Exact for a constant w over one tick: rotate by |w| dt about w.
+        previous_spin_ = spin_;
+        const dvec3 angular_velocity(0.3, 0.8, 0.15);
+        const f64 angle = glm::length(angular_velocity) * tick.dt;
+        spin_.orientation = glm::normalize(glm::angleAxis(angle, glm::normalize(angular_velocity)) *
+                                           spin_.orientation);
     }
 
     void render(const Frame& frame) override {
         // Interpolate between the last two ticks for smooth display at any frame rate.
         const dvec3 shown = glm::mix(previous_.position, current_.position, frame.alpha);
         const dvec3 velocity = glm::mix(previous_.velocity, current_.velocity, frame.alpha);
+        const dquat spin = glm::slerp(previous_spin_.orientation, spin_.orientation, frame.alpha);
+        ship_shown_ = shown;
 
         if (renderer_ != nullptr) {
-            // The camera rides with the ship, so the stars stream past as it drifts.
-            const auto drawn = renderer_->draw({.camera_position = shown,
+            render::Camera view_camera = camera_;
+            if (follow_) {
+                view_camera.position += shown; // the camera's position is relative to the ship
+            }
+            instances_.assign(field_.begin(), field_.end());
+            if (meshes_) {
+                instances_.push_back({.mesh = meshes_->cube, .orientation = spin});
+                instances_.push_back({.mesh = meshes_->ship, .position = shown});
+            }
+            const auto drawn = renderer_->draw({.camera = view_camera,
+                                                .meshes = instances_,
                                                 .time = frame.loop.clock().sim_time(),
                                                 .background_color = space_color(velocity),
                                                 .nebula_tint = {0.20F, 0.08F, 0.30F, 0.5F}});
@@ -329,11 +460,13 @@ public:
         const LoopStats& stats = frame.loop.stats();
         const std::string status =
             clock.paused() ? " [paused]" : std::format(" x{}", clock.time_scale());
+        const dvec3 eye = follow_ ? camera_.position + shown : camera_.position;
         window_->set_title(std::format(
-            "Plato sandbox | t {:.2f} s{} | pos ({:+.1f}, {:+.1f}) m | vel ({:+.1f}, {:+.1f}) m/s "
-            "| {:.0f} fps, {:.0f} ticks/s",
+            "Plato sandbox | t {:.2f} s{} | ship ({:+.1f}, {:+.1f}) m, ({:+.1f}, {:+.1f}) m/s "
+            "| camera ({:+.0f}, {:+.0f}, {:+.0f}) {:.0f} m/s{} | {:.0f} fps",
             clock.sim_time(), status, shown.x, shown.y, current_.velocity.x, current_.velocity.y,
-            stats.frames_per_second, stats.ticks_per_second));
+            eye.x, eye.y, eye.z, controller_.speed, follow_ ? " following" : "",
+            stats.frames_per_second));
     }
 
     [[nodiscard]] const ShipState& state() const noexcept { return current_; }
@@ -341,6 +474,44 @@ public:
     [[nodiscard]] const std::optional<ResizeStress>& stress() const noexcept { return stress_; }
 
 private:
+    /// Fly the camera this frame (real time). Returns whether the mouse is flying it,
+    /// in which case the movement keys belong to the camera.
+    bool update_camera(f64 real_dt) {
+        if (actions_.pressed(follow_action)) {
+            follow_ = !follow_;
+            // Keep the view where it is: switch between world and ship-relative positions.
+            camera_.position += follow_ ? -ship_shown_ : ship_shown_;
+            PLATO_LOG_INFO("Camera {} the ship", follow_ ? "follows" : "stops following");
+        }
+        if (window_ != nullptr && actions_.pressed(fly_action)) {
+            window_->set_relative_mouse_mode(true);
+        }
+        if (window_ != nullptr && actions_.released(fly_action)) {
+            window_->set_relative_mouse_mode(false);
+        }
+        const bool flying = actions_.down(fly_action);
+
+        render::FreeFlyController::Controls controls;
+        const auto dt = static_cast<f32>(real_dt);
+        // Gamepad stick: up is negative, and pushing up should look up.
+        controls.look = vec2(actions_.value(stick_x_action), -actions_.value(stick_y_action)) *
+                        (stick_look_rate * dt);
+        if (flying) {
+            // Screen y grows downward; moving the mouse up looks up.
+            controls.look += vec2(actions_.value(mouse_x_action), -actions_.value(mouse_y_action)) *
+                             mouse_look_rate;
+            controls.move = vec3(actions_.value(move_x_action), actions_.value(move_y_action),
+                                 actions_.value(move_z_action));
+            controls.boost = actions_.down(fast_action) ? 5.0F : 1.0F;
+            if (const f32 wheel = actions_.value(speed_action); wheel != 0.0F) {
+                controller_.speed = std::clamp(
+                    controller_.speed * std::pow(1.25, static_cast<f64>(wheel)), 0.5, 20000.0);
+            }
+        }
+        controller_.update(camera_, controls, real_dt);
+        return flying;
+    }
+
     /// Deep-space navy at rest; the faster the ship goes, the more the colour leans
     /// toward its direction of travel (red/green from x/y). Kept dark so the stars stand
     /// out. Linear RGB.
@@ -359,6 +530,7 @@ private:
 
     Window* window_;
     render::Renderer* renderer_;
+    std::optional<SceneMeshes> meshes_;
     bool render_failed_ = false;
     ActionMap actions_;
     bool scripted_;
@@ -367,6 +539,15 @@ private:
     std::vector<ShipCommand> commands_;
     ShipState previous_;
     ShipState current_;
+    SpinState previous_spin_;
+    SpinState spin_;
+
+    render::Camera camera_;
+    render::FreeFlyController controller_;
+    bool follow_ = false;
+    dvec3 ship_shown_{0.0};
+    std::vector<render::MeshInstance> field_;
+    std::vector<render::MeshInstance> instances_; ///< This frame's draw list.
     f64 title_timer_ = 0.0;
 };
 
@@ -426,7 +607,17 @@ int main(int argc, char** argv) {
         }
         renderer.emplace(std::move(*created));
         PLATO_LOG_INFO("Controls: WASD / left stick thrust, Space boost, R reset, P pause,");
-        PLATO_LOG_INFO("          . single step, [ ] time scale, V vsync, Esc quit");
+        PLATO_LOG_INFO("          . single step, [ ] time scale, V vsync, Esc quit;");
+        PLATO_LOG_INFO("          hold right mouse to fly: mouse look, WASD/QE move, Shift fast,");
+        PLATO_LOG_INFO("          wheel speed; right stick looks; F follows the ship");
+    }
+
+    std::optional<SceneMeshes> meshes;
+    if (renderer) {
+        meshes = create_scene_meshes(*renderer);
+        if (!meshes) {
+            return EXIT_FAILURE;
+        }
     }
 
     const MainLoopConfig config{
@@ -437,8 +628,8 @@ int main(int argc, char** argv) {
         .max_ticks = options.ticks != 0 ? options.ticks : (options.headless ? 600 : 0),
     };
     MainLoop loop(*platform, config);
-    SandboxApp app(window ? &*window : nullptr, renderer ? &*renderer : nullptr, make_actions(),
-                   options.headless,
+    SandboxApp app(window ? &*window : nullptr, renderer ? &*renderer : nullptr, meshes,
+                   make_actions(), options.headless,
                    options.resize_stress && window ? std::optional<ResizeStress>(ResizeStress{})
                                                    : std::nullopt);
 
@@ -459,6 +650,8 @@ int main(int argc, char** argv) {
                        stats.frames_in_flight, stats.pending_deletions);
         PLATO_LOG_INFO("Shader reloads: {} applied, {} rejected", stats.shader_reloads,
                        stats.failed_shader_reloads);
+        PLATO_LOG_INFO("Last frame: {} draws, {} triangles; {} meshes, {} bytes uploaded",
+                       stats.draws, stats.triangles, stats.meshes, stats.uploaded_bytes);
         if (app.stress()) {
             app.stress()->report();
         }

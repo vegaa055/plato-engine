@@ -129,15 +129,66 @@ TEST_CASE("pipelines get their layouts from reflection") {
         CHECK(pipeline.error().code == ErrorCode::NotFound);
     }
     {
-        // Vertex attributes need vertex buffers (Phase 1.4).
+        // Vertex inputs come from a vertex buffer whose layout matches the shader's.
         auto mesh = ShaderModule::create(*device, *reflect_code, "reflect_test");
         REQUIRE(mesh.has_value());
         const ShaderStage mesh_stages[] = {{.module = &*mesh, .entry_point = "vs_main"},
                                            {.module = &*mesh, .entry_point = "fs_main"}};
+        auto unlaid = GraphicsPipeline::create(
+            *device, {.name = "No layout", .stages = mesh_stages, .color_formats = formats});
+        REQUIRE_FALSE(unlaid.has_value());
+        CHECK(unlaid.error().code == ErrorCode::InvalidData);
+
+        const VertexAttribute attributes[] = {
+            {.location = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 0},
+            {.location = 1, .format = VK_FORMAT_R32G32_SFLOAT, .offset = 12}};
         auto pipeline = GraphicsPipeline::create(
-            *device, {.name = "Mesh", .stages = mesh_stages, .color_formats = formats});
-        REQUIRE_FALSE(pipeline.has_value());
-        CHECK(pipeline.error().code == ErrorCode::Unsupported);
+            *device, {.name = "Mesh",
+                      .stages = mesh_stages,
+                      .color_formats = formats,
+                      .vertex_layout = {.stride = 20, .attributes = attributes},
+                      .depth_format = VK_FORMAT_D32_SFLOAT,
+                      .cull_mode = VK_CULL_MODE_BACK_BIT});
+        REQUIRE(pipeline.has_value());
+        CHECK(pipeline->push_constants().size == 96);
     }
     CHECK(device->validation_counts().errors == 0);
+}
+
+TEST_CASE("vertex layouts are checked against the shader's inputs") {
+    const auto code = test_shader("reflect_test");
+    if (!code) {
+        return;
+    }
+    const auto reflected = reflect_spirv(*code);
+    REQUIRE(reflected.has_value()); // reads float3 at location 0, float2 at location 1
+
+    const VertexAttribute good[] = {
+        {.location = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 0},
+        {.location = 1, .format = VK_FORMAT_R32G32_SFLOAT, .offset = 12}};
+    CHECK(check_vertex_layout(*reflected, {.stride = 20, .attributes = good}).has_value());
+
+    // Extra attributes the shader ignores are fine.
+    const VertexAttribute extra[] = {
+        {.location = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 0},
+        {.location = 1, .format = VK_FORMAT_R32G32_SFLOAT, .offset = 12},
+        {.location = 2, .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = 20}};
+    CHECK(check_vertex_layout(*reflected, {.stride = 36, .attributes = extra}).has_value());
+
+    const VertexAttribute missing[] = {
+        {.location = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 0}};
+    const auto no_uv = check_vertex_layout(*reflected, {.stride = 12, .attributes = missing});
+    REQUIRE_FALSE(no_uv.has_value());
+    CHECK(no_uv.error().code == ErrorCode::InvalidData);
+
+    const VertexAttribute wrong_format[] = {
+        {.location = 0, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 0},
+        {.location = 1, .format = VK_FORMAT_R32G32B32_SFLOAT, .offset = 12}};
+    CHECK_FALSE(
+        check_vertex_layout(*reflected, {.stride = 24, .attributes = wrong_format}).has_value());
+
+    // An attribute starting past the end of the vertex.
+    CHECK_FALSE(check_vertex_layout(*reflected, {.stride = 12, .attributes = good}).has_value());
+    // No vertex buffer at all.
+    CHECK_FALSE(check_vertex_layout(*reflected, {}).has_value());
 }

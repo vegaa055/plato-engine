@@ -42,6 +42,18 @@ background with the build's own command and swapped in within a second. A compil
 logged with the compiler's message and the previous shader keeps drawing. Recompiled shaders
 go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 
+### Sandbox controls
+
+| Input | Does |
+|---|---|
+| Hold right mouse | Fly the camera: mouse looks, WASD moves, Q/E down/up, Shift faster, wheel changes speed |
+| Gamepad right stick | Look |
+| WASD / left stick | Thrust the ship (when not flying the camera) |
+| Space, R | Boost, reset the ship |
+| F | Camera follows the ship |
+| P, `.`, `[` `]` | Pause, single step, time scale |
+| V, Esc | Toggle vsync, quit |
+
 | Preset | Use |
 |---|---|
 | `debug` | Day-to-day development; asserts on |
@@ -64,9 +76,10 @@ engine/platform/  SDL3 layer: window, events, input state, input actions, runnin
 engine/runtime/   main loop: fixed-step simulation, interpolated render, headless mode
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
                   GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
-                  pipelines whose layouts come from reflection
+                  pipelines whose layouts come from reflection, buffers and images (VMA),
+                  staging uploads
 engine/render/    renderer: frames in flight, swapchain rebuilds, shader library (hot reload),
-                  procedural starfield background
+                  meshes, reverse-Z depth, camera and free-fly controller, procedural sky
 engine/render/shaders/  Slang shaders (compiled at build time; lib/ holds shared modules)
 apps/sandbox/  interactive test-bed: `sandbox`, `sandbox --headless [--realtime]`,
                `--ticks N` / `--frames N` stop after N ticks / frames,

@@ -1,66 +1,49 @@
-// BackgroundPass: the procedural starfield (shaders/background.slang), drawn as one
-// fullscreen triangle before anything else.
+// BackgroundPass: the sky at infinity (shaders/background.slang), drawn as one
+// fullscreen triangle before the scene. It depends only on the camera's orientation.
 #pragma once
 
 #include <plato/core/math.hpp>
 #include <plato/core/result.hpp>
 #include <plato/render/renderer.hpp>
-#include <plato/rhi/pipeline.hpp>
 
-namespace plato::rhi {
-class DeletionQueue;
-}
+#include "shader_pipeline.hpp"
 
 namespace plato::render {
 
-class ShaderLibrary;
-
-/// Mirrors BackgroundConstants in background.slang. The pipeline checks the size
-/// against the shader's reflected push-constant block, so a mismatch is an error at
-/// load (or reload) time, not garbage on screen.
+/// Mirrors BackgroundConstants in background.slang; the pipeline checks the size
+/// against the shader's reflected block, so a mismatch fails at load or reload time.
 struct BackgroundConstants {
-    vec4 base_color;      ///< rgb: deep-space colour (linear)
-    vec4 tint;            ///< rgb: nebula colour, a: nebula strength
-    vec4 layer_offsets01; ///< star layers 0 and 1: offset in cells (xy, zw)
-    vec4 layer_offset2;   ///< xy: star layer 2 offset in cells, z: time in seconds
-    vec2 resolution;      ///< pixels
-    vec2 unused;
+    vec4 base_color;     ///< rgb: deep-space colour (linear)
+    vec4 tint;           ///< rgb: nebula colour, a: nebula strength
+    vec4 camera_right;   ///< xyz: camera right * tan(fov/2) * aspect
+    vec4 camera_up;      ///< xyz: camera up * tan(fov/2)
+    vec4 camera_forward; ///< xyz: camera forward, w: time in seconds
+    vec2 resolution;     ///< pixels
+    f32 pixel_angle;     ///< radians per pixel (vertically)
+    f32 unused;
 };
-static_assert(sizeof(BackgroundConstants) == 80);
+static_assert(sizeof(BackgroundConstants) == 96);
 
-/// The per-frame constants for `view` on a `resolution`-pixel target. The camera
-/// position (double precision, metres) becomes small wrapped offsets here, on the CPU.
+/// The constants for `view` on a `resolution`-pixel target. Only the camera's
+/// orientation matters: the sky is infinitely far away.
 [[nodiscard]] BackgroundConstants make_background_constants(const FrameView& view,
                                                             vec2 resolution) noexcept;
 
 class BackgroundPass {
 public:
-    /// Fails if the shader is missing or does not match BackgroundConstants.
-    [[nodiscard]] static Result<BackgroundPass> create(const rhi::Device& device,
-                                                       ShaderLibrary& shaders, VkFormat format);
+    [[nodiscard]] static Result<BackgroundPass>
+    create(const rhi::Device& device, ShaderLibrary& shaders, VkFormat color, VkFormat depth);
 
-    /// Build a new pipeline (after a shader reload, or for a new target format). On
-    /// success the old one is retired through `deletions` at `safe_after`; on failure
-    /// the old one stays and keeps drawing.
-    [[nodiscard]] Result<void> rebuild(VkFormat format, rhi::DeletionQueue& deletions,
-                                       u64 safe_after);
-
-    /// Inside dynamic rendering to a `extent`-sized target of format() format.
+    /// Inside dynamic rendering to an `extent`-sized target.
     void record(VkCommandBuffer cmd, VkExtent2D extent, const FrameView& view) const;
 
-    [[nodiscard]] VkFormat format() const noexcept { return format_; }
+    [[nodiscard]] ShaderPipeline& pipeline() noexcept { return pipeline_; }
 
 private:
-    BackgroundPass(const rhi::Device& device, const rhi::ShaderModule& shader) noexcept
-        : device_(&device)
-        , shader_(&shader) {}
+    explicit BackgroundPass(ShaderPipeline pipeline) noexcept
+        : pipeline_(std::move(pipeline)) {}
 
-    [[nodiscard]] Result<rhi::GraphicsPipeline> build(VkFormat format) const;
-
-    const rhi::Device* device_;
-    const rhi::ShaderModule* shader_; ///< Owned by the ShaderLibrary; replaced on reload.
-    rhi::GraphicsPipeline pipeline_;
-    VkFormat format_ = VK_FORMAT_UNDEFINED;
+    ShaderPipeline pipeline_;
 };
 
 } // namespace plato::render

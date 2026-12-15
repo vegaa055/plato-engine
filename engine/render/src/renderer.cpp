@@ -3,9 +3,11 @@
 #include <plato/platform/window.hpp>
 #include <plato/render/renderer.hpp>
 #include <plato/render/shader_library.hpp>
+#include <plato/rhi/buffer.hpp>
 #include <plato/rhi/deletion_queue.hpp>
 #include <plato/rhi/swapchain.hpp>
 #include <plato/rhi/timeline.hpp>
+#include <plato/rhi/upload.hpp>
 
 #include <algorithm>
 #include <format>
@@ -14,16 +16,21 @@
 #include <vector>
 
 #include "background_pass.hpp"
+#include "mesh_pass.hpp"
 
 namespace plato::render {
 namespace {
 
 constexpr u32 max_frames_in_flight = 4;
 
-/// Layout transition for a whole colour image (synchronization2).
-void transition_image(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
-                      VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
-                      VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access) {
+/// 32-bit float depth: every desktop GPU renders to it, and reverse-Z needs the float.
+constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
+
+/// Layout transition for a whole image (synchronization2).
+void transition_image(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
+                      VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 src_stage,
+                      VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage,
+                      VkAccessFlags2 dst_access) {
     VkImageMemoryBarrier2 barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
     barrier.srcStageMask = src_stage;
@@ -35,7 +42,7 @@ void transition_image(VkCommandBuffer cmd, VkImage image, VkImageLayout from, Vk
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = image;
-    barrier.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+    barrier.subresourceRange = {.aspectMask = aspect,
                                 .baseMipLevel = 0,
                                 .levelCount = 1,
                                 .baseArrayLayer = 0,
@@ -79,9 +86,15 @@ struct Renderer::Impl {
     std::optional<rhi::Swapchain> swapchain;
     std::optional<rhi::Timeline> timeline;
     rhi::DeletionQueue deletions;
+    rhi::StagingUploader uploader;
     std::optional<ShaderLibrary> shaders;
-    /// Empty when the background shader is missing: frames are then a plain clear.
+    /// Empty when their shaders are missing: frames are then a plain clear.
     std::optional<BackgroundPass> background;
+    std::optional<MeshPass> mesh_pass;
+    MeshStore meshes;
+    /// One depth buffer, shared by the frames in flight (they run in order on one
+    /// queue, and each frame clears it). Resized with the swapchain.
+    std::optional<rhi::Image> depth;
     std::vector<FrameSlot> frames;
     /// One per swapchain image: presentation may hold an image's semaphore after the
     /// frame that signalled it finished, so it is reused only when that image is
@@ -94,7 +107,8 @@ struct Renderer::Impl {
     RendererStats stats;
 
     explicit Impl(rhi::Device&& created) noexcept
-        : device(std::move(created)) {}
+        : device(std::move(created))
+        , uploader(device) {}
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
     Impl(Impl&&) = delete;
@@ -107,6 +121,10 @@ struct Renderer::Impl {
         }
         device.wait_idle();
         deletions.flush();
+        uploader.clear();
+        meshes.clear();
+        depth.reset();
+        mesh_pass.reset();
         background.reset();
         shaders.reset();
         for (const VkSemaphore semaphore : render_finished) {
@@ -126,9 +144,10 @@ struct Renderer::Impl {
 
     [[nodiscard]] Result<void> create_frame_slots(u32 count);
     [[nodiscard]] Result<void> create_present_semaphores();
+    [[nodiscard]] Result<void> create_depth_buffer();
     [[nodiscard]] Result<void> rebuild_swapchain(ivec2 pixels);
     void reload_shaders();
-    void record(const FrameSlot& frame, u32 image_index, const FrameView& view) const;
+    void record(const FrameSlot& frame, u32 image_index, const FrameView& view);
     [[nodiscard]] Result<void> submit(FrameSlot& frame, u32 image_index);
 };
 
@@ -179,6 +198,19 @@ Result<void> Renderer::Impl::create_present_semaphores() {
     return {};
 }
 
+Result<void> Renderer::Impl::create_depth_buffer() {
+    auto image = rhi::Image::create(device, {.name = "Depth",
+                                             .extent = swapchain->extent(),
+                                             .format = depth_format,
+                                             .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                                             .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
+    if (!image) {
+        return std::unexpected(image.error());
+    }
+    depth.emplace(std::move(*image));
+    return {};
+}
+
 Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
     // Anything submitted so far may still use the old swapchain and its semaphores.
     // The extra frames of margin cover presentation, which the timeline does not track.
@@ -200,31 +232,49 @@ Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
     }
     ++stats.swapchain_rebuilds;
     swapchain_stale = false;
+
+    // The depth buffer follows the swapchain's size. Only submitted frames use the old
+    // one (presentation never touches it).
+    if (depth) {
+        deletions.push(timeline->last_submitted(),
+                       [old = std::move(*depth)]() mutable { old = {}; });
+        depth.reset();
+    }
+    if (auto created = create_depth_buffer(); !created) {
+        return created;
+    }
     return create_present_semaphores();
 }
 
 void Renderer::Impl::reload_shaders() {
     const std::vector<std::string> changed = shaders->poll();
-    const bool shader_changed = std::ranges::contains(changed, std::string("background"));
-    const bool format_changed = background && background->format() != swapchain->format();
-    if (!background || (!shader_changed && !format_changed)) {
-        return;
-    }
-    // Frames already submitted may still be using the old pipeline.
-    if (auto rebuilt =
-            background->rebuild(swapchain->format(), deletions, timeline->last_submitted());
-        !rebuilt) {
-        ++stats.failed_shader_reloads;
-        PLATO_LOG_ERROR("Background pipeline not rebuilt; keeping the previous one: {}",
-                        rebuilt.error());
-        return;
-    }
-    if (shader_changed) {
-        ++stats.shader_reloads;
+    ShaderPipeline* pipelines[] = {background ? &background->pipeline() : nullptr,
+                                   mesh_pass ? &mesh_pass->pipeline() : nullptr};
+    for (ShaderPipeline* pipeline : pipelines) {
+        if (pipeline == nullptr) {
+            continue;
+        }
+        const bool shader_changed = std::ranges::contains(changed, pipeline->shader_name());
+        const bool format_changed = pipeline->color_format() != swapchain->format();
+        if (!shader_changed && !format_changed) {
+            continue;
+        }
+        // Frames already submitted may still be using the old pipeline.
+        if (auto rebuilt = pipeline->rebuild(swapchain->format(), depth_format, deletions,
+                                             timeline->last_submitted());
+            !rebuilt) {
+            ++stats.failed_shader_reloads;
+            PLATO_LOG_ERROR("Pipeline for '{}' not rebuilt; keeping the previous one: {}",
+                            pipeline->shader_name(), rebuilt.error());
+            continue;
+        }
+        if (shader_changed) {
+            ++stats.shader_reloads;
+        }
     }
 }
 
-void Renderer::Impl::record(const FrameSlot& frame, u32 image_index, const FrameView& view) const {
+void Renderer::Impl::record(const FrameSlot& frame, u32 image_index, const FrameView& view) {
     const vec4& color = view.background_color;
     const VkCommandBuffer cmd = frame.command_buffer;
     const VkImage image = swapchain->images()[image_index];
@@ -235,38 +285,77 @@ void Renderer::Impl::record(const FrameSlot& frame, u32 image_index, const Frame
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     PLATO_VK_VERIFY(vkBeginCommandBuffer(cmd, &begin));
 
+    // New meshes' data first, so this frame can draw them. The staging buffers are
+    // freed once this submission (the next timeline value) completes.
+    uploader.record(cmd, deletions, timeline->last_submitted() + 1);
+
     // The previous contents are discarded (UNDEFINED). The wait on the acquire semaphore
     // happens at COLOR_ATTACHMENT_OUTPUT, so the transition is ordered after it.
-    transition_image(
-        cmd, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_NONE,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    transition_image(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_NONE,
+                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    // The depth buffer is cleared each frame, but the previous frame may still be
+    // writing it: wait for those writes, then discard.
+    constexpr VkPipelineStageFlags2 depth_stages =
+        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    transition_image(cmd, depth->handle(), VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                     VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, depth_stages,
+                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, depth_stages,
+                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
 
-    VkRenderingAttachmentInfo attachment{};
-    attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    attachment.imageView = swapchain->image_views()[image_index];
-    attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    attachment.clearValue.color = {{color.r, color.g, color.b, 1.0F}};
+    VkRenderingAttachmentInfo color_attachment{};
+    color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    color_attachment.imageView = swapchain->image_views()[image_index];
+    color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    color_attachment.clearValue.color = {{color.r, color.g, color.b, 1.0F}};
+
+    VkRenderingAttachmentInfo depth_attachment{};
+    depth_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    depth_attachment.imageView = depth->view();
+    depth_attachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    depth_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth_attachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    depth_attachment.clearValue.depthStencil = {.depth = 0.0F, .stencil = 0}; // reverse-Z: far
 
     VkRenderingInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
     rendering.renderArea = {.offset = {0, 0}, .extent = extent};
     rendering.layerCount = 1;
     rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachments = &attachment;
+    rendering.pColorAttachments = &color_attachment;
+    rendering.pDepthAttachment = &depth_attachment;
     vkCmdBeginRendering(cmd, &rendering);
+
+    const VkViewport viewport{.x = 0.0F,
+                              .y = 0.0F,
+                              .width = static_cast<f32>(extent.width),
+                              .height = static_cast<f32>(extent.height),
+                              .minDepth = 0.0F,
+                              .maxDepth = 1.0F};
+    const VkRect2D scissor{.offset = {0, 0}, .extent = extent};
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+
     if (background) {
         background->record(cmd, extent, view);
     }
-    // Geometry goes here from Phase 1.4.
+    MeshPassStats drawn;
+    if (mesh_pass) {
+        drawn = mesh_pass->record(cmd, extent, view, meshes);
+    }
+    stats.draws = drawn.draws;
+    stats.triangles = drawn.triangles;
     vkCmdEndRendering(cmd);
 
     transition_image(
-        cmd, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-        VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
+        cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
 
     PLATO_VK_VERIFY(vkEndCommandBuffer(cmd));
 }
@@ -342,6 +431,9 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     if (auto created = impl->create_present_semaphores(); !created) {
         return std::unexpected(created.error());
     }
+    if (auto created = impl->create_depth_buffer(); !created) {
+        return std::unexpected(created.error());
+    }
 
     auto shaders = ShaderLibrary::create(
         impl->device, {.directory = desc.shader_directory, .hot_reload = desc.shader_hot_reload});
@@ -349,13 +441,20 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
         return std::unexpected(shaders.error());
     }
     impl->shaders.emplace(std::move(*shaders));
-    auto background =
-        BackgroundPass::create(impl->device, *impl->shaders, impl->swapchain->format());
-    if (background) {
+
+    // Missing shaders are not fatal: a build without the Vulkan SDK has none.
+    const VkFormat color_format = impl->swapchain->format();
+    if (auto background =
+            BackgroundPass::create(impl->device, *impl->shaders, color_format, depth_format)) {
         impl->background.emplace(std::move(*background));
     } else {
-        // Not fatal: a build without the Vulkan SDK has no compiled shaders.
         PLATO_LOG_WARN("No background ({}); frames will be a plain clear", background.error());
+    }
+    if (auto mesh_pass =
+            MeshPass::create(impl->device, *impl->shaders, color_format, depth_format)) {
+        impl->mesh_pass.emplace(std::move(*mesh_pass));
+    } else {
+        PLATO_LOG_WARN("No mesh pipeline ({}); meshes will not be drawn", mesh_pass.error());
     }
     PLATO_LOG_INFO("Renderer ready: {} frames in flight, shaders from {}", desc.frames_in_flight,
                    impl->shaders->directory().string());
@@ -367,6 +466,61 @@ Renderer::Renderer(std::unique_ptr<Impl> impl) noexcept
 Renderer::~Renderer() = default;
 Renderer::Renderer(Renderer&& other) noexcept = default;
 Renderer& Renderer::operator=(Renderer&& other) noexcept = default;
+
+Result<MeshHandle> Renderer::create_mesh(const MeshData& mesh, std::string_view name) {
+    if (mesh.vertices.empty() || mesh.indices.empty() || mesh.indices.size() % 3 != 0) {
+        return fail(ErrorCode::InvalidArgument,
+                    "mesh '{}' needs vertices and a multiple of 3 indices (has {} and {})", name,
+                    mesh.vertices.size(), mesh.indices.size());
+    }
+    Impl& r = *impl_;
+    const std::span<const std::byte> vertex_bytes = std::as_bytes(std::span(mesh.vertices));
+    const std::span<const std::byte> index_bytes = std::as_bytes(std::span(mesh.indices));
+
+    auto vertices = rhi::Buffer::create(
+        r.device, {.name = std::format("{} vertices", name),
+                   .size = vertex_bytes.size(),
+                   .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                   .memory = rhi::MemoryUsage::GpuOnly});
+    if (!vertices) {
+        return std::unexpected(vertices.error());
+    }
+    auto indices = rhi::Buffer::create(
+        r.device, {.name = std::format("{} indices", name),
+                   .size = index_bytes.size(),
+                   .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                   .memory = rhi::MemoryUsage::GpuOnly});
+    if (!indices) {
+        return std::unexpected(indices.error());
+    }
+    if (auto uploaded = r.uploader.upload(*vertices, vertex_bytes); !uploaded) {
+        return std::unexpected(uploaded.error());
+    }
+    if (auto uploaded = r.uploader.upload(*indices, index_bytes); !uploaded) {
+        return std::unexpected(uploaded.error());
+    }
+    return r.meshes.emplace(GpuMesh{.vertices = std::move(*vertices),
+                                    .indices = std::move(*indices),
+                                    .index_count = static_cast<u32>(mesh.indices.size()),
+                                    .name = std::string(name)});
+}
+
+void Renderer::destroy_mesh(MeshHandle mesh) {
+    Impl& r = *impl_;
+    GpuMesh* gpu = r.meshes.get(mesh);
+    if (gpu == nullptr) {
+        return;
+    }
+    // Submitted frames may still draw it; a pending upload into it is recorded (and
+    // ordered) before any later frame, so retiring after the next one covers both.
+    r.deletions.push(r.timeline->last_submitted() + 1,
+                     [old = std::move(*gpu)]() mutable { old = {}; });
+    r.meshes.erase(mesh);
+}
+
+bool Renderer::has_mesh(MeshHandle mesh) const noexcept {
+    return impl_->meshes.contains(mesh);
+}
 
 Result<FrameStatus> Renderer::draw(const FrameView& view) {
     Impl& r = *impl_;
@@ -458,6 +612,8 @@ RendererStats Renderer::stats() const noexcept {
     stats.pending_deletions = impl_->deletions.size();
     // Compile errors are counted by the library; pipeline rejections here.
     stats.failed_shader_reloads += impl_->shaders->failed_reloads();
+    stats.meshes = impl_->meshes.size();
+    stats.uploaded_bytes = impl_->uploader.total_bytes();
     return stats;
 }
 

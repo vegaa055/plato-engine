@@ -220,8 +220,10 @@ Consequences:
 - Simulation positions are `glm::dvec3`, and Jolt is built with `JPH_DOUBLE_PRECISION`.
 - Rendering uses **camera-relative** coordinates: `(float)(object_pos_d − camera_pos_d)`.
   The GPU never sees an absolute world position.
-- Depth uses **reverse-Z with an infinite far plane** from day one. Logarithmic depth or
-  multi-frustum rendering comes later, for mm-to-AU scenes.
+- Depth uses **reverse-Z with an infinite far plane** from day one (32-bit float depth;
+  ADR 0005). Logarithmic depth or multi-frustum rendering comes later, for mm-to-AU scenes.
+- The view matrix carries rotation only; the sky background uses view directions only.
+  Neither ever sees a position.
 - Interstellar distances need the **reference-frame tree**: positions are stored relative to the
   nearest frame (a star system), never to one galactic origin.
 

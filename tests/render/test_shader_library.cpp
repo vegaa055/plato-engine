@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <random>
 #include <string>
@@ -54,30 +55,35 @@ TEST_CASE("depfiles: escapes and line continuations") {
     CHECK(parse_depfile("").empty());
 }
 
-TEST_CASE("starfield offsets stay small and seamless however far the camera goes") {
+TEST_CASE("the sky depends on where the camera looks, never on where it is") {
     const vec2 resolution(1280.0F, 720.0F);
-    const BackgroundConstants home = make_background_constants({}, resolution);
-    CHECK(home.layer_offsets01 == vec4(0.0F));
+    FrameView view;
+    view.time = 12.5;
+    const f32 tan_half = std::tan(0.5F * glm::radians(60.0F));
+    const BackgroundConstants home = make_background_constants(view, resolution);
+    CHECK(home.camera_forward.x == doctest::Approx(0.0F));
+    CHECK(home.camera_forward.z == doctest::Approx(-1.0F));
+    CHECK(home.camera_forward.w == doctest::Approx(12.5F)); // time rides along
+    CHECK(home.camera_up.y == doctest::Approx(tan_half));
+    CHECK(home.camera_right.x == doctest::Approx(tan_half * 1280.0F / 720.0F));
+    CHECK(home.pixel_angle == doctest::Approx(2.0F * tan_half / 720.0F));
     CHECK(home.resolution == resolution);
 
-    // Ten light-hours out: offsets are still wrapped into [0, 256) cells.
-    FrameView far;
-    far.camera_position = dvec3(1.08e13, -3.3e12, 0.0);
-    const BackgroundConstants away = make_background_constants(far, resolution);
-    for (const f32 offset : {away.layer_offsets01.x, away.layer_offsets01.y, away.layer_offsets01.z,
-                             away.layer_offsets01.w, away.layer_offset2.x, away.layer_offset2.y}) {
-        CHECK(offset >= 0.0F);
-        CHECK(offset < 256.0F);
-    }
+    // Ten light-hours away, the sky is the same: the stars are infinitely far.
+    FrameView away = view;
+    away.camera.position = dvec3(1.08e13, -3.3e12, 4.0e11);
+    const BackgroundConstants far = make_background_constants(away, resolution);
+    CHECK(far.camera_forward == home.camera_forward);
+    CHECK(far.camera_right == home.camera_right);
+    CHECK(far.camera_up == home.camera_up);
 
-    // The near layer repeats every 256 cells x 40 px / 4 px per metre = 2560 m: a camera
-    // one period along sees exactly the same sky.
-    FrameView a;
-    a.camera_position = dvec3(123.25, 0.0, 0.0);
-    FrameView b = a;
-    b.camera_position.x += 2560.0;
-    CHECK(make_background_constants(a, resolution).layer_offsets01.x ==
-          doctest::Approx(make_background_constants(b, resolution).layer_offsets01.x));
+    // Turning does change it.
+    FrameView turned = view;
+    FreeFlyController controller;
+    controller.look_at(turned.camera, dvec3(1.0, 0.0, 0.0));
+    const BackgroundConstants right = make_background_constants(turned, resolution);
+    CHECK(right.camera_forward.x == doctest::Approx(1.0F));
+    CHECK(right.camera_right.z == doctest::Approx(tan_half * 1280.0F / 720.0F));
 }
 
 namespace {

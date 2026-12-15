@@ -1,10 +1,14 @@
 # plato::render: draws frames on top of plato::rhi: frame architecture, shader library
-# (hot reload), background starfield.
+# (hot reload), meshes with a reverse-Z depth buffer, camera, procedural sky.
 
 add_library(plato_render
     src/background_pass.cpp
+    src/camera.cpp
+    src/mesh.cpp
+    src/mesh_pass.cpp
     src/renderer.cpp
     src/shader_library.cpp
+    src/shader_pipeline.cpp
 )
 add_library(plato::render ALIAS plato_render)
 
@@ -16,7 +20,7 @@ plato_set_compile_options(plato_render)
 # Engine shaders, compiled to <build>/bin/shaders/*.spv. Apps that render depend on
 # this target so the shaders are always up to date.
 plato_add_shaders(plato_render_shaders
-    SOURCES      shaders/background.slang
+    SOURCES      shaders/background.slang shaders/mesh.slang
     INCLUDE_DIRS shaders/lib
 )
 add_dependencies(plato_render plato_render_shaders)

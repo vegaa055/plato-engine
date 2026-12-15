@@ -51,6 +51,7 @@ add_test(NAME plato_runtime_tests COMMAND plato_runtime_tests)
 # --- plato::rhi ---------------------------------------------------------------
 add_executable(plato_rhi_tests
     main.cpp
+    rhi/test_buffer.cpp
     rhi/test_deletion_queue.cpp
     rhi/test_device.cpp
     rhi/test_gpu_selection.cpp
@@ -74,6 +75,8 @@ target_compile_definitions(plato_rhi_tests PRIVATE PLATO_TEST_SHADER_DIR="${PLAT
 # --- plato::render ------------------------------------------------------------
 add_executable(plato_render_tests
     main.cpp
+    render/test_camera.cpp
+    render/test_mesh.cpp
     render/test_shader_library.cpp
 )
 target_include_directories(plato_render_tests PRIVATE

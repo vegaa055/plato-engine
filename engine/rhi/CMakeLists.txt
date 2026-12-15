@@ -3,6 +3,7 @@
 # VMA implementation are private.
 
 add_library(plato_rhi
+    src/buffer.cpp
     src/deletion_queue.cpp
     src/device.cpp
     src/gpu_selection.cpp
@@ -10,6 +11,7 @@ add_library(plato_rhi
     src/shader.cpp
     src/swapchain.cpp
     src/timeline.cpp
+    src/upload.cpp
     src/vma.cpp
     src/vulkan.cpp
 )

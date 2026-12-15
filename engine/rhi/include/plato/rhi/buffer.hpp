@@ -1,0 +1,104 @@
+// GPU buffers and images, allocated with VMA.
+//
+// Memory kinds, by who writes and who reads:
+//   GpuOnly   device-local; filled by copies (StagingUploader) or by the GPU itself.
+//   Upload    host-visible, persistently mapped, written sequentially by the CPU
+//             (staging buffers, per-frame constants).
+//   Readback  host-visible, persistently mapped, cached for CPU reads (GPU -> CPU).
+#pragma once
+
+#include <plato/core/result.hpp>
+#include <plato/core/types.hpp>
+#include <plato/rhi/vulkan.hpp>
+
+#include <cstddef>
+#include <span>
+#include <string_view>
+
+struct VmaAllocator_T;  // NOLINT(readability-identifier-naming): VMA's own names
+struct VmaAllocation_T; // NOLINT(readability-identifier-naming)
+
+namespace plato::rhi {
+
+class Device;
+
+enum class MemoryUsage : u8 { GpuOnly, Upload, Readback };
+
+struct BufferDesc {
+    std::string_view name;
+    u64 size = 0;
+    VkBufferUsageFlags usage = 0;
+    MemoryUsage memory = MemoryUsage::GpuOnly;
+};
+
+/// A VkBuffer and its memory. Move-only; frees both.
+class Buffer {
+public:
+    [[nodiscard]] static Result<Buffer> create(const Device& device, const BufferDesc& desc);
+
+    Buffer() = default;
+    ~Buffer();
+    Buffer(const Buffer&) = delete;
+    Buffer& operator=(const Buffer&) = delete;
+    Buffer(Buffer&& other) noexcept;
+    Buffer& operator=(Buffer&& other) noexcept;
+
+    [[nodiscard]] VkBuffer handle() const noexcept { return buffer_; }
+    [[nodiscard]] u64 size() const noexcept { return size_; }
+    /// The mapped bytes of an Upload or Readback buffer (coherent: no flushes needed);
+    /// empty for GpuOnly.
+    [[nodiscard]] std::span<std::byte> mapped() const noexcept { return mapped_; }
+    [[nodiscard]] explicit operator bool() const noexcept { return buffer_ != VK_NULL_HANDLE; }
+
+private:
+    void destroy() noexcept;
+
+    VmaAllocator_T* allocator_ = nullptr;
+    VmaAllocation_T* allocation_ = nullptr;
+    VkBuffer buffer_ = VK_NULL_HANDLE;
+    u64 size_ = 0;
+    std::span<std::byte> mapped_{};
+};
+
+struct ImageDesc {
+    std::string_view name;
+    VkExtent2D extent{};
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    VkImageUsageFlags usage = 0;
+    /// COLOR, DEPTH (and STENCIL): what the default view covers.
+    VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+};
+
+/// A 2D device-local image (one mip, one layer) and a view of it. Move-only.
+class Image {
+public:
+    [[nodiscard]] static Result<Image> create(const Device& device, const ImageDesc& desc);
+
+    Image() = default;
+    ~Image();
+    Image(const Image&) = delete;
+    Image& operator=(const Image&) = delete;
+    Image(Image&& other) noexcept;
+    Image& operator=(Image&& other) noexcept;
+
+    [[nodiscard]] VkImage handle() const noexcept { return image_; }
+    [[nodiscard]] VkImageView view() const noexcept { return view_; }
+    [[nodiscard]] VkFormat format() const noexcept { return format_; }
+    [[nodiscard]] VkExtent2D extent() const noexcept { return extent_; }
+    [[nodiscard]] VkImageAspectFlags aspect() const noexcept { return aspect_; }
+    [[nodiscard]] explicit operator bool() const noexcept { return image_ != VK_NULL_HANDLE; }
+
+private:
+    void destroy() noexcept;
+
+    VkDevice device_ = VK_NULL_HANDLE;
+    VmaAllocator_T* allocator_ = nullptr;
+    VmaAllocation_T* allocation_ = nullptr;
+    VkImage image_ = VK_NULL_HANDLE;
+    VkImageView view_ = VK_NULL_HANDLE;
+    VkFormat format_ = VK_FORMAT_UNDEFINED;
+    VkExtent2D extent_{};
+    VkImageAspectFlags aspect_ = 0;
+};
+
+} // namespace plato::rhi

@@ -89,6 +89,5 @@ private:
 };
 
 [[nodiscard]] std::string_view to_string(VkPresentModeKHR mode) noexcept;
-[[nodiscard]] std::string_view to_string(VkFormat format) noexcept;
 
 } // namespace plato::rhi

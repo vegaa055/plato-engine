@@ -1,0 +1,66 @@
+// ShaderPipeline: a graphics pipeline built from one shader in the ShaderLibrary
+// (entry points vs_main and fs_main), rebuilt when that shader is hot-reloaded or the
+// render targets' formats change. Internal to plato::render.
+#pragma once
+
+#include <plato/core/result.hpp>
+#include <plato/rhi/pipeline.hpp>
+
+#include <string>
+#include <vector>
+
+namespace plato::rhi {
+class DeletionQueue;
+}
+
+namespace plato::render {
+
+class ShaderLibrary;
+
+struct ShaderPipelineConfig {
+    std::string shader; ///< ShaderLibrary name, e.g. "mesh".
+    std::string name;   ///< Debug name.
+    /// sizeof the C++ push-constant struct; must equal the shader's block.
+    u32 push_constant_size = 0;
+    u32 vertex_stride = 0;
+    std::vector<rhi::VertexAttribute> vertex_attributes{};
+    bool depth_test = false;
+    bool depth_write = false;
+    VkCullModeFlags cull_mode = VK_CULL_MODE_NONE;
+};
+
+class ShaderPipeline {
+public:
+    [[nodiscard]] static Result<ShaderPipeline>
+    create(const rhi::Device& device, ShaderLibrary& shaders, ShaderPipelineConfig config,
+           VkFormat color_format, VkFormat depth_format);
+
+    /// Build anew for these formats. On success the old pipeline is retired through
+    /// `deletions` at `safe_after`; on failure the old one stays and keeps drawing.
+    [[nodiscard]] Result<void> rebuild(VkFormat color_format, VkFormat depth_format,
+                                       rhi::DeletionQueue& deletions, u64 safe_after);
+
+    [[nodiscard]] const rhi::GraphicsPipeline& pipeline() const noexcept { return pipeline_; }
+    [[nodiscard]] const std::string& shader_name() const noexcept { return config_.shader; }
+    [[nodiscard]] VkFormat color_format() const noexcept { return color_format_; }
+    [[nodiscard]] VkFormat depth_format() const noexcept { return depth_format_; }
+
+private:
+    ShaderPipeline(const rhi::Device& device, const rhi::ShaderModule& shader,
+                   ShaderPipelineConfig config) noexcept
+        : device_(&device)
+        , shader_(&shader)
+        , config_(std::move(config)) {}
+
+    [[nodiscard]] Result<rhi::GraphicsPipeline> build(VkFormat color_format,
+                                                      VkFormat depth_format) const;
+
+    const rhi::Device* device_;
+    const rhi::ShaderModule* shader_; ///< Owned by the ShaderLibrary; replaced on reload.
+    ShaderPipelineConfig config_;
+    rhi::GraphicsPipeline pipeline_;
+    VkFormat color_format_ = VK_FORMAT_UNDEFINED;
+    VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
+};
+
+} // namespace plato::render

@@ -9,6 +9,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <cmath>
 #include <numbers>
 
 #if !defined(GLM_FORCE_DEPTH_ZERO_TO_ONE) || !defined(GLM_FORCE_EXPLICIT_CTOR)
@@ -40,6 +41,24 @@ using glm::dvec4;
 
 inline constexpr double pi = std::numbers::pi;
 inline constexpr double tau = 2.0 * std::numbers::pi;
+
+/// Perspective projection for Vulkan with reverse-Z and an infinite far plane.
+///
+/// View space is right-handed: x right, y up, looking down -z. Clip space is Vulkan's:
+/// y points down the screen (flipped here, the one place it is handled) and depth runs
+/// 0..1. A point at distance `near` gets depth 1 and depth falls toward 0 with
+/// distance, never reaching it: there is no far plane to clip planets and stars.
+/// Floats are densest near 0, so reverse-Z spends that precision on the distance.
+[[nodiscard]] inline mat4 perspective_reverse_z(float vertical_fov, float aspect,
+                                                float near) noexcept {
+    const float f = 1.0F / std::tan(vertical_fov * 0.5F);
+    mat4 m(0.0F);
+    m[0][0] = f / aspect;
+    m[1][1] = -f;    // Vulkan's y points down
+    m[2][3] = -1.0F; // w = -z: distance in front of the camera
+    m[3][2] = near;  // z = near, so depth = near / distance
+    return m;
+}
 
 /// The one sanctioned way to hand a simulation position to the GPU: subtract the
 /// camera position in double precision, then narrow the (small) difference to float.

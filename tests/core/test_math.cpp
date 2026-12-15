@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <type_traits>
 
 using namespace plato::literals;
@@ -32,4 +33,29 @@ TEST_CASE("projection uses Vulkan's [0, 1] depth range") {
     const plato::mat4 projection = glm::perspective(1.0F, 16.0F / 9.0F, 1.0F, 100.0F);
     const plato::vec4 near_point = projection * plato::vec4(0.0F, 0.0F, -1.0F, 1.0F);
     CHECK(near_point.z / near_point.w == doctest::Approx(0.0F));
+}
+
+TEST_CASE("reverse-Z projection: near is depth 1, infinity is depth 0, +y is up") {
+    const float near = 0.1F;
+    const plato::mat4 projection = plato::perspective_reverse_z(1.2F, 2.0F, near);
+    const auto ndc = [&](plato::vec3 view) {
+        const plato::vec4 clip = projection * plato::vec4(view, 1.0F);
+        return plato::vec3(clip) / clip.w;
+    };
+
+    CHECK(ndc({0.0F, 0.0F, -near}).z == doctest::Approx(1.0F));
+    // Depth is near / distance: no far plane, and it never reaches 0.
+    CHECK(ndc({0.0F, 0.0F, -10.0F}).z == doctest::Approx(0.01F));
+    CHECK(ndc({0.0F, 0.0F, -1.0e9F}).z > 0.0F);
+    CHECK(ndc({0.0F, 0.0F, -1.0e9F}).z < 1.0e-9F);
+    // Nearer is greater: reverse-Z tests with GREATER_OR_EQUAL.
+    CHECK(ndc({0.0F, 0.0F, -5.0F}).z > ndc({0.0F, 0.0F, -6.0F}).z);
+
+    // Vulkan's clip-space y points down the screen, so up in view space is negative y.
+    CHECK(ndc({0.0F, 1.0F, -1.0F}).y < 0.0F);
+    CHECK(ndc({1.0F, 0.0F, -1.0F}).x > 0.0F);
+    // The vertical field of view spans the screen: tan(fov/2) up is the top edge.
+    CHECK(ndc({0.0F, std::tan(0.6F), -1.0F}).y == doctest::Approx(-1.0F));
+    // The aspect ratio widens it: 2 x tan(fov/2) across is the right edge.
+    CHECK(ndc({2.0F * std::tan(0.6F), 0.0F, -1.0F}).x == doctest::Approx(1.0F));
 }

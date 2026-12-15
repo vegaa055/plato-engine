@@ -1,28 +1,28 @@
-// Background: a procedural starfield with three parallax layers and a faint nebula,
-// drawn as one fullscreen triangle (no vertex buffers).
+// Background: the sky at infinity, drawn as one fullscreen triangle before the scene.
 //
-// The CPU turns the camera position (double precision, metres) into per-layer offsets
-// measured in star cells and wrapped to [0, 256). The patterns repeat every 256 cells,
-// so the wrap is invisible and the floats stay small however far the camera travels.
-// That is the engine's precision rule in miniature: doubles on the CPU, small floats
-// on the GPU.
+// Stars are infinitely far away, so the sky depends only on the direction a pixel
+// looks in, never on where the camera is: turning the camera turns the sky, flying
+// does not move it. Each pixel's view direction picks a face of a cube around the
+// camera; each face is a grid of cells, and a cell may hold one star. Three grids of
+// different sizes give faint, middling and bright stars. A band of 3D noise is the
+// nebula (a galactic plane, tilted).
 
 import noise;
 
-/// Must match render::BackgroundConstants in background_pass.cpp (checked through
+/// Must match render::BackgroundConstants in background_pass.hpp (checked through
 /// reflection when the pipeline is built).
 struct BackgroundConstants {
-    float4 base_color;      // rgb: deep-space colour (linear)
-    float4 tint;            // rgb: nebula colour, a: nebula strength
-    float4 layer_offsets01; // star layers 0 and 1: offset in cells (xy, zw)
-    float4 layer_offset2;   // xy: star layer 2 offset in cells, z: time in seconds
-    float2 resolution;      // pixels
-    float2 unused;
+    float4 base_color;     // rgb: deep-space colour (linear)
+    float4 tint;           // rgb: nebula colour, a: nebula strength
+    float4 camera_right;   // xyz: camera right * tan(fov/2) * aspect
+    float4 camera_up;      // xyz: camera up * tan(fov/2)
+    float4 camera_forward; // xyz: camera forward, w: time in seconds
+    float2 resolution;     // pixels
+    float pixel_angle;     // radians per pixel (vertically)
+    float unused;
 };
 
 [[vk::push_constant]] BackgroundConstants constants;
-
-static const float pattern_period = 256.0; // cells; matches the CPU's wrap
 
 struct VertexOutput {
     float4 position : SV_Position;
@@ -37,41 +37,64 @@ VertexOutput vs_main(uint vertex_id: SV_VertexID) {
     return output;
 }
 
-/// Brightness of the star (if any) in this pixel's cell.
-float star_layer(float2 pixel, float2 offset, float cell_px, float density, float radius_px,
+/// The cube face `direction` points at (0-5) and the position on it, in [-1, 1].
+float2 cube_face(float3 direction, out float face) {
+    const float3 a = abs(direction);
+    if (a.x >= a.y && a.x >= a.z) {
+        face = direction.x > 0.0 ? 0.0 : 1.0;
+        return direction.yz / a.x;
+    }
+    if (a.y >= a.z) {
+        face = direction.y > 0.0 ? 2.0 : 3.0;
+        return direction.xz / a.y;
+    }
+    face = direction.z > 0.0 ? 4.0 : 5.0;
+    return direction.xy / a.z;
+}
+
+/// Brightness of the star (if any) near `direction` on a grid of `cells` per face edge.
+float star_layer(float2 face_uv, float face, float cells, float density, float radius_px,
                  float time) {
-    const float2 uv = pixel / cell_px + offset;
-    const float2 cell = wrap(floor(uv), pattern_period);
+    const float2 uv = (face_uv * 0.5 + 0.5) * cells;
+    const float2 cell = floor(uv) + face * 4096.0; // distinct cells on every face
     if (hash12(cell) > density) {
         return 0.0;
     }
     const float2 centre = float2(hash12(cell + 11.3), hash12(cell + 27.7)) * 0.8 + 0.1;
-    const float dist = length((frac(uv) - centre) * cell_px);
+    // Cell units to pixels: a face edge spans ~90 degrees (2 units of face_uv).
+    const float cell_angle = 2.0 / cells;
+    const float dist_px = length(frac(uv) - centre) * cell_angle / constants.pixel_angle;
     const float brightness = 0.4 + 0.6 * hash12(cell + 3.1);
     const float twinkle =
         0.85 + 0.15 * sin(time * (1.0 + 3.0 * hash12(cell + 5.9)) + 6.2832 * hash12(cell + 8.2));
-    const float core = saturate(1.0 - dist / radius_px);
-    const float glow = exp(-dist * dist / (radius_px * radius_px * 6.0)) * 0.25;
+    const float core = saturate(1.0 - dist_px / radius_px);
+    const float glow = exp(-dist_px * dist_px / (radius_px * radius_px * 6.0)) * 0.25;
     return brightness * twinkle * (core * core + glow);
 }
 
 [shader("fragment")]
 float4 fs_main(VertexOutput input) : SV_Target {
-    const float2 pixel = input.position.xy - 0.5 * constants.resolution;
-    const float time = constants.layer_offset2.z;
+    // This pixel's view direction. Screen y points down; camera up points up.
+    const float2 ndc = input.position.xy / constants.resolution * 2.0 - 1.0;
+    const float3 direction = normalize(constants.camera_forward.xyz +
+                                       constants.camera_right.xyz * ndc.x -
+                                       constants.camera_up.xyz * ndc.y);
+    const float time = constants.camera_forward.w;
 
     float3 color = constants.base_color.rgb;
 
-    // Nebula, on the farthest layer's grid (96 px cells, 1/8 scale: period 32).
-    const float nebula = fbm((pixel / 96.0 + constants.layer_offset2.xy) / 8.0, pattern_period / 8.0);
-    color += constants.tint.rgb * constants.tint.a * smoothstep(0.4, 0.9, nebula);
+    // Nebula: noise concentrated in a tilted band around the sky.
+    const float3 band_normal = normalize(float3(0.25, 0.9, 0.35));
+    const float band = exp(-pow(dot(direction, band_normal) / 0.3, 2.0));
+    const float nebula = fbm(direction * 2.5) * band;
+    color += constants.tint.rgb * constants.tint.a * smoothstep(0.25, 0.75, nebula);
 
-    // Near, middle and far stars.
-    color += star_layer(pixel, constants.layer_offsets01.xy, 40.0, 0.10, 1.6, time) *
-             float3(1.0, 0.95, 0.9);
-    color += star_layer(pixel, constants.layer_offsets01.zw, 64.0, 0.12, 1.2, time) * 0.7 *
-             float3(0.85, 0.9, 1.0);
-    color += star_layer(pixel, constants.layer_offset2.xy, 96.0, 0.15, 0.9, time) * 0.45;
+    // Bright, middling and faint stars.
+    float face;
+    const float2 face_uv = cube_face(direction, face);
+    color += star_layer(face_uv, face, 24.0, 0.30, 1.6, time) * float3(1.0, 0.95, 0.9);
+    color += star_layer(face_uv, face, 48.0, 0.25, 1.2, time) * 0.7 * float3(0.85, 0.9, 1.0);
+    color += star_layer(face_uv, face, 96.0, 0.20, 0.9, time) * 0.45;
 
     return float4(color, 1.0);
 }

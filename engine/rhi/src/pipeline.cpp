@@ -41,6 +41,32 @@ VkPipelineColorBlendAttachmentState blend_state(BlendMode mode) noexcept {
 
 } // namespace
 
+Result<void> check_vertex_layout(const ShaderReflection& reflection, const VertexLayout& layout) {
+    for (const VertexInput& input : reflection.vertex_inputs) {
+        const auto supplied =
+            std::ranges::find(layout.attributes, input.location, &VertexAttribute::location);
+        if (supplied == layout.attributes.end()) {
+            return fail(ErrorCode::InvalidData,
+                        "the vertex shader reads '{}' at location {}, which the vertex layout "
+                        "does not supply",
+                        input.name, input.location);
+        }
+        if (supplied->format != input.format) {
+            return fail(ErrorCode::InvalidData,
+                        "vertex input '{}' (location {}) is {} in the shader but {} in the "
+                        "vertex layout",
+                        input.name, input.location, to_string(input.format),
+                        to_string(supplied->format));
+        }
+        if (supplied->offset >= layout.stride) {
+            return fail(ErrorCode::InvalidData,
+                        "vertex attribute {} starts past the {}-byte stride", input.location,
+                        layout.stride);
+        }
+    }
+    return {};
+}
+
 Result<ShaderReflection> merge_layouts(std::span<const ShaderStage> stages) {
     ShaderReflection merged;
     for (const ShaderStage& stage : stages) {
@@ -109,12 +135,8 @@ Result<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     if (!layout) {
         return fail(layout.error().code, "pipeline '{}': {}", desc.name, layout.error().message);
     }
-    if (!layout->vertex_inputs.empty()) {
-        return fail(ErrorCode::Unsupported,
-                    "pipeline '{}': the vertex shader reads vertex attributes ('{}' at location "
-                    "{}), which need vertex buffers (Phase 1.4)",
-                    desc.name, layout->vertex_inputs.front().name,
-                    layout->vertex_inputs.front().location);
+    if (auto checked = check_vertex_layout(*layout, desc.vertex_layout); !checked) {
+        return fail(checked.error().code, "pipeline '{}': {}", desc.name, checked.error().message);
     }
 
     const VkDevice vk = device.device();
@@ -181,8 +203,24 @@ Result<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
         stage_infos.push_back(info);
     }
 
+    const VkVertexInputBindingDescription vertex_binding{.binding = 0,
+                                                         .stride = desc.vertex_layout.stride,
+                                                         .inputRate = VK_VERTEX_INPUT_RATE_VERTEX};
+    std::vector<VkVertexInputAttributeDescription> vertex_attributes;
+    for (const VertexAttribute& attribute : desc.vertex_layout.attributes) {
+        vertex_attributes.push_back({.location = attribute.location,
+                                     .binding = 0,
+                                     .format = attribute.format,
+                                     .offset = attribute.offset});
+    }
     VkPipelineVertexInputStateCreateInfo vertex_input{};
     vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    if (desc.vertex_layout.stride > 0) {
+        vertex_input.vertexBindingDescriptionCount = 1;
+        vertex_input.pVertexBindingDescriptions = &vertex_binding;
+        vertex_input.vertexAttributeDescriptionCount = static_cast<u32>(vertex_attributes.size());
+        vertex_input.pVertexAttributeDescriptions = vertex_attributes.data();
+    }
 
     VkPipelineInputAssemblyStateCreateInfo input_assembly{};
     input_assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -206,6 +244,11 @@ Result<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
 
     VkPipelineDepthStencilStateCreateInfo depth{};
     depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    if (desc.depth_format != VK_FORMAT_UNDEFINED && desc.depth_test) {
+        depth.depthTestEnable = VK_TRUE;
+        depth.depthWriteEnable = desc.depth_write ? VK_TRUE : VK_FALSE;
+        depth.depthCompareOp = desc.depth_compare;
+    }
 
     const std::vector<VkPipelineColorBlendAttachmentState> attachments(desc.color_formats.size(),
                                                                        blend_state(desc.blend));
