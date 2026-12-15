@@ -1,8 +1,12 @@
 #include <plato/core/log.hpp>
+#include <plato/core/time.hpp>
 #include <plato/platform/window.hpp>
 #include <plato/render/renderer.hpp>
+#include <plato/rhi/deletion_queue.hpp>
 #include <plato/rhi/swapchain.hpp>
+#include <plato/rhi/timeline.hpp>
 
+#include <algorithm>
 #include <format>
 #include <optional>
 #include <utility>
@@ -10,6 +14,8 @@
 
 namespace plato::render {
 namespace {
+
+constexpr u32 max_frames_in_flight = 4;
 
 /// Layout transition for a whole colour image (synchronization2).
 void transition_image(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
@@ -39,25 +45,47 @@ void transition_image(VkCommandBuffer cmd, VkImage image, VkImageLayout from, Vk
     vkCmdPipelineBarrier2(cmd, &dependency);
 }
 
+Result<VkSemaphore> create_binary_semaphore(const rhi::Device& device, std::string_view name) {
+    VkSemaphoreCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    VkSemaphore semaphore = VK_NULL_HANDLE;
+    if (const VkResult r = vkCreateSemaphore(device.device(), &info, nullptr, &semaphore);
+        r != VK_SUCCESS) {
+        return rhi::vk_fail("vkCreateSemaphore", r);
+    }
+    device.set_debug_name(semaphore, name);
+    return semaphore;
+}
+
+/// Everything one frame in flight owns. Reused once the GPU passes `submitted`.
+struct FrameSlot {
+    VkCommandPool command_pool = VK_NULL_HANDLE;
+    VkCommandBuffer command_buffer = VK_NULL_HANDLE;
+    /// Signalled by acquire, waited on by this slot's submission.
+    VkSemaphore image_acquired = VK_NULL_HANDLE;
+    /// Timeline value of this slot's last submission (0 = never used).
+    u64 submitted = 0;
+};
+
 } // namespace
 
 struct Renderer::Impl {
-    const Window* window = nullptr;
+    // Declaration order matters for destruction: the device goes last.
     rhi::Device device;
+    const Window* window = nullptr;
     std::optional<rhi::Swapchain> swapchain;
-    bool vsync = true;
-    bool swapchain_stale = false;
-
-    VkCommandPool command_pool = VK_NULL_HANDLE;
-    VkCommandBuffer command_buffer = VK_NULL_HANDLE;
-    VkFence frame_fence = VK_NULL_HANDLE;
-    VkSemaphore image_acquired = VK_NULL_HANDLE;
-    /// One per swapchain image: presentation may still hold an image's semaphore after
-    /// its fence signalled, so it can only be reused when that image comes round again.
+    std::optional<rhi::Timeline> timeline;
+    rhi::DeletionQueue deletions;
+    std::vector<FrameSlot> frames;
+    /// One per swapchain image: presentation may hold an image's semaphore after the
+    /// frame that signalled it finished, so it is reused only when that image is
+    /// acquired again.
     std::vector<VkSemaphore> render_finished;
 
-    u64 frames_presented = 0;
-    u32 swapchain_rebuilds = 0;
+    bool vsync = true;
+    bool swapchain_stale = false;
+    u64 frame_counter = 0;
+    RendererStats stats;
 
     explicit Impl(rhi::Device&& created) noexcept
         : device(std::move(created)) {}
@@ -72,107 +100,106 @@ struct Renderer::Impl {
             return;
         }
         device.wait_idle();
-        destroy_present_semaphores();
-        if (image_acquired != VK_NULL_HANDLE) {
-            vkDestroySemaphore(vk, image_acquired, nullptr);
+        deletions.flush();
+        for (const VkSemaphore semaphore : render_finished) {
+            vkDestroySemaphore(vk, semaphore, nullptr);
         }
-        if (frame_fence != VK_NULL_HANDLE) {
-            vkDestroyFence(vk, frame_fence, nullptr);
+        for (const FrameSlot& frame : frames) {
+            if (frame.image_acquired != VK_NULL_HANDLE) {
+                vkDestroySemaphore(vk, frame.image_acquired, nullptr);
+            }
+            if (frame.command_pool != VK_NULL_HANDLE) {
+                vkDestroyCommandPool(vk, frame.command_pool, nullptr);
+            }
         }
-        if (command_pool != VK_NULL_HANDLE) {
-            vkDestroyCommandPool(vk, command_pool, nullptr);
-        }
-        swapchain.reset(); // before the device
+        timeline.reset();
+        swapchain.reset();
     }
 
-    [[nodiscard]] Result<void> create_frame_resources();
+    [[nodiscard]] Result<void> create_frame_slots(u32 count);
     [[nodiscard]] Result<void> create_present_semaphores();
-    void destroy_present_semaphores() noexcept;
     [[nodiscard]] Result<void> rebuild_swapchain(ivec2 pixels);
-    void record_clear(VkImage image, VkImageView view, VkExtent2D extent, const vec4& color);
+    void record_clear(const FrameSlot& frame, u32 image_index, const vec4& color) const;
+    [[nodiscard]] Result<void> submit(FrameSlot& frame, u32 image_index);
 };
 
-Result<void> Renderer::Impl::create_frame_resources() {
+Result<void> Renderer::Impl::create_frame_slots(u32 count) {
     const VkDevice vk = device.device();
+    frames.resize(count);
+    for (u32 i = 0; i < count; ++i) {
+        FrameSlot& frame = frames[i];
 
-    VkCommandPoolCreateInfo pool_info{};
-    pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    pool_info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-    pool_info.queueFamilyIndex = device.graphics_queue().family;
-    if (const VkResult r = vkCreateCommandPool(vk, &pool_info, nullptr, &command_pool);
-        r != VK_SUCCESS) {
-        return rhi::vk_fail("vkCreateCommandPool", r);
-    }
-    device.set_debug_name(command_pool, "Frame command pool");
-
-    VkCommandBufferAllocateInfo alloc_info{};
-    alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    alloc_info.commandPool = command_pool;
-    alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    alloc_info.commandBufferCount = 1;
-    if (const VkResult r = vkAllocateCommandBuffers(vk, &alloc_info, &command_buffer);
-        r != VK_SUCCESS) {
-        return rhi::vk_fail("vkAllocateCommandBuffers", r);
-    }
-    device.set_debug_name(command_buffer, "Frame commands");
-
-    VkFenceCreateInfo fence_info{};
-    fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT; // the first frame has nothing to wait for
-    if (const VkResult r = vkCreateFence(vk, &fence_info, nullptr, &frame_fence); r != VK_SUCCESS) {
-        return rhi::vk_fail("vkCreateFence", r);
-    }
-    device.set_debug_name(frame_fence, "Frame fence");
-
-    VkSemaphoreCreateInfo semaphore_info{};
-    semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-    if (const VkResult r = vkCreateSemaphore(vk, &semaphore_info, nullptr, &image_acquired);
-        r != VK_SUCCESS) {
-        return rhi::vk_fail("vkCreateSemaphore", r);
-    }
-    device.set_debug_name(image_acquired, "Image acquired");
-    return create_present_semaphores();
-}
-
-Result<void> Renderer::Impl::create_present_semaphores() {
-    VkSemaphoreCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-    for (u32 i = 0; i < swapchain->image_count(); ++i) {
-        VkSemaphore semaphore = VK_NULL_HANDLE;
-        if (const VkResult r = vkCreateSemaphore(device.device(), &info, nullptr, &semaphore);
+        VkCommandPoolCreateInfo pool_info{};
+        pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        pool_info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT; // reset every frame
+        pool_info.queueFamilyIndex = device.graphics_queue().family;
+        if (const VkResult r = vkCreateCommandPool(vk, &pool_info, nullptr, &frame.command_pool);
             r != VK_SUCCESS) {
-            return rhi::vk_fail("vkCreateSemaphore", r);
+            return rhi::vk_fail("vkCreateCommandPool", r);
         }
-        device.set_debug_name(semaphore, std::format("Render finished {}", i));
-        render_finished.push_back(semaphore);
+        device.set_debug_name(frame.command_pool, std::format("Frame {} command pool", i));
+
+        VkCommandBufferAllocateInfo alloc_info{};
+        alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        alloc_info.commandPool = frame.command_pool;
+        alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        alloc_info.commandBufferCount = 1;
+        if (const VkResult r = vkAllocateCommandBuffers(vk, &alloc_info, &frame.command_buffer);
+            r != VK_SUCCESS) {
+            return rhi::vk_fail("vkAllocateCommandBuffers", r);
+        }
+        device.set_debug_name(frame.command_buffer, std::format("Frame {} commands", i));
+
+        auto semaphore = create_binary_semaphore(device, std::format("Frame {} image acquired", i));
+        if (!semaphore) {
+            return std::unexpected(semaphore.error());
+        }
+        frame.image_acquired = *semaphore;
     }
     return {};
 }
 
-void Renderer::Impl::destroy_present_semaphores() noexcept {
-    for (const VkSemaphore semaphore : render_finished) {
-        vkDestroySemaphore(device.device(), semaphore, nullptr);
+Result<void> Renderer::Impl::create_present_semaphores() {
+    for (u32 i = 0; i < swapchain->image_count(); ++i) {
+        auto semaphore = create_binary_semaphore(device, std::format("Render finished {}", i));
+        if (!semaphore) {
+            return std::unexpected(semaphore.error());
+        }
+        render_finished.push_back(*semaphore);
     }
-    render_finished.clear();
+    return {};
 }
 
 Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
-    auto rebuilt = swapchain->recreate({.width = static_cast<u32>(pixels.x),
-                                        .height = static_cast<u32>(pixels.y),
-                                        .vsync = vsync});
+    // Anything submitted so far may still use the old swapchain and its semaphores.
+    // The extra frames of margin cover presentation, which the timeline does not track.
+    const u64 safe_after = timeline->last_submitted() + u64{stats.frames_in_flight};
+
+    const VkDevice vk = device.device();
+    deletions.push(safe_after, [vk, semaphores = std::move(render_finished)] {
+        for (const VkSemaphore semaphore : semaphores) {
+            vkDestroySemaphore(vk, semaphore, nullptr);
+        }
+    });
+    render_finished.clear();
+
+    auto rebuilt = swapchain->recreate(
+        {.width = static_cast<u32>(pixels.x), .height = static_cast<u32>(pixels.y), .vsync = vsync},
+        deletions, safe_after);
     if (!rebuilt) {
         return rebuilt;
     }
-    ++swapchain_rebuilds;
+    ++stats.swapchain_rebuilds;
     swapchain_stale = false;
-    // recreate() idled the GPU, so no semaphore is in use.
-    destroy_present_semaphores();
     return create_present_semaphores();
 }
 
-void Renderer::Impl::record_clear(VkImage image, VkImageView view, VkExtent2D extent,
-                                  const vec4& color) {
-    const VkCommandBuffer cmd = command_buffer;
+void Renderer::Impl::record_clear(const FrameSlot& frame, u32 image_index,
+                                  const vec4& color) const {
+    const VkCommandBuffer cmd = frame.command_buffer;
+    const VkImage image = swapchain->images()[image_index];
+    const VkExtent2D extent = swapchain->extent();
+
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -187,7 +214,7 @@ void Renderer::Impl::record_clear(VkImage image, VkImageView view, VkExtent2D ex
 
     VkRenderingAttachmentInfo attachment{};
     attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    attachment.imageView = view;
+    attachment.imageView = swapchain->image_views()[image_index];
     attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -211,7 +238,45 @@ void Renderer::Impl::record_clear(VkImage image, VkImageView view, VkExtent2D ex
     PLATO_VK_VERIFY(vkEndCommandBuffer(cmd));
 }
 
+Result<void> Renderer::Impl::submit(FrameSlot& frame, u32 image_index) {
+    VkSemaphoreSubmitInfo waits{};
+    waits.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    waits.semaphore = frame.image_acquired;
+    waits.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+
+    const u64 value = timeline->next_value();
+    VkSemaphoreSubmitInfo signals[2]{};
+    signals[0].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    signals[0].semaphore = render_finished[image_index]; // for present
+    signals[0].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    signals[1] = timeline->signal_info(value, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+
+    VkCommandBufferSubmitInfo commands{};
+    commands.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+    commands.commandBuffer = frame.command_buffer;
+
+    VkSubmitInfo2 submit_info{};
+    submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+    submit_info.waitSemaphoreInfoCount = 1;
+    submit_info.pWaitSemaphoreInfos = &waits;
+    submit_info.commandBufferInfoCount = 1;
+    submit_info.pCommandBufferInfos = &commands;
+    submit_info.signalSemaphoreInfoCount = 2;
+    submit_info.pSignalSemaphoreInfos = signals;
+    if (const VkResult r =
+            vkQueueSubmit2(device.graphics_queue().queue, 1, &submit_info, VK_NULL_HANDLE);
+        r != VK_SUCCESS) {
+        return rhi::vk_fail("vkQueueSubmit2", r);
+    }
+    frame.submitted = value;
+    return {};
+}
+
 Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
+    if (desc.frames_in_flight < 1 || desc.frames_in_flight > max_frames_in_flight) {
+        return fail(ErrorCode::InvalidArgument, "frames_in_flight must be 1-{}, got {}",
+                    max_frames_in_flight, desc.frames_in_flight);
+    }
     desc.device.window = &window;
     auto device = rhi::Device::create(desc.device);
     if (!device) {
@@ -221,6 +286,13 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     auto impl = std::make_unique<Impl>(std::move(*device));
     impl->window = &window;
     impl->vsync = desc.vsync;
+    impl->stats.frames_in_flight = desc.frames_in_flight;
+
+    auto timeline = rhi::Timeline::create(impl->device, "Frame timeline");
+    if (!timeline) {
+        return std::unexpected(timeline.error());
+    }
+    impl->timeline.emplace(std::move(*timeline));
 
     const ivec2 pixels = window.size_in_pixels();
     auto swapchain = rhi::Swapchain::create(impl->device, {.width = static_cast<u32>(pixels.x),
@@ -231,9 +303,13 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     }
     impl->swapchain.emplace(std::move(*swapchain));
 
-    if (auto created = impl->create_frame_resources(); !created) {
+    if (auto created = impl->create_frame_slots(desc.frames_in_flight); !created) {
         return std::unexpected(created.error());
     }
+    if (auto created = impl->create_present_semaphores(); !created) {
+        return std::unexpected(created.error());
+    }
+    PLATO_LOG_INFO("Renderer ready: {} frames in flight", desc.frames_in_flight);
     return Renderer(std::move(impl));
 }
 
@@ -245,19 +321,32 @@ Renderer& Renderer::operator=(Renderer&& other) noexcept = default;
 
 Result<FrameStatus> Renderer::draw_clear(const vec4& color) {
     Impl& r = *impl_;
-    const VkDevice vk = r.device.device();
+    FrameSlot& frame = r.frames[r.frame_counter % r.frames.size()];
+    ++r.frame_counter;
 
-    // 1. Wait until the GPU has finished the previous frame (one frame in flight).
-    if (const VkResult res = vkWaitForFences(vk, 1, &r.frame_fence, VK_TRUE, UINT64_MAX);
-        res != VK_SUCCESS) {
-        return rhi::vk_fail("vkWaitForFences", res);
+    // 1. Wait until the GPU has finished the last frame that used this slot. With two
+    //    slots, that is the frame before last: the GPU keeps working on the previous one.
+    const Stopwatch wait_timer;
+    if (auto waited = r.timeline->wait(frame.submitted); !waited) {
+        return std::unexpected(waited.error());
     }
+    r.stats.gpu_wait_ms = wait_timer.elapsed_seconds() * 1000.0;
 
-    // 2. Keep the swapchain matching the window. A minimized window has no pixels.
+    // 2. Destroy whatever the GPU has finished with.
+    auto completed = r.timeline->completed();
+    if (!completed) {
+        return std::unexpected(completed.error());
+    }
+    r.deletions.collect(*completed);
+
+    // 3. A minimized window has no surface to draw to: draw nothing, rebuild nothing.
     const ivec2 pixels = r.window->size_in_pixels();
-    if (pixels.x <= 0 || pixels.y <= 0) {
+    if (r.window->minimized() || pixels.x <= 0 || pixels.y <= 0) {
+        ++r.stats.frames_skipped;
         return FrameStatus::Skipped;
     }
+
+    // 4. Keep the swapchain matching the window and the vsync setting.
     const VkExtent2D extent = r.swapchain->extent();
     if (r.swapchain_stale || static_cast<u32>(pixels.x) != extent.width ||
         static_cast<u32>(pixels.y) != extent.height) {
@@ -266,53 +355,27 @@ Result<FrameStatus> Renderer::draw_clear(const vec4& color) {
         }
     }
 
-    // 3. Get an image. Out of date: rebuild next frame, draw nothing now.
-    auto acquired = r.swapchain->acquire(r.image_acquired);
+    // 5. Get an image. Out of date: rebuild next frame, draw nothing now.
+    auto acquired = r.swapchain->acquire(frame.image_acquired);
     if (!acquired) {
         return std::unexpected(acquired.error());
     }
     if (acquired->status == rhi::SwapchainStatus::OutOfDate) {
         r.swapchain_stale = true;
+        ++r.stats.frames_skipped;
         return FrameStatus::Skipped;
     }
     r.swapchain_stale = acquired->status == rhi::SwapchainStatus::Suboptimal;
     const u32 index = acquired->index;
 
-    // 4. Record. Reset the fence only now that work is certain to be submitted, or a
-    //    skipped frame would leave it unsignalled and the next wait would hang.
-    PLATO_VK_VERIFY(vkResetFences(vk, 1, &r.frame_fence));
-    PLATO_VK_VERIFY(vkResetCommandPool(vk, r.command_pool, 0));
-    r.record_clear(r.swapchain->images()[index], r.swapchain->image_views()[index],
-                   r.swapchain->extent(), color);
-
-    // 5. Submit: wait for the image, signal "render finished" for present, and the fence.
-    VkSemaphoreSubmitInfo wait{};
-    wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-    wait.semaphore = r.image_acquired;
-    wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-    VkSemaphoreSubmitInfo signal{};
-    signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-    signal.semaphore = r.render_finished[index];
-    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    VkCommandBufferSubmitInfo commands{};
-    commands.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-    commands.commandBuffer = r.command_buffer;
-
-    VkSubmitInfo2 submit{};
-    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-    submit.waitSemaphoreInfoCount = 1;
-    submit.pWaitSemaphoreInfos = &wait;
-    submit.commandBufferInfoCount = 1;
-    submit.pCommandBufferInfos = &commands;
-    submit.signalSemaphoreInfoCount = 1;
-    submit.pSignalSemaphoreInfos = &signal;
-    if (const VkResult res =
-            vkQueueSubmit2(r.device.graphics_queue().queue, 1, &submit, r.frame_fence);
-        res != VK_SUCCESS) {
-        return rhi::vk_fail("vkQueueSubmit2", res);
+    // 6. Record into this slot's pool (the GPU is done with it) and submit.
+    PLATO_VK_VERIFY(vkResetCommandPool(r.device.device(), frame.command_pool, 0));
+    r.record_clear(frame, index, color);
+    if (auto submitted = r.submit(frame, index); !submitted) {
+        return std::unexpected(submitted.error());
     }
 
-    // 6. Present.
+    // 7. Present.
     auto presented =
         r.swapchain->present(r.device.present_queue().queue, r.render_finished[index], index);
     if (!presented) {
@@ -321,18 +384,29 @@ Result<FrameStatus> Renderer::draw_clear(const vec4& color) {
     if (*presented != rhi::SwapchainStatus::Ok) {
         r.swapchain_stale = true;
     }
-    ++r.frames_presented;
+    ++r.stats.frames_presented;
     return FrameStatus::Presented;
+}
+
+void Renderer::set_vsync(bool vsync) noexcept {
+    if (impl_->vsync != vsync) {
+        impl_->vsync = vsync;
+        impl_->swapchain_stale = true;
+    }
+}
+
+bool Renderer::vsync() const noexcept {
+    return impl_->vsync;
 }
 
 const rhi::Device& Renderer::device() const noexcept {
     return impl_->device;
 }
-u64 Renderer::frames_presented() const noexcept {
-    return impl_->frames_presented;
-}
-u32 Renderer::swapchain_rebuilds() const noexcept {
-    return impl_->swapchain_rebuilds;
+
+RendererStats Renderer::stats() const noexcept {
+    RendererStats stats = impl_->stats;
+    stats.pending_deletions = impl_->deletions.size();
+    return stats;
 }
 
 } // namespace plato::render

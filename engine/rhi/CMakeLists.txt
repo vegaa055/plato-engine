@@ -3,9 +3,11 @@
 # VMA implementation are private.
 
 add_library(plato_rhi
+    src/deletion_queue.cpp
     src/device.cpp
     src/gpu_selection.cpp
     src/swapchain.cpp
+    src/timeline.cpp
     src/vma.cpp
     src/vulkan.cpp
 )

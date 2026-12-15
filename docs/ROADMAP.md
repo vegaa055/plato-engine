@@ -44,7 +44,7 @@ windowed and headless, and CI is green.
 | # | Sub-phase | Deliverables |
 |---|---|---|
 | 1.1 ✅ | Device | volk + vk-bootstrap + VMA, Vulkan 1.3 (dynamic rendering, synchronization2), validation layers, debug object names. Clear the screen |
-| 1.2 | Frame architecture | N frames in flight, per-frame command pools, deferred-deletion queue, swapchain recreation on resize/minimize |
+| 1.2 ✅ | Frame architecture | N frames in flight, per-frame command pools, deferred-deletion queue, swapchain recreation on resize/minimize |
 | 1.3 | Shader pipeline | Slang/GLSL → SPIR-V at build time, SPIRV-Reflect for layouts, shader hot reload |
 | 1.4 | Geometry | Triangle → vertex/index buffers (staging uploads) → depth buffer (**reverse-Z, infinite far**) → free-fly camera |
 | 1.5 | Debug tooling | Dear ImGui overlay (frame time, GPU memory), Tracy zones, RenderDoc labels |

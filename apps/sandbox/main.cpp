@@ -1,9 +1,9 @@
 // Sandbox: the interactive test-bed.
 //
 // A tiny Newtonian "ship" (no friction: it keeps drifting) simulated at a fixed 60 Hz
-// and steered by input actions. Phase 1.1 draws with Vulkan for the first time: the
-// screen is cleared to a colour that follows the ship's velocity, and its numbers are
-// in the window title. It demonstrates the main-loop pattern:
+// and steered by input actions. The screen is cleared (Vulkan) to a colour that follows
+// the ship's velocity, and its numbers are in the window title. It demonstrates the
+// main-loop pattern:
 //   - held inputs (thrust) are sampled once per frame into a controls value,
 //   - one-off presses (boost, reset) become commands the next tick consumes once,
 //   - render interpolates between the last two simulation states with alpha.
@@ -18,7 +18,11 @@
 //   --gpu N | --gpu NAME | --gpu integrated   choose a GPU (default: the fastest)
 //   --validation | --no-validation           Vulkan validation (default: on in Debug)
 //   --no-sync-validation                     skip the barrier checks (faster)
-//   --no-vsync                               present as fast as possible
+//   --no-vsync                               present as fast as possible (V toggles)
+//   --frames-in-flight N                     1-4, default 2
+//   --resize-stress                          resize, minimize and restore the window
+//                                            and toggle vsync on a schedule, to test
+//                                            swapchain rebuilds (use with --frames N)
 //
 // A windowed run exits with a failure code if the validation layer reported errors.
 
@@ -33,6 +37,7 @@
 #include <plato/runtime/main_loop.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
@@ -65,6 +70,8 @@ struct Options {
     bool validation = validation_by_default;
     bool sync_validation = true;
     bool vsync = true;
+    u32 frames_in_flight = 2;
+    bool resize_stress = false;
     std::string gpu;
 };
 
@@ -94,6 +101,15 @@ Options parse_options(std::span<char*> args) {
             options.vsync = false;
         } else if (arg == "--gpu" && has_value) {
             options.gpu = args[++i];
+        } else if (arg == "--resize-stress") {
+            options.resize_stress = true;
+        } else if (arg == "--frames-in-flight" && has_value) {
+            const std::string_view text(args[++i]);
+            if (const auto count = parse_count(text); count && *count <= 4) {
+                options.frames_in_flight = static_cast<u32>(*count);
+            } else {
+                PLATO_LOG_WARN("Ignoring invalid --frames-in-flight value '{}' (1-4)", text);
+            }
         } else if ((arg == "--ticks" || arg == "--frames") && has_value) {
             const std::string_view text(args[++i]);
             if (const auto count = parse_count(text)) {
@@ -119,6 +135,7 @@ constexpr ActionId reset_action = "ship.reset"_action;
 constexpr ActionId boost_action = "ship.boost"_action;
 constexpr ActionId thrust_x_action = "ship.thrust_x"_action;
 constexpr ActionId thrust_y_action = "ship.thrust_y"_action;
+constexpr ActionId vsync_action = "render.vsync"_action;
 
 ActionMap make_actions() {
     ActionMap actions;
@@ -129,6 +146,7 @@ ActionMap make_actions() {
     actions.bind("sim.step", KeyBinding{.key = Key::Period});
     actions.bind("sim.faster", KeyBinding{.key = Key::RightBracket});
     actions.bind("sim.slower", KeyBinding{.key = Key::LeftBracket});
+    actions.bind("render.vsync", KeyBinding{.key = Key::V});
     actions.bind("ship.reset", KeyBinding{.key = Key::R});
     actions.bind("ship.boost", KeyBinding{.key = Key::Space});
     actions.bind("ship.boost", GamepadButtonBinding{.button = GamepadButton::South});
@@ -139,6 +157,48 @@ ActionMap make_actions() {
     actions.bind("ship.thrust_y", GamepadAxisBinding{.axis = GamepadAxis::LeftY, .scale = -1.0F});
     return actions;
 }
+
+// --- Resize stress test -------------------------------------------------------------
+
+/// Drives the window through resizes, minimize/restore and vsync changes, a few frames
+/// apart, so every swapchain-rebuild path runs many times under validation.
+class ResizeStress {
+public:
+    void step(Window& window, render::Renderer& renderer, u64 frame) {
+        if (frame % frames_per_step != 0) {
+            return;
+        }
+        const u64 k = frame / frames_per_step;
+        if (window.minimized()) {
+            window.restore();
+            ++restores_;
+        } else if (k % 8 == 7) {
+            window.minimize();
+            ++minimizes_;
+        } else if (k % 13 == 6) {
+            renderer.set_vsync(!renderer.vsync());
+            ++vsync_toggles_;
+        } else {
+            window.set_size(sizes[k % sizes.size()]);
+            ++resizes_;
+        }
+    }
+
+    void report() const {
+        PLATO_LOG_INFO("Resize stress: {} resizes, {} minimizes, {} restores, {} vsync toggles",
+                       resizes_, minimizes_, restores_, vsync_toggles_);
+    }
+
+private:
+    static constexpr u64 frames_per_step = 4;
+    static constexpr std::array sizes{ivec2(1280, 720), ivec2(640, 360),  ivec2(1600, 900),
+                                      ivec2(320, 200),  ivec2(1024, 768), ivec2(800, 800),
+                                      ivec2(1920, 400), ivec2(400, 1000)};
+    u32 resizes_ = 0;
+    u32 minimizes_ = 0;
+    u32 restores_ = 0;
+    u32 vsync_toggles_ = 0;
+};
 
 // --- The simulated ship ----------------------------------------------------------
 
@@ -155,11 +215,13 @@ enum class ShipCommand : u8 { Boost, Reset };
 
 class SandboxApp final : public Application {
 public:
-    SandboxApp(Window* window, render::Renderer* renderer, ActionMap actions, bool scripted)
+    SandboxApp(Window* window, render::Renderer* renderer, ActionMap actions, bool scripted,
+               std::optional<ResizeStress> stress)
         : window_(window)
         , renderer_(renderer)
         , actions_(std::move(actions))
-        , scripted_(scripted) {}
+        , scripted_(scripted)
+        , stress_(stress) {}
 
     void update(const Frame& frame) override {
         if (scripted_) {
@@ -179,6 +241,13 @@ public:
         }
         if (actions_.pressed(step_action) && clock.paused()) {
             clock.step_once();
+        }
+        if (renderer_ != nullptr && actions_.pressed(vsync_action)) {
+            renderer_->set_vsync(!renderer_->vsync());
+            PLATO_LOG_INFO("Vsync {}", renderer_->vsync() ? "on" : "off");
+        }
+        if (stress_ && window_ != nullptr && renderer_ != nullptr) {
+            stress_->step(*window_, *renderer_, frame.index);
         }
         if (actions_.pressed(faster_action) || actions_.pressed(slower_action)) {
             const f64 factor = actions_.pressed(faster_action) ? 2.0 : 0.5;
@@ -256,6 +325,7 @@ public:
 
     [[nodiscard]] const ShipState& state() const noexcept { return current_; }
     [[nodiscard]] bool render_failed() const noexcept { return render_failed_; }
+    [[nodiscard]] const std::optional<ResizeStress>& stress() const noexcept { return stress_; }
 
 private:
     /// Deep-space navy at rest; the faster the ship goes, the more the colour leans
@@ -278,6 +348,7 @@ private:
     bool render_failed_ = false;
     ActionMap actions_;
     bool scripted_;
+    std::optional<ResizeStress> stress_;
     dvec3 thrust_{0.0}; ///< -1..1 per axis, sampled each frame.
     std::vector<ShipCommand> commands_;
     ShipState previous_;
@@ -331,14 +402,15 @@ int main(int argc, char** argv) {
                                  .validation = options.validation,
                                  .synchronization_validation = options.sync_validation,
                                  .gpu = rhi::parse_gpu_preference(options.gpu)},
-                      .vsync = options.vsync});
+                      .vsync = options.vsync,
+                      .frames_in_flight = options.frames_in_flight});
         if (!created) {
             PLATO_LOG_FATAL("Could not start the renderer: {}", created.error());
             return EXIT_FAILURE;
         }
         renderer.emplace(std::move(*created));
         PLATO_LOG_INFO("Controls: WASD / left stick thrust, Space boost, R reset, P pause,");
-        PLATO_LOG_INFO("          . single step, [ ] time scale, Esc quit");
+        PLATO_LOG_INFO("          . single step, [ ] time scale, V vsync, Esc quit");
     }
 
     const MainLoopConfig config{
@@ -350,7 +422,9 @@ int main(int argc, char** argv) {
     };
     MainLoop loop(*platform, config);
     SandboxApp app(window ? &*window : nullptr, renderer ? &*renderer : nullptr, make_actions(),
-                   options.headless);
+                   options.headless,
+                   options.resize_stress && window ? std::optional<ResizeStress>(ResizeStress{})
+                                                   : std::nullopt);
 
     const RunSummary summary = loop.run(app);
     PLATO_LOG_INFO("Ran {} frames and {} ticks: {:.2f} simulated s in {:.3f} real s",
@@ -362,8 +436,14 @@ int main(int argc, char** argv) {
     bool ok = !app.render_failed();
     if (renderer) {
         const rhi::ValidationCounts counts = renderer->device().validation_counts();
-        PLATO_LOG_INFO("Presented {} frames, {} swapchain rebuilds", renderer->frames_presented(),
-                       renderer->swapchain_rebuilds());
+        const render::RendererStats stats = renderer->stats();
+        PLATO_LOG_INFO("Presented {} frames, skipped {}, {} swapchain rebuilds, {} frames in "
+                       "flight, {} deletions pending",
+                       stats.frames_presented, stats.frames_skipped, stats.swapchain_rebuilds,
+                       stats.frames_in_flight, stats.pending_deletions);
+        if (app.stress()) {
+            app.stress()->report();
+        }
         if (renderer->device().validation_enabled()) {
             PLATO_LOG_INFO("Validation: {} errors, {} warnings", counts.errors, counts.warnings);
             ok = ok && counts.errors == 0;

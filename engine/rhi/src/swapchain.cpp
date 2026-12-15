@@ -1,4 +1,5 @@
 #include <plato/core/log.hpp>
+#include <plato/rhi/deletion_queue.hpp>
 #include <plato/rhi/device.hpp>
 #include <plato/rhi/swapchain.hpp>
 
@@ -69,20 +70,25 @@ Swapchain& Swapchain::operator=(Swapchain&& other) noexcept {
     return *this;
 }
 
-Result<void> Swapchain::recreate(const SwapchainDesc& desc) {
-    // Phase 1.2 replaces this full stall with deferred deletion of the old swapchain.
-    device_->wait_idle();
-    const VkSwapchainKHR old = swapchain_;
+Result<void> Swapchain::recreate(const SwapchainDesc& desc, DeletionQueue& deletions,
+                                 u64 safe_after) {
+    const VkSwapchainKHR old = std::exchange(swapchain_, VK_NULL_HANDLE);
     std::vector<VkImageView> old_views = std::move(views_);
+    views_.clear();
     images_.clear();
 
     auto built = build(desc, old);
-    for (const VkImageView view : old_views) {
-        vkDestroyImageView(device_->device(), view, nullptr);
-    }
-    if (old != VK_NULL_HANDLE) {
-        vkDestroySwapchainKHR(device_->device(), old, nullptr);
-    }
+
+    // Frames already submitted may still render to (and present) the old images.
+    const VkDevice device = device_->device();
+    deletions.push(safe_after, [device, old, views = std::move(old_views)] {
+        for (const VkImageView view : views) {
+            vkDestroyImageView(device, view, nullptr);
+        }
+        if (old != VK_NULL_HANDLE) {
+            vkDestroySwapchainKHR(device, old, nullptr);
+        }
+    });
     return built;
 }
 

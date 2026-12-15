@@ -52,12 +52,13 @@ engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O,
                allocators (arena, pool), containers (SlotMap, RingBuffer, TripleBuffer)
 engine/platform/  SDL3 layer: window, events, input state, input actions
 engine/runtime/   main loop: fixed-step simulation, interpolated render, headless mode
-engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names
-engine/render/    renderer (Phase 1.1: clears the screen)
+engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
+                  GPU timeline, deferred deletion
+engine/render/    renderer: frames in flight, swapchain rebuilds (draws a clear colour so far)
 apps/sandbox/  interactive test-bed: `sandbox`, `sandbox --headless [--realtime]`,
                `--ticks N` / `--frames N` stop after N ticks / frames,
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
-               `--no-vsync`
+               `--no-vsync`, `--frames-in-flight N`, `--resize-stress`
 tests/         unit tests (doctest)
 docs/          architecture, roadmap, decisions
 ```

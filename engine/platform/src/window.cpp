@@ -86,6 +86,24 @@ void Window::set_title(std::string_view title) {
     SDL_SetWindowTitle(window_, terminated.c_str());
 }
 
+void Window::set_size(ivec2 size) noexcept {
+    if (!SDL_SetWindowSize(window_, size.x, size.y)) {
+        PLATO_LOG_WARN("Could not resize the window: {}", SDL_GetError());
+    }
+}
+
+void Window::minimize() noexcept {
+    if (!SDL_MinimizeWindow(window_)) {
+        PLATO_LOG_WARN("Could not minimize the window: {}", SDL_GetError());
+    }
+}
+
+void Window::restore() noexcept {
+    if (!SDL_RestoreWindow(window_)) {
+        PLATO_LOG_WARN("Could not restore the window: {}", SDL_GetError());
+    }
+}
+
 void Window::set_relative_mouse_mode(bool enabled) noexcept {
     if (!SDL_SetWindowRelativeMouseMode(window_, enabled)) {
         PLATO_LOG_WARN("Could not set relative mouse mode: {}", SDL_GetError());

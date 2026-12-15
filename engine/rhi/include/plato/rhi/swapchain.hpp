@@ -7,6 +7,10 @@
 // Acquire and present report OutOfDate/Suboptimal instead of failing: the window was
 // resized or moved to another display, and the owner should recreate() the swapchain.
 // Only real failures (device lost, surface lost) come back as errors.
+//
+// recreate() does not stall the GPU. The old swapchain is handed to the new one
+// (oldSwapchain, so the switch is seamless) and its destruction goes to a
+// DeletionQueue, to run once frames still using it have finished.
 #pragma once
 
 #include <plato/core/types.hpp>
@@ -19,6 +23,7 @@
 namespace plato::rhi {
 
 class Device;
+class DeletionQueue;
 
 struct SwapchainDesc {
     u32 width = 0; ///< Window size in pixels.
@@ -49,8 +54,11 @@ public:
     Swapchain(const Swapchain&) = delete;
     Swapchain& operator=(const Swapchain&) = delete;
 
-    /// Replace the swapchain, e.g. after a resize. Waits for the GPU to go idle first.
-    [[nodiscard]] Result<void> recreate(const SwapchainDesc& desc);
+    /// Replace the swapchain, e.g. after a resize. The old one is destroyed through
+    /// `deletions` once the GPU timeline reaches `safe_after`. On failure the swapchain
+    /// is left empty (the old one is retired either way, as Vulkan requires).
+    [[nodiscard]] Result<void> recreate(const SwapchainDesc& desc, DeletionQueue& deletions,
+                                        u64 safe_after);
 
     /// Get the next image to render into. `signal` is signalled when it is ready.
     [[nodiscard]] Result<AcquiredImage> acquire(VkSemaphore signal);

@@ -51,6 +51,11 @@ public:
     [[nodiscard]] bool minimized() const noexcept;
 
     void set_title(std::string_view title);
+    /// Request a new logical size. The OS may adjust it; the change arrives as a
+    /// Resized event and is visible in size() once processed.
+    void set_size(ivec2 size) noexcept;
+    void minimize() noexcept;
+    void restore() noexcept;
     /// Hide and lock the cursor and report only motion: for mouse-look cameras.
     void set_relative_mouse_mode(bool enabled) noexcept;
     [[nodiscard]] bool relative_mouse_mode() const noexcept;
