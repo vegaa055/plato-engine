@@ -1,0 +1,274 @@
+# Plato Engine — Architecture
+
+> *The simulation is the Form; the rendered image is the shadow on the cave wall.*
+
+Plato Engine is a C++ engine for space and science-fiction environments with
+simulation at its core: Newtonian and N-body physics first, everything else built
+around them. This document sets out the rules the code follows. [ROADMAP.md](ROADMAP.md)
+sets out the order it gets built in.
+
+---
+
+## 1. Design pillars
+
+1. **The simulation is the source of truth. Rendering only observes it.**
+   The `sim` and `physics` modules never include renderer, window or GPU headers.
+   The simulation runs headless: as a CLI batch runner, in tests, or on a server.
+   The renderer reads *snapshots* of simulation state and interpolates between them.
+
+2. **Keep data and behavior apart.**
+   - *Definitions* are immutable, shared data assets on disk (a planet's mass, a ship's thrusters).
+   - *Components* are plain structs holding per-entity mutable state (position, velocity, fuel).
+   - *Systems* are functions that turn components (and definitions) into new components.
+   - Systems never call each other directly. They talk through components, events and queues.
+
+3. **Precision by layer.** Simulation uses `double` (SI units, metres, seconds, kilograms).
+   The GPU uses `float`. The conversion happens at a single boundary: camera-relative
+   positions computed in double, then cast to float.
+
+4. **Determinism.** Fixed simulation timestep, explicit system order, seeded RNG, no
+   wall-clock reads inside the simulation. The same scenario plus the same inputs always gives
+   bit-identical snapshots on the same build. That property unlocks replays, regression tests and
+   (later) lockstep networking.
+
+5. **Handles, not pointers.** Cross-system references are generational handles (`Handle<T>`)
+   or asset IDs, never raw pointers. This keeps things safe across reloads, serialization and threads.
+
+6. **Physics is checked against known answers.** Every integrator and solver has tests against
+   analytic or published solutions: Kepler orbits, energy drift bounds, the figure-8 three-body
+   orbit.
+
+---
+
+## 2. Module layout and dependency rules
+
+```
+plato-engine/
+├─ engine/
+│  ├─ core/       math aliases, logging, asserts, memory, containers, jobs, time, GUIDs
+│  ├─ platform/   SDL3: window, input, file system, timers
+│  ├─ reflect/    type registry, serialization (JSON text + binary cooked)
+│  ├─ assets/     asset registry, handles, loaders, cooking, hot reload
+│  ├─ ecs/        EnTT wrapper, scheduling, scene/world serialization
+│  ├─ sim/        units, frames, integrators, N-body, orbital mechanics, time control
+│  ├─ physics/    Jolt bridge (rigid bodies, collision), gravity coupling
+│  ├─ voxel/      chunk storage, meshing, generation, voxel collision
+│  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
+│  ├─ render/     render graph, passes, materials, camera, debug draw
+│  └─ ui/         Dear ImGui integration, inspectors
+├─ apps/
+│  ├─ sandbox/    the interactive test-bed
+│  ├─ simrun/     headless CLI: runs a ScenarioDef, writes CSV/binary output
+│  └─ editor/     (later) the full editor
+├─ shaders/
+├─ assets/        source assets (JSON defs, glTF, textures)
+├─ tests/
+└─ docs/
+```
+
+**Dependency direction (arrows point at what is depended on):**
+
+```
+render ──► rhi ──► platform ──► core
+   │
+   └──(reads snapshots only)──► sim
+physics ──► sim ──► ecs ──► assets ──► reflect ──► core
+voxel  ──► ecs, assets      (voxel/render glue lives in render/)
+```
+
+- `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
+- `core` depends on nothing but the standard library and GLM.
+- If a module needs something from a module "above" it, add an event or interface in the lower
+  module. Do not add an include upward.
+
+---
+
+## 3. The frame: simulation and rendering
+
+```
+ ┌──────────── Simulation (fixed dt, double precision) ─────────────┐
+ │ input → commands → [ forces → integrate → Jolt step → events ]   │
+ │                        → publish SimSnapshot[n]                  │
+ └──────────────────────────────┬───────────────────────────────────┘
+                                │  triple buffer (lock-free handoff)
+ ┌──────────────────────────────▼───────────────────────────────────┐
+ │ Render (variable rate, float, camera-relative)                   │
+ │ interpolate(snap[n-1], snap[n], α) → extract                     │
+ │                    → render graph → present                      │
+ └──────────────────────────────────────────────────────────────────┘
+```
+
+This starts on a single thread with the same structure: an accumulator loop
+("Fix Your Timestep"). Because the boundary is already in place, moving the simulation onto its
+own thread later is a small change rather than a rewrite.
+
+**Time warp:** the simulation clock advances by `dt × warp`. At high warp, the
+`sim` module switches bodies to analytic "on-rails" propagation, or raises the integrator
+order and adapts its step, instead of simply taking bigger steps.
+
+---
+
+## 4. Data model: standalone data containers
+
+### 4.1 Three kinds of data
+
+| Kind | Mutable? | Lives in | Example |
+|---|---|---|---|
+| **Definition** (`*Def`) | No, shared | Asset file (JSON → cooked binary) | `CelestialBodyDef`, `ShipDef`, `ThrusterDef`, `MaterialDef`, `IntegratorDef` |
+| **Component** | Yes, per entity | ECS storage | `SimPosition`, `SimVelocity`, `Mass`, `FuelTank`, `DefLink<ShipDef>` |
+| **Snapshot** | No (once published) | Ring/triple buffer, replay file | `SimSnapshot` (time + SoA arrays of body states) |
+
+A **Scenario** is itself a definition asset. It describes a whole simulation setup: bodies,
+initial conditions, integrator, duration and output probes. The sandbox, the editor and the
+headless `simrun` CLI all load the same scenario files.
+
+### 4.2 Example: definition assets
+
+`assets/bodies/earth.def.json`
+```json
+{
+  "$type": "plato.CelestialBodyDef@1",
+  "id": "body.earth",
+  "gm": 3.986004418e14,
+  "radius": 6.371e6,
+  "j2": 1.08263e-3,
+  "rotation_period": 86164.0905,
+  "visual": "mat.earth_lowpoly"
+}
+```
+
+`assets/scenarios/sun_earth_moon.scenario.json`
+```json
+{
+  "$type": "plato.ScenarioDef@1",
+  "id": "scn.sun_earth_moon",
+  "epoch": "2026-12-15T00:00:00 TDB",
+  "frame": "ssb_inertial",
+  "integrator": { "def": "int.yoshida4", "dt": 60.0 },
+  "bodies": [
+    { "def": "body.sun" },
+    { "def": "body.earth", "orbit": { "parent": "body.sun",   "a": 1.495978707e11, "e": 0.0167 } },
+    { "def": "body.moon",  "orbit": { "parent": "body.earth", "a": 3.844e8,        "e": 0.0549 } }
+  ],
+  "probes": [ { "kind": "total_energy", "every_s": 3600 } ],
+  "duration_s": 31557600
+}
+```
+
+### 4.3 Example: the C++ side
+
+```cpp
+// Definition: immutable, shared, loaded through the asset system.
+struct CelestialBodyDef {
+    AssetId              id;
+    double               gm;              // m^3 / s^2
+    double               radius;          // m
+    double               j2;
+    double               rotation_period; // s
+    AssetRef<MaterialDef> visual;         // render-side data, opaque to sim
+};
+
+// Components: plain per-entity state. No methods with side effects, no pointers.
+struct SimPosition   { glm::dvec3 value; };  // m, relative to owning frame
+struct SimVelocity   { glm::dvec3 value; };  // m/s
+struct GravitySource { double gm; };
+struct FrameParent   { Entity frame; };
+
+// System: behavior is a free function over data.
+void accumulate_gravity(entt::registry& reg, const GravityParams& p);
+void integrate(entt::registry& reg, const IntegratorDef& integ, double dt);
+```
+
+Rules for definitions:
+- Every definition type is registered with `reflect`. That one registration provides JSON
+  load/save, the binary format, the ImGui inspector and diffing.
+- Every file carries `$type` with a schema version. Loading an old version runs a migration
+  function, so asset files never silently break.
+- Definitions reference each other by `AssetId` (a readable string, hashed to 64 bits at cook time).
+  They never embed each other.
+- Render-only data (materials, meshes) is referenced *from* definitions but never read by `sim`.
+
+### 4.4 Core data structures
+
+| Structure | Used for | Phase |
+|---|---|---|
+| Generational handle pool / slot map | GPU resources, assets, anything referenced across systems | 0 |
+| Linear (frame) arena, pool allocator | Per-frame scratch, fixed-size objects | 0 |
+| Ring buffer, triple buffer | Frames in flight; sim→render snapshot handoff | 0–1 |
+| Sparse set (EnTT) | Component storage | 2 |
+| Command buffer (deferred ops) | Structural ECS changes during iteration; undo/redo | 2 |
+| SoA body arrays (`x[], y[], z[], vx[]…`) | N-body hot loops, SIMD, GPU upload | 4 |
+| Timeline buffer (time-indexed samples) | Orbit prediction lines, replay, probes | 4 |
+| Reference-frame tree | Barycentric → body-inertial → body-fixed → ship-local | 4 |
+| Chunk hash map (`ivec3 → Chunk`) + palette compression | Voxel worlds | 3 |
+| BVH | Render culling (Jolt has its own for collision) | 3–7 |
+| Octree (Barnes–Hut) | O(N log N) gravity | 6 |
+| Spatial hash grid | Particle neighbor search (SPH, collisions) | 6–8 |
+| Quadtree on a cube-sphere | Planet terrain LOD | 6 |
+| Sparse voxel octree | Voxel LOD, ray marching | 7+ |
+
+---
+
+## 5. Precision and scale
+
+| Value type | Precision at 10 km | at 1 AU (1.5×10¹¹ m) | at 1 light-year |
+|---|---|---|---|
+| `float` | ~1 mm | ~16 km ❌ | useless |
+| `double` | ~2 pm | ~30 µm | ~2 m |
+
+Consequences:
+- Simulation positions are `glm::dvec3`, and Jolt is built with `JPH_DOUBLE_PRECISION`.
+- Rendering uses **camera-relative** coordinates: `(float)(object_pos_d − camera_pos_d)`.
+  The GPU never sees an absolute world position.
+- Depth uses **reverse-Z with an infinite far plane** from day one. Logarithmic depth or
+  multi-frustum rendering comes later, for mm-to-AU scenes.
+- Interstellar distances need the **reference-frame tree**: positions are stored relative to the
+  nearest frame (a star system), never to one galactic origin.
+
+---
+
+## 6. Libraries
+
+The core stack (C++, SDL3, Vulkan, Jolt Physics, GLM), plus the libraries below. Each one is
+resolved with `find_package` (vcpkg or system packages) and otherwise downloaded with
+FetchContent. See [decision 0001](decisions/0001-build-and-dependencies.md).
+
+| Area | Library | Why |
+|---|---|---|
+| Build | **CMake + presets**, **vcpkg** | Repeatable builds on Windows and Linux |
+| Vulkan setup | **volk**, **vk-bootstrap**, **VulkanMemoryAllocator (VMA)** | Function loading, less instance/device boilerplate, sane GPU memory |
+| Shaders | **Slang** (or GLSL via **shaderc**) + **SPIRV-Reflect** | Modern shading language, modules, reflection for descriptor layouts |
+| ECS | **EnTT** (alternative: flecs) | Fast sparse-set ECS. Its views keep systems as plain functions |
+| Serialization | **glaze** (JSON + binary) | Compile-time reflection of aggregates means almost no boilerplate |
+| Tools UI | **Dear ImGui** (docking), **ImGuizmo**, **ImPlot** | Debug UI, gizmos, live plots of energy drift and orbits |
+| Logging | in-house `plato::log` (`std::format`) | Keeps `core` free of dependencies; sinks for console and file |
+| Profiling | **Tracy**, **RenderDoc**, Vulkan validation layers | CPU and GPU profiling, frame capture |
+| Testing | **doctest** | Unit tests and physics truth tests; header-only, fast to compile |
+| Jobs | **enkiTS** or **Taskflow** (Jolt gets an adapter) | Multithreaded systems, meshing, N-body |
+| Meshes | **fastgltf**, **meshoptimizer** | glTF import, index/vertex optimization, meshlets |
+| Textures | **stb_image**, **KTX-Software** (BasisU) | Load source images, ship compressed GPU textures |
+| Noise | **FastNoise2** | Voxel terrain, asteroids, planet surfaces |
+| Hot reload | **efsw** | Watch files, reload assets and shaders |
+| Random | **PCG** | Small, fast, seedable, reproducible |
+| Audio | **miniaudio** (or SDL3 audio) | Simple, embeddable |
+| Astronomy data | **CSPICE** (JPL ephemerides), **ERFA** (time scales) | Real solar-system positions; TDB/UTC/TAI conversions |
+| Scripting (later) | **Lua + sol2** | Gameplay scripts that only read and write components |
+| Game UI (later) | **RmlUi** | HTML/CSS-like in-game UI |
+
+Compiler baseline: **C++23** (GCC 14+, Clang 18+, MSVC 17.10+), 64-bit only. Avoid C++20
+*modules* for now; build tooling support is still uneven.
+
+---
+
+## 7. Gotchas worth deciding on day one
+
+- **GLM for Vulkan:** define `GLM_FORCE_DEPTH_ZERO_TO_ONE` and `GLM_FORCE_RADIANS`, and handle the
+  Vulkan clip-space Y flip in one place (the projection matrix).
+- **Jolt double precision** must be set identically for Jolt and the engine (same `JPH_*` defines),
+  or you get ODR violations that crash in confusing ways.
+- **Jolt's gravity is uniform.** Set it to zero and apply gravity yourself as per-body forces
+  from `sim`, so Jolt bodies feel the same N-body field as everything else.
+- **Coordinate convention:** pick right-handed, Y-up or Z-up, and write it down. Astronomy data
+  is usually Z-up (ecliptic/equatorial), and glTF is Y-up. Convert at import time, never at runtime.
+- **Units:** SI everywhere inside the engine. Use helper literals (`1.0_km`, `1.0_AU`, `1.0_day`)
+  for readability, but never store anything in non-SI units.

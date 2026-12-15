@@ -1,0 +1,3 @@
+# Engine modules. Order follows the dependency direction in docs/ARCHITECTURE.md:
+# lower layers first.
+add_subdirectory(core)

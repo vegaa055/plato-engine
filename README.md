@@ -1,0 +1,46 @@
+# Plato Engine
+
+A simulation-first C++ engine for space and sci-fi environments: Newtonian and N-body
+physics at the core, with rendering as an observer of the simulation.
+
+> *The simulation is the Form; the rendered image is the shadow on the cave wall.*
+
+- [Architecture](docs/ARCHITECTURE.md): design rules, module layout, data model
+- [Roadmap](docs/ROADMAP.md): phases and milestones
+- [Decisions](docs/decisions/): architecture decision records
+
+## Building
+
+Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 18+ or MSVC 17.10+).
+Dependencies are downloaded automatically on first configure. If `VCPKG_ROOT` is set,
+you can use the `vcpkg-*` presets instead.
+
+```powershell
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug
+```
+
+Executables are written to `build/<preset>/bin/`.
+
+| Preset | Use |
+|---|---|
+| `debug` | Day-to-day development; asserts on |
+| `relwithdebinfo` | Profiling |
+| `release` | Shipping builds |
+| `vcpkg-debug`, `vcpkg-release` | Same, using vcpkg packages |
+
+## Formatting
+
+```powershell
+uvx --from clang-format==18.1.8 clang-format -i (Get-ChildItem engine,apps,tests -Recurse -Include *.hpp,*.cpp).FullName
+```
+
+## Layout
+
+```
+engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O
+apps/sandbox/  interactive test-bed
+tests/         unit tests (doctest)
+docs/          architecture, roadmap, decisions
+```

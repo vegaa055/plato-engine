@@ -1,0 +1,21 @@
+# Build output
+/build/
+/out/
+/install/
+
+# vcpkg
+/vcpkg_installed/
+
+# IDE and tool state
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.user
+.cache/
+CMakeUserPresets.json
+
+# Runtime artifacts
+*.log
+*.rdc
+imgui.ini

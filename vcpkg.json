@@ -1,0 +1,10 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "plato-engine",
+  "version-semver": "0.1.0",
+  "description": "Simulation-first engine for space and sci-fi environments",
+  "dependencies": [
+    "glm",
+    "doctest"
+  ]
+}

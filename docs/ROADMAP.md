@@ -1,0 +1,217 @@
+# Plato Engine — Roadmap
+
+Ten phases, each split into sub-phases. Every sub-phase ends in something you can **run or test**.
+Every phase ends in a **milestone demo** that proves the pieces work together. The rules the code
+follows are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+Guiding order: **foundation → first pixels → data spine → simple worlds → Newtonian core →
+rigid bodies → scale → fidelity → more physics → tools and gameplay.** Physics shows up early
+(Phase 4) because it is the heart of the engine. High-fidelity rendering waits until the simulation
+is solid.
+
+```
+P0 Foundations ─► P1 First Light ─► P2 Engine Spine ─┬─► P3 Simple Worlds ──────────┐
+                                                     └─► P4 Newtonian Core ─► P5 Rigid Bodies ─► P6 Scale ─► P7 Fidelity
+                                                                                     └─► P8 More Physics
+                                                                    P9 Tools & Gameplay (grows alongside P5+)
+```
+
+P3 and P4 are independent of each other. Alternate between them when you want a change of pace.
+
+---
+
+## Phase 0 — Foundations
+
+*Goal: a project that builds cleanly everywhere, with a core library and a main loop.*
+
+| # | Sub-phase | Deliverables |
+|---|---|---|
+| 0.1 ✅ | Repo and build | `git init`, CMake presets (Debug/Release/RelWithDebInfo), vcpkg manifest, warnings as errors, clang-format, clang-tidy, CI (GitHub Actions: Windows and Linux) |
+| 0.2 ✅ | Core library | Logging, asserts, `Result<T>` / `std::expected`, GLM aliases (`vec3`/`dvec3`), SI unit literals, GUID/`AssetId` hashing, file I/O |
+| 0.3 | Memory and containers | Frame arena, pool allocator, generational `Handle<T>` + slot map, ring buffer, triple buffer, all with unit tests |
+| 0.4 | Platform (SDL3) | Window, event pump, keyboard/mouse/gamepad mapped to **actions** (not raw keys), high-resolution timer |
+| 0.5 | Main loop | Fixed-step simulation tick plus variable render tick (accumulator, interpolation α), `--headless` flag |
+
+**Milestone 0:** an SDL3 window opens, input actions are logged, the fixed-step loop runs both
+windowed and headless, and CI is green.
+
+---
+
+## Phase 1 — First Light (Vulkan bring-up)
+
+*Goal: a correct, validation-clean Vulkan renderer skeleton.*
+
+| # | Sub-phase | Deliverables |
+|---|---|---|
+| 1.1 | Device | volk + vk-bootstrap + VMA, Vulkan 1.3 (dynamic rendering, synchronization2), validation layers, debug object names. Clear the screen |
+| 1.2 | Frame architecture | N frames in flight, per-frame command pools, deferred-deletion queue, swapchain recreation on resize/minimize |
+| 1.3 | Shader pipeline | Slang/GLSL → SPIR-V at build time, SPIRV-Reflect for layouts, shader hot reload |
+| 1.4 | Geometry | Triangle → vertex/index buffers (staging uploads) → depth buffer (**reverse-Z, infinite far**) → free-fly camera |
+| 1.5 | Debug tooling | Dear ImGui overlay (frame time, GPU memory), Tracy zones, RenderDoc labels |
+
+**Milestone 1:** a spinning cube with a free-fly camera, an ImGui stats panel, and zero
+validation errors through a resize stress test.
+
+---
+
+## Phase 2 — Engine Spine (ECS, reflection, assets)
+
+*Goal: everything after this point is data-driven. This is where the data/behavior split becomes real.*
+
+| # | Sub-phase | Deliverables |
+|---|---|---|
+| 2.1 | ECS | EnTT integration, `Transform` (double world position + float local), hierarchy, system phases (`Input → Sim → PostSim → Extract → Render`) |
+| 2.2 | Reflection | Type registry, glaze JSON read/write, binary format, `$type@version` + migration hooks |
+| 2.3 | Asset system | `AssetId`, registry, `AssetHandle<T>`, async load via the job system, ref counting, **hot reload** of `*.def.json` |
+| 2.4 | Worlds and prefabs | Save/load a whole world; spawn entities from definition "archetypes"; deferred command buffer for structural changes |
+| 2.5 | Events and jobs | Typed event queues (frame-scoped), enkiTS/Taskflow job system, parallel system execution where dependencies allow |
+| 2.6 | Inspector | ImGui inspector **generated from reflection**: edit any component or definition live |
+
+**Milestone 2:** a scene defined entirely in JSON loads, is edited in the auto-generated
+inspector, saves, reloads identically, and hot-reloads when its file changes on disk.
+
+---
+
+## Phase 3 — Simple Worlds (low-poly and voxels)
+
+*Goal: build space scenes from simple, procedural geometry.*
+
+| # | Sub-phase | Deliverables |
+|---|---|---|
+| 3.1 | Procedural primitives | Cube, UV/ico-sphere, cylinder, low-poly asteroid generator (noise-displaced icosphere), flat shading |
+| 3.2 | Materials v1 | `MaterialDef` asset, Lambert/Blinn-Phong → simple PBR-lite, per-material pipelines |
+| 3.3 | Debug draw | Immediate-mode lines, arrows, spheres, grids, **orbit trails**, velocity/force vectors (you will use these constantly) |
+| 3.4 | Voxels | Chunked grid (`ivec3 → 32³ chunk` hash map), palette compression, **greedy meshing** on worker threads, FastNoise2 generation, add/remove voxels |
+| 3.5 | Space look v1 | Directional "sun" light, shadow map, procedural starfield (point sprites), skybox |
+| 3.6 | Asset import | fastgltf import + meshoptimizer, offline **cooker** (`source → .pmesh` binary) |
+
+**Milestone 3:** a low-poly asteroid field around a carvable voxel asteroid, lit by a sun,
+against a starfield.
+
+---
+
+## Phase 4 — Newtonian Core (Physics I: celestial mechanics)
+
+*Goal: an accurate, validated, headless-capable gravity simulation. The heart of the engine.*
+
+| # | Sub-phase | Deliverables |
+|---|---|---|
+| 4.1 | Units and frames | SI everywhere, reference-frame tree (barycentric → body-inertial → body-fixed rotating), **floating origin / camera-relative rendering** |
+| 4.2 | Integrator library | Semi-implicit Euler, velocity Verlet/leapfrog, Yoshida 4th-order (symplectic), RK4, Dormand–Prince RK45 (adaptive). Selected through an `IntegratorDef` |
+| 4.3 | Direct N-body | O(N²) gravity with softening, SoA layout, SIMD + job-parallel. `GravitySource` / `GravityAffected` components |
+| 4.4 | Diagnostics | Probes for total energy, linear and angular momentum; ImPlot live graphs; CSV export |
+| 4.5 | Orbital toolkit | State vector ↔ Keplerian elements, Kepler's-equation solver, conic propagation (**on-rails**), spheres of influence, Lagrange points, orbit prediction lines |
+| 4.6 | Time control | Pause, single-step, time warp, automatic integrator switching at high warp |
+| 4.7 | `simrun` CLI | Headless runner: `simrun scenario.json --out run.csv`. Same scenario files as the sandbox |
+
+**Physics truth tests (in CI):**
+- A two-body circular orbit returns to its start within tolerance after 1,000 periods (symplectic integrators).
+- Energy drift stays bounded and does not grow secularly for leapfrog and Yoshida4.
+- The figure-8 three-body orbit (Chenciner–Montgomery) holds its shape for several periods.
+- Elements → state → elements round-trips to 1e-12 relative error.
+- A body at the Sun–Earth L4 point stays nearby.
+- Determinism: the same scenario run twice produces bit-identical snapshot hashes.
+
+**Milestone 4:** a Sun–Earth–Moon (then full planetary) scenario at variable time warp, with orbit
+lines and a live energy-drift graph, that also runs headless from `simrun`.
+
+---
+
+## Phase 5 — Rigid Bodies (Physics II: Jolt integration)
+
+*Goal: things you can touch, such as ships, debris and asteroids, living inside the gravity field.*
+
+| # | Sub-phase | Deliverables |
+|---|---|---|
+| 5.1 | Jolt bridge | Jolt built with `JPH_DOUBLE_PRECISION`, `RigidBodyDef` / `ColliderDef` assets, component ↔ Jolt body sync, Jolt using the engine job system |
+| 5.2 | Gravity coupling | Jolt gravity set to zero; per-body forces from the `sim` gravity field; tidal approximation inside local "physics bubbles" |
+| 5.3 | Spacecraft dynamics | `ThrusterDef`, RCS, mass properties that change with fuel (Tsiolkovsky), reaction wheels, 6DOF flight assist (PID controllers as data) |
+| 5.4 | Collision | Ship ↔ asteroid, voxel chunk colliders (rebuilt on edit), contact events → damage/debris systems |
+| 5.5 | On-rails ↔ off-rails | Distant bodies propagate analytically and are promoted to full simulation near the action, then demoted again without losing their state |
+| 5.6 | Constraints | Docking (fixed and hinge constraints), tethers, multi-part ships |
+
+**Milestone 5:** fly a Newtonian ship around a voxel asteroid that is itself in orbit, collide
+with it, dig into it, and dock with a station.
+
+---
+
+## Phase 6 — Scale (big simulations)
+
+*Goal: from a cockpit to a galaxy in one continuous zoom.*
+
+| # | Sub-phase | Deliverables |
+|---|---|---|
+| 6.1 | Barnes–Hut | Octree gravity, O(N log N), with θ tunable in the scenario; accuracy compared against direct sum |
+| 6.2 | GPU N-body | Vulkan compute for 10⁵–10⁶ particles (rings, debris disks, galaxy collisions), rendered straight from GPU buffers |
+| 6.3 | Planet LOD | Cube-sphere quadtree terrain, noise or heightmap elevation, cracks fixed between LOD levels |
+| 6.4 | Extreme depth range | Logarithmic depth or multi-frustum rendering, precision test scene (1 mm to 1 AU) |
+| 6.5 | Real data | JPL ephemerides through CSPICE, TDB/UTC time scales, star catalog (HYG / Gaia subset) for the real night sky |
+
+**Milestone 6:** start in a cockpit, zoom out to the real solar system on the correct date, then
+switch to a 100k-particle galaxy collision, with no visible jitter at any scale.
+
+---
+
+## Phase 7 — Fidelity (high-resolution rendering)
+
+*Goal: high-resolution models and modern rendering, now that the simulation underneath is solid.*
+
+| # | Sub-phase | Deliverables |
+|---|---|---|
+| 7.1 | Render graph | Pass/resource declarations with automatic barriers and transient resources |
+| 7.2 | PBR | Metallic-roughness, image-based lighting, HDR, exposure, tonemapping, bloom |
+| 7.3 | GPU-driven | Bindless (descriptor indexing), indirect draws, GPU frustum and occlusion culling, meshlets (optional mesh shaders) |
+| 7.4 | Space effects | Atmospheric scattering, planetary rings with shadows, eclipse shadows, volumetric nebulae, engine plumes |
+| 7.5 | High-res assets | KTX2/BasisU textures, LODs from meshoptimizer, skinned animation |
+| 7.6 | Optional | Ray-traced shadows/reflections (`VK_KHR_ray_query`), sparse voxel octree rendering |
+
+**Milestone 7:** a high-resolution PBR ship model in orbit over a planet with an atmosphere
+and rings, at a stable frame rate.
+
+---
+
+## Phase 8 — More Physics (beyond point-mass gravity)
+
+*Goal: turn the `sim` module into a general framework for coupled simulations.*
+
+| # | Sub-phase | Deliverables |
+|---|---|---|
+| 8.1 | Perturbations | J2 oblateness, atmospheric drag (exponential atmosphere), solar radiation pressure, tidal forces |
+| 8.2 | Accuracy tier | Optional 1st-order post-Newtonian correction (reproduce Mercury's perihelion precession) |
+| 8.3 | Particles and fluids | SPH for gas clouds and exhaust plumes; charged particles under Lorentz force; simple magnetospheres |
+| 8.4 | Ship systems | Power, heat, life support, damage as data-driven graphs (`SystemGraphDef`) |
+| 8.5 | Sim framework | Pluggable `Model` modules with declared inputs and outputs, multi-rate stepping, coupling between models |
+
+**Milestone 8:** a scenario that couples orbital mechanics, drag-driven orbital decay, and a ship's
+thermal/power model, defined entirely in data and validated in `simrun`.
+
+---
+
+## Phase 9 — Tools and Gameplay
+
+*Grows alongside Phases 5 onward; start pieces as soon as you feel the friction.*
+
+| # | Sub-phase | Deliverables |
+|---|---|---|
+| 9.1 | Editor | Docking ImGui editor: hierarchy, inspector, asset browser, ImGuizmo, **undo/redo** as commands applied to data |
+| 9.2 | Scripting | Lua + sol2; scripts read and write components only, with no hidden state |
+| 9.3 | Audio | miniaudio; sound only in pressurized spaces or through the hull 🙂 |
+| 9.4 | Game UI | RmlUi HUDs, menus, flight instruments |
+| 9.5 | Persistence | Save games are world snapshots plus a definition-version manifest |
+| 9.6 | Distribution | Asset packing, data-only mod packs, release builds |
+| 9.7 | Optional: networking | Deterministic lockstep for sims, or client-server for games |
+
+**Milestone 9:** a small playable sci-fi vertical slice built almost entirely in data and scripts,
+with no engine changes needed.
+
+---
+
+## Working habits
+
+- **One sub-phase per branch/PR.** Keep `main` always buildable.
+- **Every sub-phase adds tests or a sandbox scene** that would catch it breaking.
+- **Keep a `docs/decisions/` folder** of short architecture decision records (ADRs) for choices you
+  might later question (EnTT vs flecs, Slang vs GLSL, Z-up vs Y-up).
+- **Profile before optimizing.** Tracy zones go in from Phase 1, so you always know where the time goes.
+- **Simulation scenarios double as regression tests:** run them in CI with `simrun` and compare
+  snapshot hashes and conservation errors against stored baselines.
