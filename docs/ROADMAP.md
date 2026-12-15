@@ -28,7 +28,7 @@ P3 and P4 are independent of each other. Alternate between them when you want a 
 |---|---|---|
 | 0.1 ✅ | Repo and build | `git init`, CMake presets (Debug/Release/RelWithDebInfo), vcpkg manifest, warnings as errors, clang-format, clang-tidy, CI (GitHub Actions: Windows and Linux) |
 | 0.2 ✅ | Core library | Logging, asserts, `Result<T>` / `std::expected`, GLM aliases (`vec3`/`dvec3`), SI unit literals, GUID/`AssetId` hashing, file I/O |
-| 0.3 | Memory and containers | Frame arena, pool allocator, generational `Handle<T>` + slot map, ring buffer, triple buffer, all with unit tests |
+| 0.3 ✅ | Memory and containers | Frame arena, pool allocator, generational `Handle<T>` + slot map, ring buffer, triple buffer, all with unit tests |
 | 0.4 | Platform (SDL3) | Window, event pump, keyboard/mouse/gamepad mapped to **actions** (not raw keys), high-resolution timer |
 | 0.5 | Main loop | Fixed-step simulation tick plus variable render tick (accumulator, interpolation α), `--headless` flag |
 

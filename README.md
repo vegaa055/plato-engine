@@ -39,7 +39,8 @@ uvx --from clang-format==18.1.8 clang-format -i (Get-ChildItem engine,apps,tests
 ## Layout
 
 ```
-engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O
+engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O,
+               allocators (arena, pool), containers (SlotMap, RingBuffer, TripleBuffer)
 apps/sandbox/  interactive test-bed
 tests/         unit tests (doctest)
 docs/          architecture, roadmap, decisions

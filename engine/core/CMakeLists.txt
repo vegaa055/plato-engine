@@ -5,6 +5,8 @@ add_library(plato_core
     src/file.cpp
     src/id.cpp
     src/log.cpp
+    src/memory/arena.cpp
+    src/memory/pool.cpp
     src/platform.cpp
 )
 add_library(plato::core ALIAS plato_core)
