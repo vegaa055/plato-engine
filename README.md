@@ -47,7 +47,9 @@ uvx --from clang-format==18.1.8 clang-format -i (Get-ChildItem engine,apps,tests
 engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O,
                allocators (arena, pool), containers (SlotMap, RingBuffer, TripleBuffer)
 engine/platform/  SDL3 layer: window, events, input state, input actions
-apps/sandbox/  interactive test-bed (`sandbox --frames N` exits after N frames)
+engine/runtime/   main loop: fixed-step simulation, interpolated render, headless mode
+apps/sandbox/  interactive test-bed: `sandbox`, `sandbox --headless [--realtime]`,
+               `--ticks N` / `--frames N` stop after N ticks / frames
 tests/         unit tests (doctest)
 docs/          architecture, roadmap, decisions
 ```

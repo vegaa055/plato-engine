@@ -6,6 +6,7 @@ add_executable(plato_core_tests
     core/test_arena.cpp
     core/test_assert.cpp
     core/test_file.cpp
+    core/test_fixed_step.cpp
     core/test_id.cpp
     core/test_log.cpp
     core/test_math.cpp
@@ -33,3 +34,13 @@ target_include_directories(plato_platform_tests PRIVATE ${CMAKE_CURRENT_SOURCE_D
 target_link_libraries(plato_platform_tests PRIVATE plato::platform SDL3::SDL3 doctest::doctest)
 plato_set_compile_options(plato_platform_tests)
 add_test(NAME plato_platform_tests COMMAND plato_platform_tests)
+
+# --- plato::runtime -----------------------------------------------------------
+add_executable(plato_runtime_tests
+    main.cpp
+    runtime/test_main_loop.cpp
+)
+target_include_directories(plato_runtime_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(plato_runtime_tests PRIVATE plato::runtime SDL3::SDL3 doctest::doctest)
+plato_set_compile_options(plato_runtime_tests)
+add_test(NAME plato_runtime_tests COMMAND plato_runtime_tests)

@@ -66,6 +66,10 @@ using PlatformEvent = std::variant<QuitEvent, WindowEvent, GamepadEvent>;
 /// Sees every raw SDL event before Plato handles it (used by the ImGui backend).
 using RawEventHook = std::function<void(const SDL_Event&)>;
 
+/// Sleep with sub-millisecond accuracy (plain sleeps on Windows can overshoot by
+/// ~15 ms). Used for frame pacing. Non-positive durations return immediately.
+void sleep_precise(f64 seconds) noexcept;
+
 class Platform {
 public:
     [[nodiscard]] static Result<Platform> create(const PlatformDesc& desc = {});

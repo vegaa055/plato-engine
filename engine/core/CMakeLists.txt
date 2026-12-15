@@ -3,6 +3,7 @@
 add_library(plato_core
     src/assert.cpp
     src/file.cpp
+    src/fixed_step.cpp
     src/id.cpp
     src/log.cpp
     src/memory/arena.cpp

@@ -106,6 +106,12 @@ Result<Platform> Platform::create(const PlatformDesc& desc) {
     return Platform(std::move(impl));
 }
 
+void sleep_precise(f64 seconds) noexcept {
+    if (seconds > 0.0) {
+        SDL_DelayPrecise(static_cast<Uint64>(seconds * 1e9));
+    }
+}
+
 Platform::Platform(std::unique_ptr<Impl> impl) noexcept
     : impl_(std::move(impl)) {}
 
