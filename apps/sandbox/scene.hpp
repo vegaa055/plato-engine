@@ -1,7 +1,8 @@
 // The sandbox scene as entities, components and systems.
 //
-// The ship's tuning is data: assets/sandbox/ship.def.json, a sandbox.ShipDef. Edit it
-// and restart (hot reload comes with the asset system in Phase 2.3).
+// The ship's tuning is data: the asset sandbox.ship (assets/sandbox/ship.def.json, a
+// sandbox.ShipDef). Edit and save it while the sandbox runs: "Ship tuning" applies the
+// new values within a second (a new start position at the next reset).
 //
 // Entities:
 //   - a ship (Newtonian: thrust, velocity, no friction) with two engine pods as
@@ -12,8 +13,8 @@
 //
 // Systems, by phase:
 //   Input    Ship controls | Scripted thrust (headless)
-//   Sim      Store previous transforms, Ship commands, Ship thrust, Integrate velocity,
-//            Spin
+//   Sim      Store previous transforms, Ship tuning, Ship commands, Ship thrust,
+//            Integrate velocity, Spin
 //   PostSim  Update world transforms
 //   Extract  Collect meshes
 //   Render   Draw
@@ -23,6 +24,7 @@
 // the app wants drawn this frame, and the renderer to draw it with).
 #pragma once
 
+#include <plato/assets/asset_handle.hpp>
 #include <plato/core/result.hpp>
 #include <plato/core/units.hpp>
 #include <plato/ecs/schedule.hpp>
@@ -30,7 +32,6 @@
 #include <plato/platform/actions.hpp>
 #include <plato/render/renderer.hpp>
 
-#include <filesystem>
 #include <optional>
 #include <vector>
 
@@ -45,22 +46,21 @@ using namespace plato::literals;
 
 // --- Definitions ---------------------------------------------------------------------
 
-/// The ship's tuning, read from assets/sandbox/ship.def.json. The defaults are only
-/// what a file that leaves a value out gets.
+/// The ship's tuning: the asset sandbox.ship. The defaults are only what a file that
+/// leaves a value out gets.
 struct ShipDef {
     f64 mass = 1.0_tonne;                 ///< kg
     f64 max_thrust = 2000.0;              ///< N
     f64 boost_delta_v = 10.0_mps;         ///< m/s per boost
     dvec3 start_position{0.0, -6.0, 0.0}; ///< m
+
+    /// Positive mass; thrust and boost not negative. Run on every load and reload.
+    [[nodiscard]] Result<> validate() const;
 };
 
 /// Registers the sandbox's definitions and components: sandbox.ShipDef, sandbox.Ship,
 /// sandbox.Velocity and sandbox.Spin.
 Result<> register_types(reflect::TypeRegistry& types);
-
-/// Reads and checks a ShipDef (positive mass, non-negative thrust and boost).
-[[nodiscard]] Result<ShipDef> load_ship_def(const reflect::TypeRegistry& types,
-                                            const std::filesystem::path& path);
 
 // --- Components ----------------------------------------------------------------------
 
@@ -83,6 +83,14 @@ struct Ship {
     f64 max_thrust = 0.0;    ///< N
     f64 boost_delta_v = 0.0; ///< m/s per boost
     ecs::Transform start;    ///< where a reset puts it
+};
+
+/// Where a ship's values come from. "Ship tuning" copies the definition into Ship when
+/// its version changes (loaded, or reloaded from disk). Not serialized: a handle is a
+/// live reference, not data.
+struct ShipTuning {
+    assets::AssetHandle<ShipDef> def;
+    u32 applied = 0; ///< the definition version Ship holds
 };
 
 /// Written by the Input phase: -1..1 per axis.
@@ -142,9 +150,9 @@ struct Scene {
 };
 
 /// Creates the entities and resources (ActionMap included). Without meshes (headless)
-/// only what the simulation needs is created.
+/// only what the simulation needs is created. `ship` must be loaded.
 Scene build_scene(ecs::World& world, ActionMap actions, const std::optional<SceneMeshes>& meshes,
-                  const ShipDef& ship);
+                  const assets::AssetHandle<ShipDef>& ship);
 
 /// `scripted`: full thrust along +x instead of reading input (the headless check).
 /// `rendering`: add the Extract and Render systems.

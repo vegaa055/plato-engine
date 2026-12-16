@@ -4,6 +4,7 @@
 #include <charconv>
 #include <format>
 #include <optional>
+#include <vector>
 
 namespace plato::reflect {
 
@@ -94,49 +95,94 @@ usize skip_value(std::string_view text, usize i) noexcept {
     return i;
 }
 
-/// The text with its top-level "$type" member (and one adjoining comma) overwritten by
-/// spaces, so the rest reads as the type's own members at their original lines and
-/// columns. Empty if the member is not found as written ("$type", unescaped).
-std::optional<std::string> blank_type_member(std::string_view text) {
+/// Whether a member name belongs to the file's header ("$type", "$id"...) rather than
+/// to the type.
+bool is_header_key(std::string_view key) noexcept {
+    return key.starts_with('$');
+}
+
+/// The text with every top-level "$" member overwritten by spaces (commas fixed up), so
+/// the rest reads as the type's own members at their original lines and columns. Empty
+/// if the text is not laid out as expected (an escaped "$" key, for one).
+std::optional<std::string> blank_header(std::string_view text) {
+    struct Member {
+        usize begin = 0; ///< the key's opening quote
+        usize end = 0;   ///< just past the value
+        usize comma = std::string_view::npos;
+        bool header = false;
+    };
+    std::vector<Member> members;
     usize i = skip_space(text, 0);
     if (i >= text.size() || text[i] != '{') {
         return std::nullopt;
     }
-    usize previous_comma = std::string_view::npos;
     i = skip_space(text, i + 1);
     while (i < text.size() && text[i] == '"') {
-        const usize key_begin = i;
+        Member member;
+        member.begin = i;
         const usize key_end = skip_string(text, i);
+        member.header = key_end > i + 1 && text[i + 1] == '$';
         i = skip_space(text, key_end);
         if (i >= text.size() || text[i] != ':') {
             return std::nullopt;
         }
-        const usize value_end = skip_value(text, skip_space(text, i + 1));
-        const usize after = skip_space(text, value_end);
-        const bool comma = after < text.size() && text[after] == ',';
-        if (text.substr(key_begin, key_end - key_begin) == "\"$type\"") {
-            usize begin = key_begin;
-            usize end = value_end;
-            if (comma) {
-                end = after + 1;
-            } else if (previous_comma != std::string_view::npos) {
-                begin = previous_comma; // the last member: drop the comma before it
-            }
-            std::string blanked(text);
-            for (usize c = begin; c < end; ++c) {
-                if (blanked[c] != '\n' && blanked[c] != '\r') {
-                    blanked[c] = ' ';
-                }
-            }
-            return blanked;
+        member.end = skip_value(text, skip_space(text, i + 1));
+        i = skip_space(text, member.end);
+        const bool comma = i < text.size() && text[i] == ',';
+        if (comma) {
+            member.comma = i;
+            i = skip_space(text, i + 1);
         }
+        members.push_back(member);
         if (!comma) {
-            return std::nullopt;
+            break;
         }
-        previous_comma = after;
-        i = skip_space(text, after + 1);
     }
-    return std::nullopt;
+    if (i >= text.size() || text[i] != '}') {
+        return std::nullopt;
+    }
+    std::string blanked(text);
+    const auto blank = [&blanked](usize from, usize to) {
+        for (usize c = from; c < to; ++c) {
+            if (blanked[c] != '\n' && blanked[c] != '\r') {
+                blanked[c] = ' ';
+            }
+        }
+    };
+    // Kept members keep the comma after them, except the last kept one.
+    usize last_kept = members.size();
+    for (usize m = 0; m < members.size(); ++m) {
+        if (!members[m].header) {
+            last_kept = m;
+        }
+    }
+    for (usize m = 0; m < members.size(); ++m) {
+        const Member& member = members[m];
+        if (member.header) {
+            blank(member.begin, member.end);
+        }
+        if (member.comma != std::string_view::npos && (member.header || m == last_kept)) {
+            blank(member.comma, member.comma + 1);
+        }
+    }
+    return blanked;
+}
+
+/// Removes every top-level "$" member.
+void remove_header(Json& document) {
+    auto* members = document.get_if<Json::object_t>();
+    if (members == nullptr) {
+        return;
+    }
+    std::vector<std::string> keys;
+    for (const auto& [key, value] : *members) {
+        if (is_header_key(key)) {
+            keys.push_back(key);
+        }
+    }
+    for (const std::string& key : keys) {
+        members->erase(key);
+    }
 }
 
 } // namespace
@@ -167,6 +213,26 @@ Result<TypeTag> peek_json_type(std::string_view text) {
         return fail(ErrorCode::InvalidData, "not valid JSON: {}", glz::format_error(error, text));
     }
     return document_type(document);
+}
+
+Result<JsonHeader> peek_json_header(std::string_view text) {
+    Json document;
+    if (const auto error = glz::read_json(document, text)) {
+        return fail(ErrorCode::InvalidData, "not valid JSON: {}", glz::format_error(error, text));
+    }
+    auto type = document_type(document);
+    if (!type) {
+        return std::unexpected(std::move(type.error()));
+    }
+    JsonHeader header{.type = std::move(*type), .strings = {}};
+    for (const auto& [key, value] : document.get<Json::object_t>()) {
+        if (is_header_key(key) && key != type_key_name) {
+            if (const auto* string = value.get_if<std::string>()) {
+                header.strings.emplace(key, *string);
+            }
+        }
+    }
+    return header;
 }
 
 Json* find_field(Json& object, std::string_view key) {
@@ -273,11 +339,11 @@ Result<std::string> prepare_json(const TypeInfo& info, std::string_view text) {
     }
     if (tag->version == info.version) {
         // Read the text as written, so errors point at the file's own lines.
-        if (auto blanked = blank_type_member(text)) {
+        if (auto blanked = blank_header(text)) {
             return std::move(*blanked);
         }
     }
-    remove_field(document, type_key_name);
+    remove_header(document);
     if (tag->version < info.version) {
         if (auto migrated = migrate(info, document, tag->version); !migrated) {
             return std::unexpected(std::move(migrated.error()));

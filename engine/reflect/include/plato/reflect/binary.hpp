@@ -80,7 +80,7 @@ template <class T>
             return fail(ErrorCode::InvalidData, "{}: corrupt binary payload: {}", info.name,
                         glz::format_error(error));
         }
-        return {};
+        return detail::validate(info, value);
     }
     auto body = detail::upgrade_binary(info, *view);
     if (!body) {
@@ -89,7 +89,7 @@ template <class T>
     if (const auto error = glz::read<detail::strict>(value, *body)) {
         return std::unexpected(detail::read_error(info, error, *body));
     }
-    return {};
+    return detail::validate(info, value);
 }
 
 } // namespace plato::reflect

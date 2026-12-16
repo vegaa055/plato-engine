@@ -3,6 +3,7 @@
 add_subdirectory(core)
 add_subdirectory(platform)
 add_subdirectory(reflect)
+add_subdirectory(assets)
 add_subdirectory(ecs)
 add_subdirectory(runtime)
 add_subdirectory(rhi)

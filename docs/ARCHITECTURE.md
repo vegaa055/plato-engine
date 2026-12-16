@@ -80,7 +80,8 @@ voxel  ──► ecs, assets      (voxel/render glue lives in render/)
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
 - `core` depends on nothing but the standard library and GLM.
 - `ecs` depends on `core` and EnTT, and privately on `reflect` to register its components.
-  `assets` joins in Phase 2.3.
+- `assets` depends on `reflect` and `core`. Apps hold the registry and give systems handles
+  (ADR 0009).
 - If a module needs something from a module "above" it, add an event or interface in the lower
   module. Do not add an include upward.
 
@@ -144,7 +145,7 @@ headless `simrun` CLI all load the same scenario files.
 ```json
 {
   "$type": "plato.CelestialBodyDef@1",
-  "id": "body.earth",
+  "$id": "body.earth",
   "gm": 3.986004418e14,
   "radius": 6.371e6,
   "j2": 1.08263e-3,
@@ -157,7 +158,7 @@ headless `simrun` CLI all load the same scenario files.
 ```json
 {
   "$type": "plato.ScenarioDef@1",
-  "id": "scn.sun_earth_moon",
+  "$id": "scn.sun_earth_moon",
   "epoch": "2026-12-15T00:00:00 TDB",
   "frame": "ssb_inertial",
   "integrator": { "def": "int.yoshida4", "dt": 60.0 },
@@ -174,9 +175,9 @@ headless `simrun` CLI all load the same scenario files.
 ### 4.3 Example: the C++ side
 
 ```cpp
-// Definition: immutable, shared, loaded through the asset system.
+// Definition: immutable, shared, loaded through the asset system. Its AssetId is the
+// file's "$id", known to its handle: the struct holds only the data.
 struct CelestialBodyDef {
-    AssetId              id;
     double               gm;              // m^3 / s^2
     double               radius;          // m
     double               j2;
@@ -200,6 +201,10 @@ Rules for definitions:
   load/save, the binary format, the ImGui inspector and diffing.
 - Every file carries `$type` with a schema version. Loading an old version runs a migration
   function, so asset files never silently break.
+- Every file carries its name as `$id`. Keys starting with `$` are the file's header, never
+  the type's members. Code asks for assets by ID, never by path, so files can move.
+- A definition checks its own values in `Result<> validate() const`. Every load and reload
+  runs it, so a bad edit is refused instead of reaching the simulation.
 - Reading is strict: an unknown key or a short vector is an error with the file's line and
   column. A missing key keeps the member's default, so adding a defaulted member needs no
   new version. Renaming, removing or re-meaning one does (ADR 0008).

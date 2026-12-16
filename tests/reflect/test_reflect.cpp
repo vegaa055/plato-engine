@@ -99,6 +99,22 @@ struct Unknown {
     int x = 0;
 };
 
+/// A type with its own checks.
+struct Tank {
+    f64 capacity = 1.0; ///< m^3
+    f64 fill = 0.0;     ///< fraction
+
+    [[nodiscard]] Result<> validate() const {
+        if (!(capacity > 0.0)) {
+            return fail(ErrorCode::InvalidData, "capacity must be positive");
+        }
+        if (!(fill >= 0.0 && fill <= 1.0)) {
+            return fail(ErrorCode::InvalidData, "fill must be in [0, 1], not {}", fill);
+        }
+        return {};
+    }
+};
+
 std::string text_of(std::span<const std::byte> bytes) {
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
@@ -388,4 +404,71 @@ TEST_CASE("document helpers") {
     Json number = 5.0;
     CHECK(find_field(number, "a") == nullptr);
     CHECK_FALSE(rename_field(number, "a", "b"));
+}
+
+TEST_CASE("\"$\" members are the file's header, not the type's") {
+    const TypeRegistry types = ship_registry();
+    SUBCASE("anywhere in the object") {
+        for (const char* text :
+             {R"({"$id": "ship.one", "$type": "test.Ship@3", "crew": 2})",
+              R"({"crew": 2, "$id": "ship.one", "$type": "test.Ship@3"})",
+              R"({"$type": "test.Ship@3", "crew": 2, "$note": {"a": [1, "$x"]}, "$id": "s"})",
+              R"({"$a": 1, "$b": 2, "$type": "test.Ship@3", "$c": 3, "crew": 2, "$d": 4})"}) {
+            CAPTURE(text);
+            const auto ship = from_json<Ship>(types, text);
+            REQUIRE(ship);
+            CHECK(ship->crew == 2);
+        }
+    }
+    SUBCASE("errors still point at the file's own lines") {
+        const auto ship = from_json<Ship>(types, "{\n"
+                                                 "  \"$type\": \"test.Ship@3\",\n"
+                                                 "  \"$id\": \"ship.one\",\n"
+                                                 "  \"crow\": 2\n"
+                                                 "}\n");
+        REQUIRE_FALSE(ship);
+        CHECK(ship.error().message.find("4:4: unknown_key") != std::string::npos);
+    }
+    SUBCASE("migrations never see them") {
+        const auto ship = from_json<Ship>(
+            types,
+            R"({"$type": "test.Ship@1", "$id": "ship.old", "thrust": 7, "start_height": 1})");
+        REQUIRE(ship);
+        CHECK(ship->max_thrust == 7.0);
+    }
+    SUBCASE("peek_json_header reads them without the type") {
+        const auto header =
+            peek_json_header(R"({"crew": 2, "$id": "ship.one", "$type": "test.Ship@2", "$n": 3})");
+        REQUIRE(header);
+        CHECK(header->type == TypeTag{.name = "test.Ship", .version = 2});
+        CHECK(header->strings.size() == 1);
+        CHECK(header->strings.at("$id") == "ship.one");
+        CHECK_FALSE(peek_json_header(R"({"$id": "ship.one"})"));
+    }
+}
+
+TEST_CASE("a type's validate() runs after every read") {
+    TypeRegistry types;
+    REQUIRE(types.add<Tank>("test.Tank"));
+    const TypeInfo& info = *types.find<Tank>();
+    REQUIRE(info.validate != nullptr);
+    CHECK(ship_registry().find<Ship>()->validate == nullptr);
+
+    CHECK(from_json<Tank>(types, R"({"$type": "test.Tank@1", "fill": 0.5})"));
+    const auto empty = from_json<Tank>(types, R"({"$type": "test.Tank@1", "capacity": 0})");
+    REQUIRE_FALSE(empty);
+    CHECK(empty.error().code == ErrorCode::InvalidData);
+    CHECK(empty.error().message == "test.Tank: capacity must be positive");
+
+    // Binary files are checked too: one written from a value the checks refuse.
+    const auto overfull = to_binary(types, Tank{.capacity = 2.0, .fill = 1.5});
+    REQUIRE(overfull);
+    const auto read = from_binary<Tank>(types, *overfull);
+    REQUIRE_FALSE(read);
+    CHECK(read.error().message.find("fill must be in [0, 1], not 1.5") != std::string::npos);
+
+    const Tank good{.capacity = 3.0, .fill = 0.25};
+    CHECK(info.validate(info, &good));
+    const Tank bad{.capacity = -1.0, .fill = 0.0};
+    CHECK_FALSE(info.validate(info, &bad));
 }

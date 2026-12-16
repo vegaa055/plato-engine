@@ -1,6 +1,5 @@
 #include "scene.hpp"
 
-#include <plato/core/file.hpp>
 #include <plato/core/log.hpp>
 #include <plato/ecs/hierarchy.hpp>
 #include <plato/reflect/registry.hpp>
@@ -44,6 +43,27 @@ void scripted_thrust(ecs::World& world, const ecs::SystemContext&) {
 }
 
 // --- Sim -----------------------------------------------------------------------------
+
+/// Copies a ship's definition into its Ship component when the definition changes. The
+/// ship keeps its position and velocity: a new start position is used at the next reset.
+void ship_tuning(ecs::World& world, const ecs::SystemContext&) {
+    for (auto [entity, tuning, ship] : world.registry().view<ShipTuning, Ship>().each()) {
+        if (!tuning.def.ready() || tuning.def.version() == tuning.applied) {
+            continue;
+        }
+        const ShipDef& def = *tuning.def;
+        ship.mass = def.mass;
+        ship.max_thrust = def.max_thrust;
+        ship.boost_delta_v = def.boost_delta_v;
+        ship.start.position = def.start_position;
+        if (tuning.applied != 0) {
+            PLATO_LOG_INFO("Ship tuning: {} version {}: {} kg, {} N ({} m/s^2), boost {} m/s",
+                           tuning.def.name(), tuning.def.version(), def.mass, def.max_thrust,
+                           def.max_thrust / def.mass, def.boost_delta_v);
+        }
+        tuning.applied = tuning.def.version();
+    }
+}
 
 void ship_commands(ecs::World& world, const ecs::SystemContext&) {
     auto& pending = world.resources().get<ShipCommands>().pending;
@@ -211,26 +231,20 @@ Result<> register_types(reflect::TypeRegistry& types) {
     return {};
 }
 
-Result<ShipDef> load_ship_def(const reflect::TypeRegistry& types,
-                              const std::filesystem::path& path) {
-    auto text = files::read_text(path);
-    if (!text) {
-        return std::unexpected(std::move(text.error()));
+Result<> ShipDef::validate() const {
+    if (!(mass > 0.0)) {
+        return fail(ErrorCode::InvalidData, "mass must be positive, not {}", mass);
     }
-    auto def = reflect::from_json<ShipDef>(types, *text);
-    if (!def) {
-        return fail(def.error().code, "{}: {}", path.string(), def.error().message);
+    if (!(max_thrust >= 0.0) || !(boost_delta_v >= 0.0)) {
+        return fail(ErrorCode::InvalidData, "max_thrust and boost_delta_v must not be negative");
     }
-    if (!(def->mass > 0.0) || !(def->max_thrust >= 0.0) || !(def->boost_delta_v >= 0.0)) {
-        return fail(ErrorCode::InvalidData,
-                    "{}: mass must be positive, max_thrust and boost_delta_v not negative",
-                    path.string());
-    }
-    return def;
+    return {};
 }
 
 Scene build_scene(ecs::World& world, ActionMap actions, const std::optional<SceneMeshes>& meshes,
-                  const ShipDef& ship) {
+                  const assets::AssetHandle<ShipDef>& ship_def) {
+    PLATO_ASSERT(ship_def.ready(), "build_scene needs the ship's definition loaded");
+    const ShipDef& ship = *ship_def;
     world.resources().emplace<ActionMap>(std::move(actions));
     world.resources().emplace<ShipCommands>();
     world.resources().emplace<InputFocus>();
@@ -244,6 +258,8 @@ Scene build_scene(ecs::World& world, ActionMap actions, const std::optional<Scen
                                                     .max_thrust = ship.max_thrust,
                                                     .boost_delta_v = ship.boost_delta_v,
                                                     .start = ship_start});
+    world.registry().emplace<ShipTuning>(
+        scene.ship, ShipTuning{.def = ship_def, .applied = ship_def.version()});
     world.registry().emplace<ShipControls>(scene.ship);
     world.registry().emplace<Velocity>(scene.ship);
     add_mesh(world, scene.ship, meshes, &SceneMeshes::ship);
@@ -288,6 +304,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
     } else {
         schedule.add(ecs::Phase::Input, "Ship controls", ship_controls);
     }
+    schedule.add(ecs::Phase::Sim, "Ship tuning", ship_tuning);
     schedule.add(ecs::Phase::Sim, "Ship commands", ship_commands);
     schedule.add(ecs::Phase::Sim, "Ship thrust", ship_thrust);
     schedule.add(ecs::Phase::Sim, "Integrate velocity", integrate_velocity);

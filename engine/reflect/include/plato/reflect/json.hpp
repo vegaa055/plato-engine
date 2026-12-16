@@ -7,6 +7,11 @@
 //   }
 //
 // Keys are the C++ member names. Vectors are [x, y, z], quaternions [w, x, y, z].
+// Keys starting with "$" are the file's header, not the type's: "$type" is checked, and
+// the others ("$id", which the asset system reads) are skipped.
+//
+// A type may check its values after every read (JSON, binary, migrated or not) with a
+// member function `Result<> validate() const`; a failure is a read error.
 // Reading is strict: an unknown key (a typo) is an error, with its line and column. A
 // missing key keeps the member's default, so adding a member with a default needs no
 // new version; renaming, removing or changing the meaning of one does, with a
@@ -19,6 +24,8 @@
 
 #include <plato/reflect/glm.hpp>
 #include <plato/reflect/type_info.hpp>
+
+#include <map>
 
 #include <glaze/json.hpp>
 
@@ -36,6 +43,13 @@ struct TypeTag {
 [[nodiscard]] Result<TypeTag> parse_type_tag(std::string_view tag);
 /// The "$type" of a JSON document, without reading the rest into a type.
 [[nodiscard]] Result<TypeTag> peek_json_type(std::string_view text);
+
+/// A document's header: its "$type", and its other "$" members that are strings.
+struct JsonHeader {
+    TypeTag type;
+    std::map<std::string, std::string, std::less<>> strings; ///< "$id" -> "sandbox.ship"
+};
+[[nodiscard]] Result<JsonHeader> peek_json_header(std::string_view text);
 
 // --- Helpers for migrations ----------------------------------------------------------
 
@@ -59,15 +73,31 @@ inline constexpr StrictOpts strict{};
 
 /// Pretty-prints a compact JSON object with "$type" added as its first member.
 Result<std::string> finish_json(const TypeInfo& info, std::string_view compact);
-/// Parses a document, checks its "$type" against `info`, removes it, and runs any
-/// migrations it needs. Returns the type's members as JSON: for a document at the
-/// current version, the text itself with "$type" blanked out (so read errors give the
-/// file's lines and columns); otherwise the migrated document, compact.
+/// Parses a document, checks its "$type" against `info`, removes its header, and runs
+/// any migrations it needs. Returns the type's members as JSON: for a document at the
+/// current version, the text itself with the "$" members blanked out (so read errors
+/// give the file's lines and columns); otherwise the migrated document, compact.
 Result<std::string> prepare_json(const TypeInfo& info, std::string_view text);
 /// Runs migrations from `from_version` up to the current version.
 Result<> migrate(const TypeInfo& info, Json& document, u32 from_version);
 /// A read error, with the position and a snippet of `buffer`.
 Error read_error(const TypeInfo& info, const glz::error_ctx& error, std::string_view buffer);
+
+template <class T>
+concept validated = requires(const T& value) {
+    { value.validate() } -> std::same_as<Result<>>;
+};
+
+/// Runs T::validate(), if T has one, naming the type in a failure.
+template <class T>
+[[nodiscard]] Result<> validate(const TypeInfo& info, const T& value) {
+    if constexpr (validated<T>) {
+        if (auto valid = value.validate(); !valid) {
+            return fail(valid.error().code, "{}: {}", info.name, valid.error().message);
+        }
+    }
+    return {};
+}
 
 } // namespace detail
 
@@ -81,7 +111,8 @@ template <class T>
     return detail::finish_json(info, compact);
 }
 
-/// Reads into `value`; members the file leaves out keep their current values.
+/// Reads into `value`; members the file leaves out keep their current values. On
+/// failure `value` may be partly read.
 template <class T>
 [[nodiscard]] Result<> from_json(const TypeInfo& info, T& value, std::string_view text) {
     auto body = detail::prepare_json(info, text);
@@ -91,7 +122,7 @@ template <class T>
     if (const auto error = glz::read<detail::strict>(value, *body)) {
         return std::unexpected(detail::read_error(info, error, *body));
     }
-    return {};
+    return detail::validate(info, value);
 }
 
 } // namespace plato::reflect

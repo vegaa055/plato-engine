@@ -129,6 +129,11 @@ Result<const TypeInfo*> TypeRegistry::add(std::string name, u32 version) {
     info.read_binary = [](const TypeInfo& self, void* object, std::span<const std::byte> bytes) {
         return from_binary(self, *static_cast<T*>(object), bytes);
     };
+    if constexpr (detail::validated<T>) {
+        info.validate = [](const TypeInfo& self, const void* object) {
+            return detail::validate(self, *static_cast<const T*>(object));
+        };
+    }
     return insert(std::move(info));
 }
 

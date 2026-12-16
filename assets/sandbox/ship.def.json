@@ -1,5 +1,6 @@
 {
   "$type": "sandbox.ShipDef@1",
+  "$id": "sandbox.ship",
   "mass": 1000,
   "max_thrust": 2000,
   "boost_delta_v": 10,

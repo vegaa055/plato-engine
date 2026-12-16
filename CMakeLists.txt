@@ -38,9 +38,11 @@ include(PlatoDependencies)
 include(PlatoShaders)
 
 # Source assets (assets/), copied to <build>/bin/assets, where apps look for them.
-# Phase 2.3's asset system takes over loading and hot reload; the copy stays the way
-# assets reach the build.
-add_custom_target(plato_assets ALL
+# <build>/bin/assets.source names the source folder: with hot reload, apps read (and
+# watch) the sources instead, so edits are seen without a rebuild (see
+# assets::find_asset_root).
+file(WRITE ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets.source "${PROJECT_SOURCE_DIR}/assets\n")
+add_custom_target(plato_copy_assets ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
             ${PROJECT_SOURCE_DIR}/assets ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets
     COMMENT "Copying assets"

@@ -98,6 +98,15 @@ target_link_libraries(plato_reflect_tests PRIVATE plato::reflect doctest::doctes
 plato_set_compile_options(plato_reflect_tests)
 add_test(NAME plato_reflect_tests COMMAND plato_reflect_tests)
 
+# --- assets: the index, handles, background loads, hot reload -----------------------
+add_executable(plato_assets_tests
+    main.cpp
+    assets/test_assets.cpp
+)
+target_link_libraries(plato_assets_tests PRIVATE plato::assets doctest::doctest)
+plato_set_compile_options(plato_assets_tests)
+add_test(NAME plato_assets_tests COMMAND plato_assets_tests)
+
 # --- ecs: world, hierarchy, transforms, schedule ---------------------------------
 add_executable(plato_ecs_tests
     main.cpp

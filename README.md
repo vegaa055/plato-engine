@@ -91,6 +91,8 @@ engine/platform/  SDL3 layer: window, events, input state, input actions, runnin
 engine/runtime/   main loop: fixed-step simulation, interpolated render, headless mode
 engine/reflect/   type registry (glaze): JSON definition files with "$type": "name@version",
                   schema migrations, a binary form (BEVE), field access by name
+engine/assets/    asset registry: definitions found by "$id", loaded in the background,
+                  shared through counted handles, hot reloaded when their files change
 engine/ecs/       entities and components (EnTT): transforms with parent-child hierarchy,
                   system phases (Input, Sim, PostSim, Extract, Render) and their schedule
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
@@ -108,8 +110,10 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
                `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--no-hot-reload`,
                `--no-ui`
-assets/        source assets, copied to <build>/bin/assets (sandbox/ship.def.json: the
-               sandbox ship's mass, thrust, boost and start position)
+assets/        source assets, copied to <build>/bin/assets; with hot reload, apps read and
+               watch this folder itself (sandbox/ship.def.json: the asset sandbox.ship,
+               the sandbox ship's mass, thrust, boost and start position; edit it while
+               the sandbox runs)
 tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions
 ```

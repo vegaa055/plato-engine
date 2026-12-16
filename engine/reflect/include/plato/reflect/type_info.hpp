@@ -69,6 +69,9 @@ struct TypeInfo {
                                                    const void* object) = nullptr;
     Result<> (*read_binary)(const TypeInfo& info, void* object,
                             std::span<const std::byte> bytes) = nullptr;
+    /// The type's own checks (its `validate()` member), or null if it has none. Every
+    /// read runs them; editors (the inspector) can run them before applying a change.
+    Result<> (*validate)(const TypeInfo& info, const void* object) = nullptr;
 
     /// "plato.Transform@1": what a file's "$type" holds.
     [[nodiscard]] std::string type_tag() const;

@@ -34,18 +34,23 @@
 //   --resize-stress                          resize, minimize and restore the window
 //                                            and toggle vsync on a schedule, to test
 //                                            swapchain rebuilds (use with --frames N)
-//   --no-hot-reload                          don't watch shader sources
+//   --no-hot-reload                          don't watch shader sources or assets
 //   --no-ui                                  no debug UI
 //
 // Shader hot reload: while the sandbox runs, edit engine/render/shaders/*.slang and save;
 // the scene updates within a second. A compile error is logged and the previous
 // shader kept.
 //
+// Asset hot reload: the same for assets/ (the source folder, found through
+// <bin>/assets.source). Edit assets/sandbox/ship.def.json, say max_thrust, and the ship
+// flies differently; an error is logged and the previous values kept.
+//
 // Profiling: build with the relwithdebinfo preset (Tracy) and connect the Tracy
 // profiler; capture a frame in RenderDoc to see each pass as a labelled region.
 //
 // A windowed run exits with a failure code if the validation layer reported errors.
 
+#include <plato/assets/asset_registry.hpp>
 #include <plato/core/log.hpp>
 #include <plato/core/math.hpp>
 #include <plato/core/units.hpp>
@@ -274,11 +279,13 @@ struct ShipState {
 class SandboxApp final : public Application {
 public:
     SandboxApp(Window* window, render::Renderer* renderer, ui::DebugUi* debug_ui,
-               std::optional<SceneMeshes> meshes, ActionMap actions, const ShipDef& ship,
-               bool scripted, std::optional<ResizeStress> stress)
+               assets::AssetRegistry* asset_registry, std::optional<SceneMeshes> meshes,
+               ActionMap actions, const assets::AssetHandle<ShipDef>& ship, bool scripted,
+               std::optional<ResizeStress> stress)
         : window_(window)
         , renderer_(renderer)
         , ui_(debug_ui)
+        , assets_(asset_registry)
         , scripted_(scripted)
         , stress_(stress) {
         camera_.position = dvec3(0.0, 2.0, 20.0);
@@ -288,6 +295,8 @@ public:
     }
 
     void update(const Frame& frame) override {
+        // Finished loads and hot reloads land here, between frames.
+        static_cast<void>(assets_->update());
         if (scripted_) {
             schedule_.run(ecs::Phase::Input, world_, context(frame));
             return;
@@ -560,6 +569,7 @@ private:
     Window* window_;
     render::Renderer* renderer_;
     ui::DebugUi* ui_;
+    assets::AssetRegistry* assets_;
     bool show_stats_ = true;
     bool show_demo_ = false;
     ui::FrameHistory frame_history_;
@@ -609,15 +619,22 @@ int main(int argc, char** argv) {
         PLATO_LOG_FATAL("Could not register types: {}", registered.error());
         return EXIT_FAILURE;
     }
-    const std::filesystem::path ship_path =
-        executable_directory() / "assets" / "sandbox" / "ship.def.json";
-    const auto ship = load_ship_def(types, ship_path);
+    const bool watch_assets = options.hot_reload && !options.headless;
+    auto asset_registry = assets::AssetRegistry::create(
+        {.types = &types,
+         .root = assets::find_asset_root(executable_directory(), watch_assets),
+         .hot_reload = watch_assets});
+    if (!asset_registry) {
+        PLATO_LOG_FATAL("Could not start the asset registry: {}", asset_registry.error());
+        return EXIT_FAILURE;
+    }
+    const auto ship = asset_registry->load_now<ShipDef>("sandbox.ship");
     if (!ship) {
         PLATO_LOG_FATAL("Could not load the ship: {}", ship.error());
         return EXIT_FAILURE;
     }
-    PLATO_LOG_INFO("{} types registered; ship: {} kg, {} N, from {}", types.size(), ship->mass,
-                   ship->max_thrust, ship_path.string());
+    PLATO_LOG_INFO("{} types registered; ship: {} kg, {} N", types.size(), (*ship)->mass,
+                   (*ship)->max_thrust);
 
     auto platform = Platform::create(
         {.app_name = "Plato sandbox", .video = !options.headless, .gamepads = !options.headless});
@@ -687,7 +704,8 @@ int main(int argc, char** argv) {
     };
     MainLoop loop(*platform, config);
     SandboxApp app(window ? &*window : nullptr, renderer ? &*renderer : nullptr,
-                   debug_ui ? &*debug_ui : nullptr, meshes, make_actions(), *ship, options.headless,
+                   debug_ui ? &*debug_ui : nullptr, &*asset_registry, meshes, make_actions(), *ship,
+                   options.headless,
                    options.resize_stress && window ? std::optional<ResizeStress>(ResizeStress{})
                                                    : std::nullopt);
 
@@ -695,7 +713,7 @@ int main(int argc, char** argv) {
     PLATO_LOG_INFO("Ran {} frames and {} ticks: {:.2f} simulated s in {:.3f} real s",
                    summary.frames, summary.ticks, summary.sim_seconds, summary.real_seconds);
     if (options.headless) {
-        report_headless_check(*ship, app.state(), summary, loop.clock().tick_seconds());
+        report_headless_check(**ship, app.state(), summary, loop.clock().tick_seconds());
     }
 
     bool ok = !app.render_failed();
