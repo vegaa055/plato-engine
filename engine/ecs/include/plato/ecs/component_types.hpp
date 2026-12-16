@@ -16,6 +16,8 @@
 #include <plato/ecs/world.hpp>
 #include <plato/reflect/registry.hpp>
 
+#include <entt/core/type_info.hpp>
+
 #include <map>
 #include <memory>
 #include <string>
@@ -27,7 +29,12 @@ namespace plato::ecs {
 
 struct ComponentType {
     const reflect::TypeInfo* info = nullptr;
+    /// EnTT's id for the type's storage: registry.storage(storage_id).
+    entt::id_type storage_id = 0;
     bool (*has)(const Registry& registry, Entity entity) = nullptr;
+    /// The entity's component, to edit in place (the inspector), or null if it has none.
+    /// Always null for an empty (tag) type: there is nothing to edit.
+    void* (*get)(Registry& registry, Entity entity) = nullptr;
     /// The entity's component as compact JSON (reflect::write_value).
     Result<std::string> (*write)(const reflect::TypeInfo& info, const Registry& registry,
                                  Entity entity) = nullptr;
@@ -76,7 +83,15 @@ Result<> ComponentTypes::add() {
     }
     auto type = std::make_unique<ComponentType>();
     type->info = info;
+    type->storage_id = entt::type_hash<T>::value();
     type->has = [](const Registry& registry, Entity entity) { return registry.all_of<T>(entity); };
+    type->get = [](Registry& registry, Entity entity) -> void* {
+        if constexpr (std::is_empty_v<T>) {
+            return nullptr;
+        } else {
+            return registry.try_get<T>(entity);
+        }
+    };
     type->write = [](const reflect::TypeInfo& self, const Registry& registry,
                      Entity entity) -> Result<std::string> {
         if constexpr (std::is_empty_v<T>) {

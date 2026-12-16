@@ -487,6 +487,100 @@ void AssetRegistry::wait_idle() {
     impl_->wait_all();
 }
 
+std::vector<LoadedAsset> AssetRegistry::loaded() const {
+    std::vector<LoadedAsset> all;
+    for (const auto& [id, entry] : impl_->entries) {
+        if (const auto slot = entry.slot.lock()) {
+            all.push_back({.info = &entry.info,
+                           .type = slot->type,
+                           .data = slot->data,
+                           .version = slot->version,
+                           .error = slot->error});
+        }
+    }
+    std::ranges::sort(all, {}, [](const LoadedAsset& asset) { return asset.info->name; });
+    return all;
+}
+
+namespace {
+
+/// The live slot of a loaded asset, or why there is none.
+Result<std::shared_ptr<detail::Slot>> loaded_slot(const auto& entries, AssetId id) {
+    const auto found = entries.find(id);
+    if (found == entries.end()) {
+        return fail(ErrorCode::NotFound, "no asset with the ID {}", id);
+    }
+    auto slot = found->second.slot.lock();
+    if (!slot || slot->data == nullptr) {
+        return fail(ErrorCode::NotFound, "{} is not loaded", found->second.info.name);
+    }
+    return slot;
+}
+
+} // namespace
+
+Result<std::shared_ptr<void>> AssetRegistry::copy(AssetId id) const {
+    auto slot = loaded_slot(impl_->entries, id);
+    if (!slot) {
+        return std::unexpected(std::move(slot.error()));
+    }
+    const detail::Slot& source = **slot;
+    // Through JSON: the type-erased way to copy, and cheap next to a person editing it.
+    auto text = source.type->write_json(*source.type, source.data.get(), {});
+    if (!text) {
+        return std::unexpected(std::move(text.error()));
+    }
+    auto copied = source.decode(*source.type, *text);
+    if (!copied) {
+        return std::unexpected(std::move(copied.error()));
+    }
+    // Made just now, and shared with nobody: the caller may change it.
+    return std::const_pointer_cast<void>(std::move(*copied));
+}
+
+Result<> AssetRegistry::replace(AssetId id, std::shared_ptr<const void> data) {
+    auto slot = loaded_slot(impl_->entries, id);
+    if (!slot) {
+        return std::unexpected(std::move(slot.error()));
+    }
+    detail::Slot& target = **slot;
+    if (data == nullptr) {
+        return fail(ErrorCode::InvalidArgument, "{}: no data to replace it with", target.name);
+    }
+    if (target.type->validate != nullptr) {
+        if (auto valid = target.type->validate(*target.type, data.get()); !valid) {
+            return fail(valid.error().code, "{}: {}", target.name, valid.error().message);
+        }
+    }
+    target.request = impl_->next_request++; // supersedes a load in flight
+    const std::scoped_lock lock(impl_->mutex);
+    impl_->done.push_back(Done{.request = target.request, .id = id, .data = std::move(data)});
+    return {};
+}
+
+Result<> AssetRegistry::save(AssetId id, const void* data) const {
+    auto slot = loaded_slot(impl_->entries, id);
+    if (!slot) {
+        return std::unexpected(std::move(slot.error()));
+    }
+    const detail::Slot& source = **slot;
+    const void* value = data != nullptr ? data : source.data.get();
+    if (source.type->validate != nullptr) {
+        if (auto valid = source.type->validate(*source.type, value); !valid) {
+            return fail(valid.error().code, "{}: {}", source.name, valid.error().message);
+        }
+    }
+    auto text = source.type->write_json(*source.type, value, {{"$id", source.name}});
+    if (!text) {
+        return std::unexpected(std::move(text.error()));
+    }
+    if (auto written = files::write_text(source.path, *text); !written) {
+        return fail(written.error().code, "{}: {}", source.name, written.error().message);
+    }
+    PLATO_LOG_INFO("Saved {} to {}", source.name, impl_->display(source.path));
+    return {};
+}
+
 AssetStats AssetRegistry::stats() const {
     const Impl& state = *impl_;
     AssetStats stats{.indexed = state.entries.size(),

@@ -47,9 +47,6 @@ struct TypeTag {
 /// The "$type" of a JSON document, without reading the rest into a type.
 [[nodiscard]] Result<TypeTag> peek_json_type(std::string_view text);
 
-/// Header members to write after "$type": {{"$id", "sandbox.scene"}}. Keys start with '$'.
-using HeaderStrings = std::vector<std::pair<std::string, std::string>>;
-
 /// A document's header: its "$type", and its other "$" members that are strings.
 struct JsonHeader {
     TypeTag type;

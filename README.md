@@ -48,6 +48,9 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 - **Stats panel:** the sandbox shows frame times, GPU time per pass, GPU memory per heap,
   the renderer's counters, and every system's time with a switch to turn it off (F1
   hides it).
+- **Inspector (F2):** every entity, as a tree, with its components' fields; every loaded
+  definition, edited as a copy and applied or saved to its file. "Save over the scene
+  file" in the stats panel writes the running world back to `scene.world.json`.
 - **Tracy (CPU):** build the `relwithdebinfo` preset, run the sandbox, and connect the
   [Tracy profiler](https://github.com/wolfpld/tracy) **v0.15.0** (client and profiler
   versions must match). The client records only while a profiler is connected and listens
@@ -66,6 +69,7 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 | Space, R | Boost, reset the ship |
 | F | Camera follows the ship |
 | F1 | Show or hide the stats panel |
+| F2 | Show or hide the inspector: edit any entity's components or any loaded definition |
 | P, `.`, `[` `]` | Pause, single step, time scale |
 | V, Esc | Toggle vsync, quit |
 
@@ -106,7 +110,8 @@ engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, 
 engine/render/    renderer: frames in flight, swapchain rebuilds, shader library (hot reload),
                   meshes, reverse-Z depth, camera and free-fly controller, procedural sky,
                   GPU pass timings, overlay pass
-engine/ui/        Dear ImGui on the platform layer and renderer: debug UI, stats panels
+engine/ui/        Dear ImGui on the platform layer and renderer: debug UI, stats panels,
+                  the inspector (widgets generated from reflection)
 engine/render/shaders/  Slang shaders (compiled at build time; lib/ holds shared modules)
 apps/sandbox/  interactive test-bed (the scene's components and systems in scene.cpp):
                `sandbox`, `sandbox --headless [--realtime]`,
@@ -114,7 +119,8 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
                `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--no-hot-reload`,
                `--no-ui`, `--world FILE` (start from a save), `--save-world FILE`,
-               `--no-parallel` (every system on the main thread), `--threads N`;
+               `--no-parallel` (every system on the main thread), `--threads N`,
+               `--inspector` (open the inspector on the ship);
                F5 / F9 quick-save and quick-load
 assets/        source assets, copied to <build>/bin/assets; with hot reload, apps read and
                watch this folder itself. sandbox/scene.world.json is the sandbox's scene

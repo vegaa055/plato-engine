@@ -377,7 +377,7 @@ TEST_CASE("type-erased reading and writing go through the same paths") {
     const TypeInfo& info = *types.find("test.Ship");
     const Ship ship = sample_ship();
 
-    const auto text = info.write_json(info, &ship);
+    const auto text = info.write_json(info, &ship, {});
     REQUIRE(text);
     Ship from_text;
     REQUIRE(info.read_json(info, &from_text, *text));

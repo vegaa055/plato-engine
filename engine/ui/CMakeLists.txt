@@ -1,9 +1,11 @@
-# plato::ui: Dear ImGui on the platform layer and renderer (debug UI, stats panels;
-# inspectors from Phase 2.6). Above render: render knows only the Overlay interface.
+# plato::ui: Dear ImGui on the platform layer and renderer (debug UI, stats panels, the
+# inspector generated from reflection). Above render: render knows only the Overlay interface.
 
 add_library(plato_ui
     src/debug_ui.cpp
+    src/inspector.cpp
     src/stats.cpp
+    src/value_editor.cpp
 )
 add_library(plato::ui ALIAS plato_ui)
 

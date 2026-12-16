@@ -77,6 +77,15 @@ struct AssetEvent {
     std::optional<Error> error;
 };
 
+/// A loaded asset, untyped: what an editor needs to show and change it.
+struct LoadedAsset {
+    const AssetInfo* info = nullptr;
+    const reflect::TypeInfo* type = nullptr;
+    std::shared_ptr<const void> data; ///< the current version (null while loading)
+    u32 version = 0;
+    std::optional<Error> error; ///< of the latest load or reload, if it failed
+};
+
 struct AssetStats {
     usize indexed = 0; ///< files in the index
     usize live = 0;    ///< assets that have handles
@@ -156,6 +165,26 @@ public:
     usize check_files();
     /// Blocks until no load is in flight. Call update() afterwards to publish them.
     void wait_idle();
+
+    // --- Editing (the inspector) -------------------------------------------------------
+    //
+    // An editor changes a copy, never the shared data: copy(), edit it, then replace()
+    // to publish it to every handle like a reload, and save() to write it to the file.
+
+    /// Every asset somebody holds, by name.
+    [[nodiscard]] std::vector<LoadedAsset> loaded() const;
+    /// A new, private copy of the asset's current data, for an editor to change. Fails
+    /// unless the asset is loaded.
+    [[nodiscard]] Result<std::shared_ptr<void>> copy(AssetId id) const;
+    /// Publishes `data` (of the asset's type) as the asset's next version at the next
+    /// update(), as a reload would, superseding any load in flight. Fails, changing
+    /// nothing, unless the asset is loaded and the data passes the type's validate().
+    Result<> replace(AssetId id, std::shared_ptr<const void> data);
+    /// Writes `data` (of the asset's type), or else the asset's current data, to its file:
+    /// pretty JSON, with its "$type" at the current version and its "$id". Fails if the
+    /// asset is not loaded or the data does not pass validate(). With hot reload on, the
+    /// registry then sees the change and reloads what was written.
+    Result<> save(AssetId id, const void* data = nullptr) const;
 
     [[nodiscard]] AssetStats stats() const;
     [[nodiscard]] const std::filesystem::path& root() const noexcept;

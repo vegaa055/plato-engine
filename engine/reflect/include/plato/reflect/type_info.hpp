@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <glaze/json/generic.hpp>
@@ -22,6 +23,9 @@ namespace plato::reflect {
 
 /// A document being migrated: generic JSON (objects keep their key order).
 using Json = glz::generic;
+
+/// Header members to write after "$type": {{"$id", "sandbox.scene"}}. Keys start with '$'.
+using HeaderStrings = std::vector<std::pair<std::string, std::string>>;
 
 /// Identifies a C++ type within this program. Not stable across builds: files use
 /// type names, never keys.
@@ -63,7 +67,9 @@ struct TypeInfo {
     std::vector<MigrationFn> migrations;
 
     // Type-erased reading and writing (structs only). `object` points to an instance.
-    Result<std::string> (*write_json)(const TypeInfo& info, const void* object) = nullptr;
+    /// A document, as reflect::to_json: "$type", then `header` ("$id"), then the fields.
+    Result<std::string> (*write_json)(const TypeInfo& info, const void* object,
+                                      const HeaderStrings& header) = nullptr;
     Result<> (*read_json)(const TypeInfo& info, void* object, std::string_view text) = nullptr;
     Result<std::vector<std::byte>> (*write_binary)(const TypeInfo& info,
                                                    const void* object) = nullptr;

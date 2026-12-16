@@ -125,6 +125,7 @@ add_test(NAME plato_ecs_tests COMMAND plato_ecs_tests)
 # --- ui: stats widgets (ImGui without a window or GPU) ---------------------------
 add_executable(plato_ui_tests
     main.cpp
+    ui/test_inspector.cpp
     ui/test_stats.cpp
 )
 target_link_libraries(plato_ui_tests PRIVATE plato::ui doctest::doctest)

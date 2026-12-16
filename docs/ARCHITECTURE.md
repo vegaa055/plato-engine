@@ -256,6 +256,12 @@ are assets (ADR 0010):
 - Saving is a snapshot that loads back exactly: save → load → save gives the same file,
   and a resumed simulation matches one that never stopped.
 
+The inspector (`ui::Inspector`, ADR 0012) edits both kinds of data while the engine
+runs, with widgets generated from each type's reflected fields: components in place
+(an edit that fails the type's `validate()` is undone), definitions as a copy that is
+published like a hot reload and can be saved back to its file. A newly registered type
+needs no UI code to be inspected.
+
 ### 4.5 Core data structures
 
 | Structure | Used for | Phase |

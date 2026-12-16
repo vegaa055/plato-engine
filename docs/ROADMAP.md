@@ -65,7 +65,7 @@ validation errors through a resize stress test.
 | 2.3 ✅ | Asset system | `AssetId`, registry, `AssetHandle<T>`, async load (own worker threads until the 2.5 job system), ref counting, **hot reload** of `*.def.json` (ADR 0009) |
 | 2.4 ✅ | Worlds and prefabs | Save/load a whole world; spawn entities from definition "archetypes" (prefabs); deferred command buffer for structural changes (ADR 0010) |
 | 2.5 ✅ | Events and jobs | Typed event queues (frame and tick cadences, a cursor per reader), enkiTS job system in `core`, parallel stages of systems by declared access, asset loads as jobs (ADR 0011) |
-| 2.6 | Inspector | ImGui inspector **generated from reflection**: edit any component or definition live |
+| 2.6 ✅ | Inspector | ImGui inspector **generated from reflection**: edit any component or definition live; apply and save definitions; save the world over its scene file (ADR 0012) |
 
 **Milestone 2:** a scene defined entirely in JSON loads, is edited in the auto-generated
 inspector, saves, reloads identically, and hot-reloads when its file changes on disk.

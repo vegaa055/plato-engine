@@ -6,10 +6,12 @@
 // precise out there), and a tiny Newtonian "ship" (no friction: it keeps drifting) steered by input
 // actions. A free-fly camera looks at it all over a procedural sky; the deep-space colour leans
 // toward the ship's direction of travel. A stats panel (Dear ImGui; F1 hides it) shows frame and
-// GPU times per pass, GPU memory, the renderer's counters, the simulation and the camera. It
+// GPU times per pass, GPU memory, the renderer's counters, the simulation and the camera. The
+// inspector (F2) edits any entity's components and any loaded definition, live; "save over the
+// scene file" in the stats panel writes the world back to assets/sandbox/scene.world.json. It
 // demonstrates the main-loop pattern, through the system phases:
 //   - Input: held inputs (thrust) are sampled once per frame into a component, and
-//     one-off presses (boost, reset) become commands the next tick consumes once;
+//     one-off presses (boost, reset) become events the next tick reads once;
 //   - Sim and PostSim run once per tick; Extract interpolates between the last two
 //     ticks with alpha; Render draws;
 //   - the camera moves in real time, so it still flies while the simulation is paused.
@@ -43,6 +45,7 @@
 //                                            swapchain rebuilds (use with --frames N)
 //   --no-hot-reload                          don't watch shader sources or assets
 //   --no-ui                                  no debug UI
+//   --inspector                              open the inspector (F2) at start, on the ship
 //
 // Shader hot reload: while the sandbox runs, edit engine/render/shaders/*.slang and save;
 // the scene updates within a second. A compile error is logged and the previous
@@ -77,6 +80,7 @@
 #include <plato/render/renderer.hpp>
 #include <plato/runtime/main_loop.hpp>
 #include <plato/ui/debug_ui.hpp>
+#include <plato/ui/inspector.hpp>
 #include <plato/ui/stats.hpp>
 
 #include <algorithm>
@@ -121,6 +125,7 @@ struct Options {
     bool resize_stress = false;
     bool hot_reload = true;
     bool ui = true;
+    bool inspector = false; ///< open the inspector at start
     std::string gpu;
     std::string world;      ///< a world file to start from, instead of sandbox.scene
     std::string save_world; ///< where to save the world at exit
@@ -164,6 +169,8 @@ Options parse_options(std::span<char*> args) {
             options.hot_reload = false;
         } else if (arg == "--no-ui") {
             options.ui = false;
+        } else if (arg == "--inspector") {
+            options.inspector = true;
         } else if (arg == "--no-parallel") {
             options.parallel = false;
         } else if (arg == "--threads" && has_value) {
@@ -203,6 +210,7 @@ constexpr ActionId faster_action = "sim.faster"_action;
 constexpr ActionId slower_action = "sim.slower"_action;
 constexpr ActionId vsync_action = "render.vsync"_action;
 constexpr ActionId stats_action = "ui.stats"_action;
+constexpr ActionId inspector_action = "ui.inspector"_action;
 constexpr ActionId save_action = "world.save"_action;
 constexpr ActionId load_action = "world.load"_action;
 constexpr ActionId fly_action = "camera.fly"_action;
@@ -228,6 +236,7 @@ ActionMap make_actions() {
     actions.bind("sim.slower", KeyBinding{.key = Key::LeftBracket});
     actions.bind("render.vsync", KeyBinding{.key = Key::V});
     actions.bind("ui.stats", KeyBinding{.key = Key::F1});
+    actions.bind("ui.inspector", KeyBinding{.key = Key::F2});
     actions.bind("world.save", KeyBinding{.key = Key::F5});
     actions.bind("world.load", KeyBinding{.key = Key::F9});
     actions.bind("ship.reset", KeyBinding{.key = Key::R});
@@ -362,6 +371,9 @@ public:
         if (actions().pressed(stats_action)) {
             show_stats_ = !show_stats_;
         }
+        if (actions().pressed(inspector_action)) {
+            show_inspector_ = !show_inspector_;
+        }
         if (actions().pressed(save_action)) {
             quick_save();
         }
@@ -467,9 +479,11 @@ public:
                 .velocity = registry.get<Velocity>(ship_).linear};
     }
     /// The whole world, as a world file.
-    Result<> save_world_to(const std::filesystem::path& path) {
+    /// Saves the world as a world file with the asset ID `id`.
+    Result<> save_world_to(const std::filesystem::path& path,
+                           const std::string& id = "sandbox.quicksave") {
         auto saved = ecs::save_world(world_, *services().components).and_then([&](const auto& def) {
-            return reflect::to_json(*types_, def, {{"$id", "sandbox.quicksave"}});
+            return reflect::to_json(*types_, def, {{"$id", id}});
         });
         if (!saved) {
             return std::unexpected(std::move(saved.error()));
@@ -486,6 +500,11 @@ public:
         return {};
     }
     [[nodiscard]] bool render_failed() const noexcept { return render_failed_; }
+    /// Opens the inspector on the ship.
+    void open_inspector() {
+        show_inspector_ = true;
+        inspector_.select(ship_);
+    }
     [[nodiscard]] const std::optional<ResizeStress>& stress() const noexcept { return stress_; }
 
 private:
@@ -507,7 +526,21 @@ private:
             return;
         }
         ship_ = *ship;
+        inspector_.select(ecs::null_entity); // ids are reused: it would show another entity
         PLATO_LOG_INFO("{}: {} entities", what, world_.size());
+    }
+
+    /// Writes the world over the scene's own file (the asset sandbox.scene). With hot
+    /// reload on, the scene is then rebuilt from it.
+    void save_scene() {
+        const assets::AssetInfo* info = services().assets->find(scene_.id());
+        if (info == nullptr) {
+            PLATO_LOG_ERROR("Cannot save the scene: {} is no longer indexed", scene_.name());
+            return;
+        }
+        if (auto saved = save_world_to(info->path, std::string(scene_.name())); !saved) {
+            PLATO_LOG_ERROR("Could not save the scene: {}", saved.error());
+        }
     }
 
     void quick_save() {
@@ -539,6 +572,13 @@ private:
     void build_ui(const Frame& frame, const dvec3& ship) {
         if (show_demo_) {
             ImGui::ShowDemoWindow(&show_demo_);
+        }
+        if (show_inspector_) {
+            // Between frames' systems: the inspector changes the world directly.
+            inspector_.draw({.world = &world_,
+                             .components = services().components,
+                             .assets = services().assets},
+                            &show_inspector_);
         }
         if (!show_stats_) {
             return;
@@ -596,6 +636,14 @@ private:
             if (ImGui::Button("load (F9)")) {
                 quick_load(frame);
             }
+            if (scene_.valid()) {
+                if (ImGui::Button("save over the scene file")) {
+                    save_scene();
+                }
+                ImGui::SetItemTooltip("Write the world to %s; hot reload then loads it back",
+                                      std::string(scene_.name()).c_str());
+            }
+            ImGui::Checkbox("inspector (F2)", &show_inspector_);
         }
         if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
             const dvec3 eye = follow_ ? camera_.position + ship : camera_.position;
@@ -683,6 +731,8 @@ private:
     ui::DebugUi* ui_;
     const reflect::TypeRegistry* types_;
     bool show_stats_ = true;
+    bool show_inspector_ = false;
+    ui::Inspector inspector_;
     bool show_demo_ = false;
     ui::FrameHistory frame_history_;
     ui::FrameHistory gpu_history_;
@@ -819,7 +869,7 @@ int main(int argc, char** argv) {
         PLATO_LOG_INFO("          . single step, [ ] time scale, V vsync, Esc quit;");
         PLATO_LOG_INFO("          hold right mouse to fly: mouse look, WASD/QE move, Shift fast,");
         PLATO_LOG_INFO("          wheel speed; right stick looks; F follows the ship;");
-        PLATO_LOG_INFO("          F1 stats panel; F5 quick-save, F9 quick-load");
+        PLATO_LOG_INFO("          F1 stats panel, F2 inspector; F5 quick-save, F9 quick-load");
     }
 
     // Declared after the renderer, so destroyed before it.
@@ -872,6 +922,9 @@ int main(int argc, char** argv) {
                    options.resize_stress && window ? std::optional<ResizeStress>(ResizeStress{})
                                                    : std::nullopt,
                    options.parallel ? &jobs : nullptr);
+    if (options.inspector && debug_ui) {
+        app.open_inspector();
+    }
 
     const RunSummary summary = loop.run(app);
     PLATO_LOG_INFO("Ran {} frames and {} ticks: {:.2f} simulated s in {:.3f} real s",

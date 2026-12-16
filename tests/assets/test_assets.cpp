@@ -470,6 +470,70 @@ TEST_CASE("Destroying the registry waits for its loads") {
     CHECK((*handle)->thrust == 7.0);
 }
 
+TEST_CASE("Editors change a copy, publish it with replace() and write it with save()") {
+    const reflect::TypeRegistry types = make_types();
+    const TempDir dir;
+    dir.write("engines/main.def.json", engine_file("engine.main", 100.0));
+    dir.write("hull.def.json", R"({"$type": "test.HullDef@1", "$id": "hull", "mass": 5})");
+    AssetRegistry registry = make_registry(types, dir);
+    const AssetId main("engine.main");
+
+    // Nothing is listed, copied or replaced before somebody holds it.
+    CHECK(registry.loaded().empty());
+    CHECK(registry.copy(main).error().code == ErrorCode::NotFound);
+    auto engine = registry.load_now<EngineDef>(main);
+    REQUIRE(engine);
+    const auto loaded = registry.loaded();
+    REQUIRE(loaded.size() == 1);
+    CHECK(loaded[0].info->name == "engine.main");
+    CHECK(loaded[0].type == types.find<EngineDef>());
+    CHECK(loaded[0].version == 1);
+
+    // A copy is the editor's own: changing it changes nothing shared.
+    auto copy = registry.copy(main);
+    REQUIRE(copy);
+    auto* edited = static_cast<EngineDef*>(copy->get());
+    edited->thrust = 250.0;
+    edited->label = "edited";
+    CHECK((*engine)->thrust == 100.0);
+
+    // An invalid value is refused at once.
+    auto invalid = std::make_shared<EngineDef>(EngineDef{.thrust = -1.0, .label = ""});
+    CHECK(registry.replace(main, invalid).error().code == ErrorCode::InvalidData);
+    CHECK(registry.save(main, invalid.get()).error().code == ErrorCode::InvalidData);
+
+    // replace() publishes at the next update(), like a reload.
+    REQUIRE(registry.replace(main, std::move(*copy)));
+    CHECK((*engine)->thrust == 100.0);
+    const auto events = registry.update();
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].kind == AssetEventKind::Reloaded);
+    CHECK(engine->version() == 2);
+    CHECK((*engine)->thrust == 250.0);
+    CHECK((*engine)->label == "edited");
+
+    // save() writes the current data, at the current version, with its "$id".
+    REQUIRE(registry.save(main));
+    const std::string text = files::read_text(dir.path() / "engines/main.def.json").value();
+    CHECK(text.contains(R"("$type": "test.EngineDef@2")"));
+    CHECK(text.contains(R"("$id": "engine.main")"));
+    // Read back by a fresh registry, it is what was saved.
+    AssetRegistry fresh = make_registry(types, dir);
+    auto reread = fresh.load_now<EngineDef>(main);
+    REQUIRE(reread);
+    CHECK((*reread)->thrust == 250.0);
+    CHECK((*reread)->label == "edited");
+
+    // save() with data writes that instead, leaving the live asset alone.
+    const EngineDef other{.thrust = 7.0, .label = "other"};
+    REQUIRE(registry.save(main, &other));
+    CHECK((*engine)->thrust == 250.0);
+    AssetRegistry third = make_registry(types, dir);
+    auto saved_other = third.load_now<EngineDef>(main);
+    REQUIRE(saved_other);
+    CHECK((*saved_other)->thrust == 7.0);
+}
+
 TEST_CASE("find_asset_root prefers the sources only when asked and present") {
     const TempDir bin;
     const TempDir sources;

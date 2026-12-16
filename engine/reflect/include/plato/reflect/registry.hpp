@@ -117,8 +117,8 @@ Result<const TypeInfo*> TypeRegistry::add(std::string name, u32 version) {
                                 .access = &detail::access_field<T, I>}),
          ...);
     }(std::make_index_sequence<glz::reflect<T>::size>{});
-    info.write_json = [](const TypeInfo& self, const void* object) {
-        return to_json(self, *static_cast<const T*>(object));
+    info.write_json = [](const TypeInfo& self, const void* object, const HeaderStrings& header) {
+        return to_json(self, *static_cast<const T*>(object), header);
     };
     info.read_json = [](const TypeInfo& self, void* object, std::string_view text) {
         return from_json(self, *static_cast<T*>(object), text);
