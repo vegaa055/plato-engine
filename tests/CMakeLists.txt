@@ -89,6 +89,16 @@ target_compile_definitions(plato_render_tests PRIVATE PLATO_SLANGC="${PLATO_SLAN
 plato_set_compile_options(plato_render_tests)
 add_test(NAME plato_render_tests COMMAND plato_render_tests)
 
+# --- ecs: world, hierarchy, transforms, schedule ---------------------------------
+add_executable(plato_ecs_tests
+    main.cpp
+    ecs/test_hierarchy.cpp
+    ecs/test_transform.cpp
+)
+target_link_libraries(plato_ecs_tests PRIVATE plato::ecs doctest::doctest)
+plato_set_compile_options(plato_ecs_tests)
+add_test(NAME plato_ecs_tests COMMAND plato_ecs_tests)
+
 # --- ui: stats widgets (ImGui without a window or GPU) ---------------------------
 add_executable(plato_ui_tests
     main.cpp

@@ -10,7 +10,7 @@ add_library(plato::ui ALIAS plato_ui)
 target_include_directories(plato_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(plato_ui
     # ImGui is public: apps build their own windows with it.
-    PUBLIC  plato::core plato::render imgui::imgui
+    PUBLIC  plato::core plato::ecs plato::render imgui::imgui
     PRIVATE plato::platform SDL3::SDL3
 )
 

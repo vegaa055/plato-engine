@@ -1,0 +1,100 @@
+#include <plato/ecs/hierarchy.hpp>
+#include <plato/ecs/transform.hpp>
+
+#include <utility>
+#include <vector>
+
+namespace plato::ecs {
+
+Transform compose(const Transform& parent, const Transform& local) noexcept {
+    return {.position = parent.position + parent.rotation * (parent.scale * local.position),
+            .rotation = glm::normalize(parent.rotation * local.rotation),
+            .scale = parent.scale * local.scale};
+}
+
+Transform relative_to(const Transform& parent_world, const Transform& world) noexcept {
+    const dquat inverse = glm::conjugate(parent_world.rotation); // unit quaternion
+    return {.position = (inverse * (world.position - parent_world.position)) / parent_world.scale,
+            .rotation = glm::normalize(inverse * world.rotation),
+            .scale = world.scale / parent_world.scale};
+}
+
+dvec3 transform_point(const Transform& transform, const dvec3& point) noexcept {
+    return transform.position + transform.rotation * (transform.scale * point);
+}
+
+Transform interpolate(const Transform& from, const Transform& to, f64 alpha) noexcept {
+    return {.position = glm::mix(from.position, to.position, alpha),
+            .rotation = glm::slerp(from.rotation, to.rotation, alpha),
+            .scale = glm::mix(from.scale, to.scale, alpha)};
+}
+
+Transform interpolated_world_transform(const Registry& registry, Entity entity, f64 alpha) {
+    const Transform& latest = registry.get<WorldTransform>(entity).value;
+    const auto* previous = registry.try_get<PreviousWorldTransform>(entity);
+    return previous != nullptr ? interpolate(previous->value, latest, alpha) : latest;
+}
+
+Transform compute_world_transform(const Registry& registry, Entity entity) {
+    const auto* local = registry.try_get<Transform>(entity);
+    const Transform own = local != nullptr ? *local : Transform{};
+    const Entity parent = parent_of(registry, entity);
+    return parent == null_entity ? own : compose(compute_world_transform(registry, parent), own);
+}
+
+void update_world_transforms(World& world) {
+    Registry& registry = world.registry();
+
+    // Entities outside any hierarchy: world = local.
+    for (auto [entity, local, out] :
+         registry.view<Transform, WorldTransform>(entt::exclude<Hierarchy>).each()) {
+        out.value = local;
+    }
+
+    // Hierarchies: depth-first from each root, so a parent is always done before its
+    // children.
+    std::vector<std::pair<Entity, Transform>> pending; // entity, its parent's world
+    for (auto [root, node] : registry.view<Hierarchy>().each()) {
+        if (node.parent != null_entity) {
+            continue;
+        }
+        const auto* root_local = registry.try_get<Transform>(root);
+        const Transform root_world = root_local != nullptr ? *root_local : Transform{};
+        if (auto* out = registry.try_get<WorldTransform>(root)) {
+            out->value = root_world;
+        }
+        for (const Entity child : children(registry, root)) {
+            pending.emplace_back(child, root_world);
+        }
+        while (!pending.empty()) {
+            const auto [entity, parent_world] = pending.back();
+            pending.pop_back();
+            const auto* local = registry.try_get<Transform>(entity);
+            const Transform entity_world =
+                local != nullptr ? compose(parent_world, *local) : parent_world;
+            if (auto* out = registry.try_get<WorldTransform>(entity)) {
+                out->value = entity_world;
+            }
+            for (const Entity child : children(registry, entity)) {
+                pending.emplace_back(child, entity_world);
+            }
+        }
+    }
+}
+
+void store_previous_transforms(World& world) {
+    for (auto [entity, latest, previous] :
+         world.registry().view<WorldTransform, PreviousWorldTransform>().each()) {
+        previous.value = latest.value;
+    }
+}
+
+void teleport(World& world, Entity entity, const Transform& local) {
+    Registry& registry = world.registry();
+    registry.emplace_or_replace<Transform>(entity, local);
+    const Transform placed = compute_world_transform(registry, entity);
+    registry.get<WorldTransform>(entity).value = placed;
+    registry.get<PreviousWorldTransform>(entity).value = placed;
+}
+
+} // namespace plato::ecs

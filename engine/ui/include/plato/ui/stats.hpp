@@ -19,6 +19,10 @@ namespace plato {
 namespace render {
 struct RendererStats;
 }
+namespace ecs {
+class World;
+class Schedule;
+} // namespace ecs
 namespace rhi {
 struct MemoryHeapStats;
 }
@@ -72,5 +76,8 @@ void gpu_timings_section(const render::RendererStats& stats);
 void renderer_section(const render::RendererStats& stats);
 /// One bar per memory heap: this process's usage against its budget.
 void gpu_memory_section(std::span<const rhi::MemoryHeapStats> heaps);
+/// Entities, then each phase's systems with their average time. The checkboxes turn
+/// systems on and off.
+void world_section(const ecs::World& world, ecs::Schedule& schedule);
 
 } // namespace plato::ui

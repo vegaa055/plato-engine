@@ -12,8 +12,8 @@ physics at the core, with rendering as an observer of the simulation.
 ## Building
 
 Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 18+ or MSVC 17.10+).
-Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, SPIRV-Reflect, Dear ImGui,
-doctest, and Tracy for profiling builds) are downloaded
+Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, SPIRV-Reflect, EnTT,
+Dear ImGui, doctest, and Tracy for profiling builds) are downloaded
 automatically on first configure, which takes a few minutes because SDL3 is built from source.
 If `VCPKG_ROOT` is set, you can use the `vcpkg-*` presets instead.
 
@@ -45,8 +45,9 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 
 ### Profiling and frame capture
 
-- **Stats panel:** the sandbox shows frame times, GPU time per pass, GPU memory per heap
-  and the renderer's counters (F1 hides it).
+- **Stats panel:** the sandbox shows frame times, GPU time per pass, GPU memory per heap,
+  the renderer's counters, and every system's time with a switch to turn it off (F1
+  hides it).
 - **Tracy (CPU):** build the `relwithdebinfo` preset, run the sandbox, and connect the
   [Tracy profiler](https://github.com/wolfpld/tracy) **v0.15.0** (client and profiler
   versions must match). The client records only while a profiler is connected and listens
@@ -88,6 +89,8 @@ engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O, file 
                allocators (arena, pool), containers (SlotMap, RingBuffer, TripleBuffer)
 engine/platform/  SDL3 layer: window, events, input state, input actions, running processes
 engine/runtime/   main loop: fixed-step simulation, interpolated render, headless mode
+engine/ecs/       entities and components (EnTT): transforms with parent-child hierarchy,
+                  system phases (Input, Sim, PostSim, Extract, Render) and their schedule
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
                   GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
                   pipelines whose layouts come from reflection, buffers and images (VMA),
@@ -97,7 +100,8 @@ engine/render/    renderer: frames in flight, swapchain rebuilds, shader library
                   GPU pass timings, overlay pass
 engine/ui/        Dear ImGui on the platform layer and renderer: debug UI, stats panels
 engine/render/shaders/  Slang shaders (compiled at build time; lib/ holds shared modules)
-apps/sandbox/  interactive test-bed: `sandbox`, `sandbox --headless [--realtime]`,
+apps/sandbox/  interactive test-bed (the scene's components and systems in scene.cpp):
+               `sandbox`, `sandbox --headless [--realtime]`,
                `--ticks N` / `--frames N` stop after N ticks / frames,
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
                `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--no-hot-reload`,

@@ -110,6 +110,17 @@ FetchContent_Declare(SPIRV-Reflect
 )
 FetchContent_MakeAvailable(SPIRV-Reflect)
 
+# --- EnTT: entity-component storage ----------------------------------------
+# Header-only. v4 needs C++20; the engine builds as C++23.
+FetchContent_Declare(EnTT
+    GIT_REPOSITORY https://github.com/skypjack/entt.git
+    GIT_TAG        v4.0.0
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    FIND_PACKAGE_ARGS 4.0 CONFIG
+)
+FetchContent_MakeAvailable(EnTT)
+
 # --- Dear ImGui: debug UI and tools -----------------------------------------
 # The docking branch. ImGui ships no CMake build, so the target is defined here,
 # with the SDL3 and Vulkan backends compiled in. Always built from source: the

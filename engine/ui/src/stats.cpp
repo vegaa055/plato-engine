@@ -1,3 +1,5 @@
+#include <plato/ecs/schedule.hpp>
+#include <plato/ecs/world.hpp>
 #include <plato/render/renderer.hpp>
 #include <plato/rhi/device.hpp>
 #include <plato/ui/stats.hpp>
@@ -194,7 +196,7 @@ void gpu_timings_section(const render::RendererStats& stats) {
 }
 
 void renderer_section(const render::RendererStats& stats) {
-    if (!ImGui::CollapsingHeader("Renderer", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (!ImGui::CollapsingHeader("Renderer")) {
         return;
     }
     if (ImGui::BeginTable("renderer", 2, ImGuiTableFlags_SizingFixedFit)) {
@@ -216,7 +218,7 @@ void renderer_section(const render::RendererStats& stats) {
 }
 
 void gpu_memory_section(std::span<const rhi::MemoryHeapStats> heaps) {
-    if (!ImGui::CollapsingHeader("GPU memory", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (!ImGui::CollapsingHeader("GPU memory")) {
         return;
     }
     for (usize i = 0; i < heaps.size(); ++i) {
@@ -232,6 +234,39 @@ void gpu_memory_section(std::span<const rhi::MemoryHeapStats> heaps) {
                             format_bytes(heap.used_bytes).c_str(), heap.allocations,
                             format_bytes(heap.allocated_bytes).c_str());
     }
+}
+
+void world_section(const ecs::World& world, ecs::Schedule& schedule) {
+    if (!ImGui::CollapsingHeader("World", ImGuiTreeNodeFlags_DefaultOpen)) {
+        return;
+    }
+    ImGui::Text("%zu entities, %zu systems", world.size(), schedule.size());
+    constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
+    if (!ImGui::BeginTable("systems", 2, flags)) {
+        return;
+    }
+    ImGui::TableSetupColumn("system", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("ms", ImGuiTableColumnFlags_WidthFixed);
+    for (usize p = 0; p < ecs::phase_count; ++p) {
+        const auto phase = static_cast<ecs::Phase>(p);
+        if (schedule.systems(phase).empty()) {
+            continue;
+        }
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("%s", std::string(ecs::to_string(phase)).c_str());
+        for (const ecs::SystemInfo& system : schedule.systems(phase)) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            bool enabled = system.enabled;
+            if (ImGui::Checkbox(system.name.c_str(), &enabled)) {
+                schedule.set_enabled(system.name, enabled); // flips a flag; the list stays
+            }
+            ImGui::TableNextColumn();
+            ImGui::Text("%.3f", system.average_ms);
+        }
+    }
+    ImGui::EndTable();
 }
 
 } // namespace plato::ui

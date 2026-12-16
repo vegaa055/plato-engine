@@ -1,16 +1,18 @@
 // Sandbox: the interactive test-bed.
 //
-// A small scene simulated at a fixed 60 Hz: a cube spinning at the origin (its
-// orientation integrated from an angular velocity), a field of boxes for reference, a
-// big box 20 km away (reverse-Z keeps depth precise out there), and a tiny Newtonian
-// "ship" (no friction: it keeps drifting) steered by input actions. A free-fly camera
-// looks at it all over a procedural sky; the deep-space colour leans toward the ship's
-// direction of travel. A stats panel (Dear ImGui; F1 hides it) shows frame and GPU
-// times per pass, GPU memory, the renderer's counters, the simulation and the camera.
-// It demonstrates the main-loop pattern:
-//   - held inputs (thrust) are sampled once per frame into a controls value,
-//   - one-off presses (boost, reset) become commands the next tick consumes once,
-//   - render interpolates between the last two simulation states with alpha,
+// A small scene simulated at a fixed 60 Hz, built as entities, components and systems
+// (scene.hpp): a cube spinning at the origin carrying three moons (a transform
+// hierarchy), a field of boxes for reference, a big box 20 km away (reverse-Z keeps
+// depth precise out there), and a tiny Newtonian "ship" (no friction: it keeps
+// drifting) steered by input actions. A free-fly camera looks at it all over a
+// procedural sky; the deep-space colour leans toward the ship's direction of travel. A stats panel
+// (Dear ImGui; F1 hides it) shows frame and GPU times per pass, GPU memory, the renderer's
+// counters, the simulation and the camera. It demonstrates the main-loop pattern, through the
+// system phases:
+//   - Input: held inputs (thrust) are sampled once per frame into a component, and
+//     one-off presses (boost, reset) become commands the next tick consumes once;
+//   - Sim and PostSim run once per tick; Extract interpolates between the last two
+//     ticks with alpha; Render draws;
 //   - the camera moves in real time, so it still flies while the simulation is paused.
 //
 // Camera: hold the right mouse button to fly (mouse looks, WASD moves, Q/E down/up,
@@ -48,6 +50,8 @@
 #include <plato/core/math.hpp>
 #include <plato/core/units.hpp>
 #include <plato/core/version.hpp>
+#include <plato/ecs/schedule.hpp>
+#include <plato/ecs/transform.hpp>
 #include <plato/platform/actions.hpp>
 #include <plato/platform/platform.hpp>
 #include <plato/platform/window.hpp>
@@ -69,12 +73,14 @@
 #include <utility>
 #include <vector>
 
+#include "scene.hpp"
 #include <imgui.h>
 
 namespace {
 
 using namespace plato;
 using namespace plato::literals;
+using namespace sandbox;
 
 // --- Command line ----------------------------------------------------------------
 
@@ -159,10 +165,6 @@ constexpr ActionId pause_action = "sim.pause"_action;
 constexpr ActionId step_action = "sim.step"_action;
 constexpr ActionId faster_action = "sim.faster"_action;
 constexpr ActionId slower_action = "sim.slower"_action;
-constexpr ActionId reset_action = "ship.reset"_action;
-constexpr ActionId boost_action = "ship.boost"_action;
-constexpr ActionId thrust_x_action = "ship.thrust_x"_action;
-constexpr ActionId thrust_y_action = "ship.thrust_y"_action;
 constexpr ActionId vsync_action = "render.vsync"_action;
 constexpr ActionId stats_action = "ui.stats"_action;
 constexpr ActionId fly_action = "camera.fly"_action;
@@ -254,86 +256,17 @@ private:
     u32 vsync_toggles_ = 0;
 };
 
-// --- The scene -----------------------------------------------------------------------
-
-constexpr f64 ship_mass = 1.0_tonne;
-constexpr f64 max_thrust = 2000.0; // newtons -> 2 m/s^2 at full thrust
-constexpr f64 boost_delta_v = 10.0_mps;
+// --- The app -------------------------------------------------------------------------
 
 /// Radians per pixel of mouse motion, and per second at full stick.
 constexpr f32 mouse_look_rate = 0.0025F;
 constexpr f32 stick_look_rate = 2.5F;
 
+/// The ship's state, for the headless check.
 struct ShipState {
-    dvec3 position{0.0, -6.0, 0.0};
+    dvec3 position{0.0};
     dvec3 velocity{0.0};
 };
-
-/// The spinning cube: an orientation integrated from a constant angular velocity.
-struct SpinState {
-    dquat orientation{1.0, 0.0, 0.0, 0.0};
-};
-
-enum class ShipCommand : u8 { Boost, Reset };
-
-/// The meshes the scene draws, uploaded once at start-up.
-struct SceneMeshes {
-    render::MeshHandle cube; ///< A different colour on each face.
-    render::MeshHandle box;  ///< White unit cube, tinted per instance.
-    render::MeshHandle ship;
-};
-
-std::optional<SceneMeshes> create_scene_meshes(render::Renderer& renderer) {
-    const vec3 face_colors[6] = {{0.9F, 0.2F, 0.15F},  {0.25F, 0.9F, 0.9F}, // +x red, -x cyan
-                                 {0.25F, 0.85F, 0.2F}, {0.9F, 0.3F, 0.85F}, // +y green, -y magenta
-                                 {0.2F, 0.35F, 0.95F}, {0.95F, 0.85F, 0.2F}}; // +z blue, -z yellow
-    auto cube = renderer.create_mesh(render::make_box(vec3(1.0F), face_colors), "Cube");
-    auto box = renderer.create_mesh(render::make_box(vec3(0.5F), vec3(1.0F)), "Box");
-    auto ship = renderer.create_mesh(
-        render::make_box(vec3(0.35F, 0.8F, 0.2F), vec3(0.85F, 0.8F, 0.7F)), "Ship");
-    for (const auto* created : {&cube, &box, &ship}) {
-        if (!*created) {
-            PLATO_LOG_FATAL("Could not create the scene's meshes: {}", created->error());
-            return std::nullopt;
-        }
-    }
-    return SceneMeshes{.cube = *cube, .box = *box, .ship = *ship};
-}
-
-/// Boxes scattered around the origin, for a sense of depth and motion. Deterministic.
-std::vector<render::MeshInstance> make_box_field(render::MeshHandle box) {
-    u64 seed = 0x9E3779B97F4A7C15ULL;
-    const auto random = [&seed] { // splitmix64, mapped to [0, 1)
-        seed += 0x9E3779B97F4A7C15ULL;
-        u64 z = seed;
-        z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
-        z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
-        return static_cast<f64>((z ^ (z >> 31U)) >> 11U) * 0x1.0p-53;
-    };
-
-    std::vector<render::MeshInstance> field;
-    for (int i = 0; i < 400; ++i) {
-        const dvec3 position(random() * 2.0 - 1.0, random() * 2.0 - 1.0, random() * 2.0 - 1.0);
-        if (glm::length(position) > 1.0 || glm::length(position) < 0.1) {
-            continue; // a ball, with room left around the spinning cube
-        }
-        const dvec3 axis = glm::normalize(dvec3(random() - 0.5, random() - 0.5, random() - 0.5));
-        const f64 size = 0.4 + 2.0 * random() * random();
-        const auto shade = static_cast<f32>(0.35 + 0.5 * random());
-        field.push_back({.mesh = box,
-                         .position = position * 120.0,
-                         .orientation = glm::angleAxis(random() * 6.28, axis),
-                         .scale = dvec3(size, size * (0.5 + random()), size),
-                         .tint = vec3(shade, shade * 0.95F, shade * 0.9F)});
-    }
-    // Something big and far away: 2 km across, 20 km out.
-    field.push_back({.mesh = box,
-                     .position = dvec3(-8000.0, 3000.0, -18000.0),
-                     .orientation = glm::angleAxis(0.6, glm::normalize(dvec3(1.0, 2.0, 0.5))),
-                     .scale = dvec3(2000.0),
-                     .tint = vec3(0.55F, 0.5F, 0.6F)});
-    return field;
-}
 
 class SandboxApp final : public Application {
 public:
@@ -343,20 +276,17 @@ public:
         : window_(window)
         , renderer_(renderer)
         , ui_(debug_ui)
-        , meshes_(meshes)
-        , actions_(std::move(actions))
         , scripted_(scripted)
         , stress_(stress) {
         camera_.position = dvec3(0.0, 2.0, 20.0);
         controller_.look_at(camera_, dvec3(0.0, -1.0, 0.0));
-        if (meshes_) {
-            field_ = make_box_field(meshes_->box);
-        }
+        scene_ = build_scene(world_, std::move(actions), meshes);
+        add_scene_systems(schedule_, scripted, renderer != nullptr);
     }
 
     void update(const Frame& frame) override {
         if (scripted_) {
-            thrust_ = dvec3(1.0, 0.0, 0.0); // headless run: full thrust along +x
+            schedule_.run(ecs::Phase::Input, world_, context(frame));
             return;
         }
 
@@ -373,102 +303,60 @@ public:
                 input.hide_mouse();
             }
         }
-        actions_.update(input);
+        actions().update(input);
         FixedStepClock& clock = frame.loop.clock();
-        if (actions_.pressed(stats_action)) {
+        if (actions().pressed(stats_action)) {
             show_stats_ = !show_stats_;
         }
 
-        if (actions_.pressed(quit_action)) {
+        if (actions().pressed(quit_action)) {
             frame.loop.request_quit();
         }
-        if (actions_.pressed(pause_action)) {
+        if (actions().pressed(pause_action)) {
             clock.set_paused(!clock.paused());
             PLATO_LOG_INFO("Simulation {}", clock.paused() ? "paused" : "resumed");
         }
-        if (actions_.pressed(step_action) && clock.paused()) {
+        if (actions().pressed(step_action) && clock.paused()) {
             clock.step_once();
         }
-        if (renderer_ != nullptr && actions_.pressed(vsync_action)) {
+        if (renderer_ != nullptr && actions().pressed(vsync_action)) {
             renderer_->set_vsync(!renderer_->vsync());
             PLATO_LOG_INFO("Vsync {}", renderer_->vsync() ? "on" : "off");
         }
         if (stress_ && window_ != nullptr && renderer_ != nullptr) {
             stress_->step(*window_, *renderer_, frame.index);
         }
-        if (actions_.pressed(faster_action) || actions_.pressed(slower_action)) {
-            const f64 factor = actions_.pressed(faster_action) ? 2.0 : 0.5;
+        if (actions().pressed(faster_action) || actions().pressed(slower_action)) {
+            const f64 factor = actions().pressed(faster_action) ? 2.0 : 0.5;
             clock.set_time_scale(std::clamp(clock.time_scale() * factor, 1.0 / 16.0, 64.0));
             PLATO_LOG_INFO("Time scale x{}", clock.time_scale());
         }
 
-        const bool flying = update_camera(frame.real_dt);
-
-        // Edges become commands, consumed exactly once by the next tick.
-        if (actions_.pressed(boost_action)) {
-            commands_.push_back(ShipCommand::Boost);
-        }
-        if (actions_.pressed(reset_action)) {
-            commands_.push_back(ShipCommand::Reset);
-        }
-
-        // Held input is sampled; every tick this frame reads the same value. While the
-        // camera flies, the keys are the camera's (the stick still steers the ship).
-        thrust_ = dvec3(static_cast<f64>(actions_.value(thrust_x_action)),
-                        static_cast<f64>(actions_.value(thrust_y_action)), 0.0);
-        if (flying) {
-            thrust_ = dvec3(0.0);
-        }
-        if (glm::length(thrust_) > 1.0) {
-            thrust_ = glm::normalize(thrust_);
-        }
+        world_.resources().get<InputFocus>().camera_flying = update_camera(frame.real_dt);
+        schedule_.run(ecs::Phase::Input, world_, context(frame));
     }
 
     void simulate(const Tick& tick) override {
-        for (const ShipCommand command : commands_) {
-            switch (command) {
-            case ShipCommand::Boost: {
-                const dvec3 direction =
-                    glm::length(thrust_) > 0.0 ? glm::normalize(thrust_) : dvec3(0.0, 1.0, 0.0);
-                current_.velocity += direction * boost_delta_v;
-                break;
-            }
-            case ShipCommand::Reset: current_ = {}; break;
-            }
-        }
-        commands_.clear();
-
-        // Semi-implicit (symplectic) Euler: velocity first, then position.
-        previous_ = current_;
-        const dvec3 acceleration = thrust_ * (max_thrust / ship_mass);
-        current_.velocity += acceleration * tick.dt;
-        current_.position += current_.velocity * tick.dt;
-
-        // dq/dt = 1/2 w q, with w the angular velocity (rad/s, world frame) as a
-        // quaternion. Exact for a constant w over one tick: rotate by |w| dt about w.
-        previous_spin_ = spin_;
-        const dvec3 angular_velocity(0.3, 0.8, 0.15);
-        const f64 angle = glm::length(angular_velocity) * tick.dt;
-        spin_.orientation = glm::normalize(glm::angleAxis(angle, glm::normalize(angular_velocity)) *
-                                           spin_.orientation);
+        const ecs::SystemContext tick_context{
+            .dt = tick.dt, .time = tick.time(), .tick = tick.index};
+        schedule_.run(ecs::Phase::Sim, world_, tick_context);
+        schedule_.run(ecs::Phase::PostSim, world_, tick_context);
     }
 
     void render(const Frame& frame) override {
-        // Interpolate between the last two ticks for smooth display at any frame rate.
-        const dvec3 shown = glm::mix(previous_.position, current_.position, frame.alpha);
-        const dvec3 velocity = glm::mix(previous_.velocity, current_.velocity, frame.alpha);
-        const dquat spin = glm::slerp(previous_spin_.orientation, spin_.orientation, frame.alpha);
+        // Interpolated between the last two ticks for smooth display at any frame rate.
+        const ShipState ship = state();
+        const dvec3 shown =
+            ecs::interpolated_world_transform(world_.registry(), scene_.ship, frame.alpha).position;
         ship_shown_ = shown;
 
         if (renderer_ != nullptr) {
+            const ecs::SystemContext frame_context = context(frame);
+            schedule_.run(ecs::Phase::Extract, world_, frame_context);
+
             render::Camera view_camera = camera_;
             if (follow_) {
                 view_camera.position += shown; // the camera's position is relative to the ship
-            }
-            instances_.assign(field_.begin(), field_.end());
-            if (meshes_) {
-                instances_.push_back({.mesh = meshes_->cube, .orientation = spin});
-                instances_.push_back({.mesh = meshes_->ship, .position = shown});
             }
             render::Overlay* overlay = nullptr;
             if (ui_ != nullptr) {
@@ -477,16 +365,18 @@ public:
                 ui_->end_frame();
                 overlay = ui_->overlay();
             }
-            const auto drawn = renderer_->draw({.camera = view_camera,
-                                                .meshes = instances_,
-                                                .time = frame.loop.clock().sim_time(),
-                                                .background_color = space_color(velocity),
-                                                .nebula_tint = {0.20F, 0.08F, 0.30F, 0.5F},
-                                                .overlay = overlay});
+            DrawRequest& request = world_.resources().get<DrawRequest>();
+            request.renderer = renderer_;
+            request.camera = view_camera;
+            request.overlay = overlay;
+            request.background_color = space_color(ship.velocity);
+            request.nebula_tint = {0.20F, 0.08F, 0.30F, 0.5F};
+            schedule_.run(ecs::Phase::Render, world_, frame_context);
+
             frame_history_.push(static_cast<f32>(frame.real_dt * 1000.0));
             gpu_history_.push(static_cast<f32>(renderer_->stats().gpu_frame_ms));
-            if (!drawn) {
-                PLATO_LOG_FATAL("Rendering failed: {}", drawn.error());
+            if (request.error) {
+                PLATO_LOG_FATAL("Rendering failed: {}", *request.error);
                 render_failed_ = true;
                 frame.loop.request_quit();
                 return;
@@ -506,16 +396,30 @@ public:
         window_->set_title(std::format(
             "Plato sandbox | t {:.2f} s{} | ship ({:+.1f}, {:+.1f}) m, ({:+.1f}, {:+.1f}) m/s "
             "| camera ({:+.0f}, {:+.0f}, {:+.0f}) {:.0f} m/s{} | {:.0f} fps",
-            clock.sim_time(), status, shown.x, shown.y, current_.velocity.x, current_.velocity.y,
-            eye.x, eye.y, eye.z, controller_.speed, follow_ ? " following" : "",
-            stats.frames_per_second));
+            clock.sim_time(), status, shown.x, shown.y, ship.velocity.x, ship.velocity.y, eye.x,
+            eye.y, eye.z, controller_.speed, follow_ ? " following" : "", stats.frames_per_second));
     }
 
-    [[nodiscard]] const ShipState& state() const noexcept { return current_; }
+    /// The ship at the latest tick.
+    [[nodiscard]] ShipState state() const {
+        const ecs::Registry& registry = world_.registry();
+        return {.position = registry.get<ecs::Transform>(scene_.ship).position,
+                .velocity = registry.get<Velocity>(scene_.ship).linear};
+    }
     [[nodiscard]] bool render_failed() const noexcept { return render_failed_; }
     [[nodiscard]] const std::optional<ResizeStress>& stress() const noexcept { return stress_; }
 
 private:
+    [[nodiscard]] ActionMap& actions() { return world_.resources().get<ActionMap>(); }
+
+    static ecs::SystemContext context(const Frame& frame) {
+        const FixedStepClock& clock = frame.loop.clock();
+        return {.dt = frame.real_dt,
+                .time = clock.sim_time(),
+                .tick = clock.tick_count(),
+                .alpha = frame.alpha};
+    }
+
     /// The stats panel: engine sections from plato::ui, then the sandbox's own.
     void build_ui(const Frame& frame, const dvec3& ship) {
         if (show_demo_) {
@@ -546,6 +450,7 @@ private:
         ui::gpu_timings_section(stats);
         ui::renderer_section(stats);
         ui::gpu_memory_section(renderer_->device().memory_heaps());
+        ui::world_section(world_, schedule_);
 
         if (ImGui::CollapsingHeader("Simulation", ImGuiTreeNodeFlags_DefaultOpen)) {
             FixedStepClock& clock = frame.loop.clock();
@@ -561,10 +466,11 @@ private:
             ImGui::EndDisabled();
             ImGui::Text("t = %.2f s, time scale x%g, %.0f ticks/s", clock.sim_time(),
                         clock.time_scale(), loop.ticks_per_second);
-            ImGui::Text("ship  (%+.2f, %+.2f) m  (%+.2f, %+.2f) m/s", ship.x, ship.y,
-                        current_.velocity.x, current_.velocity.y);
+            const dvec3 velocity = world_.registry().get<Velocity>(scene_.ship).linear;
+            ImGui::Text("ship  (%+.2f, %+.2f) m  (%+.2f, %+.2f) m/s", ship.x, ship.y, velocity.x,
+                        velocity.y);
             if (ImGui::Button("reset ship (R)")) {
-                commands_.push_back(ShipCommand::Reset);
+                world_.resources().get<ShipCommands>().pending.push_back(ShipCommand::Reset);
             }
         }
         if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -599,30 +505,31 @@ private:
     /// Fly the camera this frame (real time). Returns whether the mouse is flying it,
     /// in which case the movement keys belong to the camera.
     bool update_camera(f64 real_dt) {
-        if (actions_.pressed(follow_action)) {
+        if (actions().pressed(follow_action)) {
             set_follow(!follow_);
         }
-        if (window_ != nullptr && actions_.pressed(fly_action)) {
+        if (window_ != nullptr && actions().pressed(fly_action)) {
             window_->set_relative_mouse_mode(true);
         }
-        if (window_ != nullptr && actions_.released(fly_action)) {
+        if (window_ != nullptr && actions().released(fly_action)) {
             window_->set_relative_mouse_mode(false);
         }
-        const bool flying = actions_.down(fly_action);
+        const bool flying = actions().down(fly_action);
 
         render::FreeFlyController::Controls controls;
         const auto dt = static_cast<f32>(real_dt);
         // Gamepad stick: up is negative, and pushing up should look up.
-        controls.look = vec2(actions_.value(stick_x_action), -actions_.value(stick_y_action)) *
+        controls.look = vec2(actions().value(stick_x_action), -actions().value(stick_y_action)) *
                         (stick_look_rate * dt);
         if (flying) {
             // Screen y grows downward; moving the mouse up looks up.
-            controls.look += vec2(actions_.value(mouse_x_action), -actions_.value(mouse_y_action)) *
-                             mouse_look_rate;
-            controls.move = vec3(actions_.value(move_x_action), actions_.value(move_y_action),
-                                 actions_.value(move_z_action));
-            controls.boost = actions_.down(fast_action) ? 5.0F : 1.0F;
-            if (const f32 wheel = actions_.value(speed_action); wheel != 0.0F) {
+            controls.look +=
+                vec2(actions().value(mouse_x_action), -actions().value(mouse_y_action)) *
+                mouse_look_rate;
+            controls.move = vec3(actions().value(move_x_action), actions().value(move_y_action),
+                                 actions().value(move_z_action));
+            controls.boost = actions().down(fast_action) ? 5.0F : 1.0F;
+            if (const f32 wheel = actions().value(speed_action); wheel != 0.0F) {
                 controller_.speed = std::clamp(
                     controller_.speed * std::pow(1.25, static_cast<f64>(wheel)), 0.5, 20000.0);
             }
@@ -654,24 +561,17 @@ private:
     bool show_demo_ = false;
     ui::FrameHistory frame_history_;
     ui::FrameHistory gpu_history_;
-    std::optional<SceneMeshes> meshes_;
     bool render_failed_ = false;
-    ActionMap actions_;
     bool scripted_;
     std::optional<ResizeStress> stress_;
-    dvec3 thrust_{0.0}; ///< -1..1 per axis, sampled each frame.
-    std::vector<ShipCommand> commands_;
-    ShipState previous_;
-    ShipState current_;
-    SpinState previous_spin_;
-    SpinState spin_;
+    ecs::World world_;
+    ecs::Schedule schedule_;
+    Scene scene_;
 
     render::Camera camera_;
     render::FreeFlyController controller_;
     bool follow_ = false;
     dvec3 ship_shown_{0.0};
-    std::vector<render::MeshInstance> field_;
-    std::vector<render::MeshInstance> instances_; ///< This frame's draw list.
     f64 title_timer_ = 0.0;
 };
 

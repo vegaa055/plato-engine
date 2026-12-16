@@ -1,5 +1,7 @@
 // Stats panel pieces. The ImGui test builds every section into draw lists without a
 // window or GPU.
+#include <plato/ecs/schedule.hpp>
+#include <plato/ecs/world.hpp>
 #include <plato/render/renderer.hpp>
 #include <plato/rhi/device.hpp>
 #include <plato/ui/debug_ui.hpp>
@@ -112,13 +114,22 @@ TEST_CASE("every stats section builds without a window or GPU") {
                                                       .allocations = 0,
                                                       .device_local = false}};
 
+    ecs::World world;
+    static_cast<void>(world.create());
+    ecs::Schedule schedule;
+    schedule.add(ecs::Phase::Sim, "Nothing", [](ecs::World&, const ecs::SystemContext&) {});
+    schedule.run(ecs::Phase::Sim, world, {});
+
     for (int frame = 0; frame < 2; ++frame) {
         ImGui::NewFrame();
         ImGui::Begin("Stats");
         frame_time_section(frames, gpu, 60.0);
         gpu_timings_section(stats);
+        ImGui::SetNextItemOpen(true); // collapsed by default
         renderer_section(stats);
+        ImGui::SetNextItemOpen(true);
         gpu_memory_section(heaps);
+        world_section(world, schedule);
         // An empty profile shows a note instead of a table.
         gpu_timings_section(render::RendererStats{});
         ImGui::End();

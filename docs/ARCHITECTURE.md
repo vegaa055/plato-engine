@@ -70,14 +70,16 @@ plato-engine/
 
 ```
 ui ──► render ──► rhi ──► platform ──► core
-         │
-         └──(reads snapshots only)──► sim
+ │       │
+ │       └──(reads snapshots only)──► sim
+ └──► ecs (world and schedule panels)
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
 voxel  ──► ecs, assets      (voxel/render glue lives in render/)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
 - `core` depends on nothing but the standard library and GLM.
+- `ecs` depends on `core` and EnTT only until `reflect` and `assets` exist (Phases 2.2–2.3).
 - If a module needs something from a module "above" it, add an event or interface in the lower
   module. Do not add an include upward.
 
@@ -97,6 +99,19 @@ voxel  ──► ecs, assets      (voxel/render glue lives in render/)
  │                    → render graph → present                      │
  └──────────────────────────────────────────────────────────────────┘
 ```
+
+Systems run in five phases (ADR 0007), mapped onto this loop:
+
+| Phase | Runs | Does |
+|---|---|---|
+| `Input` | once per frame | input becomes intent: control components, command queues |
+| `Sim` | once per tick | the deterministic simulation; first saves the previous world transforms |
+| `PostSim` | once per tick | derived state: world transforms from the hierarchy |
+| `Extract` | once per frame | the last two ticks, interpolated by α, become render data |
+| `Render` | once per frame | render data goes to the GPU |
+
+Within a phase, systems run in the order they were added. A headless run uses only the
+first three phases.
 
 This starts on a single thread with the same structure: an accumulator loop
 ("Fix Your Timestep"). Because the boundary is already in place, moving the simulation onto its
