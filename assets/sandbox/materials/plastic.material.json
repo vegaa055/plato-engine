@@ -1,0 +1,8 @@
+{
+  "$type": "plato.Material@1",
+  "$id": "sandbox.materials.plastic",
+  "shading": "blinn_phong",
+  "base_color": [1, 1, 1],
+  "specular": 0.45,
+  "shininess": 96
+}

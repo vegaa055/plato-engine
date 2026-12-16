@@ -30,6 +30,11 @@
 // direction only), then the FrameView's mesh instances (mesh.slang) against a reverse-Z
 // depth buffer, all relative to the camera.
 //
+// Materials (Phase 3.2): create_material() turns a MaterialDef into a material that
+// instances name; update_material() changes it in place (hot reload). Each distinct
+// shading model, sidedness and blend gets its own pipeline. Every frame writes its
+// lights, materials and instances into one buffer the shaders read through pointers.
+//
 // Debug tooling (Phase 1.5): an optional Overlay (the debug UI) is drawn last, in its
 // own colour-only pass. Every pass is a labelled region of the command buffer (seen in
 // RenderDoc) and is timed on the GPU with timestamp queries (RendererStats::gpu_zones).
@@ -43,6 +48,7 @@
 #include <plato/core/result.hpp>
 #include <plato/core/types.hpp>
 #include <plato/render/camera.hpp>
+#include <plato/render/material.hpp>
 #include <plato/render/mesh.hpp>
 #include <plato/render/overlay.hpp>
 #include <plato/rhi/device.hpp>
@@ -71,11 +77,22 @@ struct RendererDesc {
     bool shader_hot_reload = true;
 };
 
+/// The scene's light: a distant sun, a fill from the opposite side, and ambient light.
+/// Colours are linear RGB: what a white lambert surface facing the light shows. The
+/// defaults are the look meshes had before materials.
+struct Lighting {
+    vec3 sun_direction{0.45F, 0.75F, 0.5F}; ///< towards the sun, world space (any length)
+    vec3 sun_color{0.94F};
+    vec3 fill_color{0.12F}; ///< keeps faces turned from the sun readable
+    vec3 ambient{0.06F};
+};
+
 /// What to draw this frame. The renderer only reads it.
 struct FrameView {
     Camera camera{};
     /// What to draw. Instances of destroyed meshes are skipped.
     std::span<const MeshInstance> meshes{};
+    Lighting lighting{};
     /// Seconds; drives the stars' twinkle. Pass simulated time to freeze it on pause.
     f64 time = 0.0;
     /// Deep-space colour behind the stars (linear RGB; alpha ignored).
@@ -107,9 +124,13 @@ struct RendererStats {
     /// The last presented frame.
     u32 draws = 0;
     u64 triangles = 0;
+    u32 pipeline_binds = 0;
     /// Meshes alive, and bytes uploaded to the GPU so far.
     usize meshes = 0;
     u64 uploaded_bytes = 0;
+    /// Materials alive (the default included), and material pipelines built.
+    usize materials = 0;
+    usize material_pipelines = 0;
     /// GPU time of the latest frame the GPU has finished (frames_in_flight behind), in
     /// total and per pass. Empty on GPUs that cannot time their graphics queue.
     f64 gpu_frame_ms = 0.0;
@@ -140,6 +161,19 @@ public:
     /// Free a mesh once the GPU has finished with it. Its handle goes stale at once.
     void destroy_mesh(MeshHandle mesh);
     [[nodiscard]] bool has_mesh(MeshHandle mesh) const noexcept;
+
+    /// A material from a definition (validated; its pipeline is built now if it is the
+    /// first to need it). `name` is for logs and debuggers.
+    [[nodiscard]] Result<MaterialHandle> create_material(const MaterialDef& def,
+                                                         std::string_view name);
+    /// Change a material in place: instances using it change from the next frame. On
+    /// failure (an invalid definition) the material is unchanged.
+    [[nodiscard]] Result<> update_material(MaterialHandle material, const MaterialDef& def);
+    /// Its instances fall back to the default material. The default cannot be destroyed.
+    void destroy_material(MaterialHandle material);
+    [[nodiscard]] bool has_material(MaterialHandle material) const noexcept;
+    /// White lambert: what instances without a (live) material use.
+    [[nodiscard]] MaterialHandle default_material() const noexcept;
 
     /// Switch vsync; the swapchain is rebuilt on the next frame.
     void set_vsync(bool vsync) noexcept;

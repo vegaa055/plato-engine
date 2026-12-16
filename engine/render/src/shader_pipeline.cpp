@@ -27,8 +27,8 @@ Result<ShaderPipeline> ShaderPipeline::create(const rhi::Device& device, ShaderL
 
 Result<rhi::GraphicsPipeline> ShaderPipeline::build(VkFormat color_format,
                                                     VkFormat depth_format) const {
-    const rhi::ShaderStage stages[] = {{.module = shader_, .entry_point = "vs_main"},
-                                       {.module = shader_, .entry_point = "fs_main"}};
+    const rhi::ShaderStage stages[] = {{.module = shader_, .entry_point = config_.vertex_entry},
+                                       {.module = shader_, .entry_point = config_.fragment_entry}};
     const VkFormat formats[] = {color_format};
     auto pipeline = rhi::GraphicsPipeline::create(
         *device_, {.name = config_.name,
@@ -42,7 +42,7 @@ Result<rhi::GraphicsPipeline> ShaderPipeline::build(VkFormat color_format,
                    .depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL,
                    .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
                    .cull_mode = config_.cull_mode,
-                   .blend = rhi::BlendMode::Opaque});
+                   .blend = config_.blend});
     if (!pipeline) {
         return std::unexpected(pipeline.error());
     }

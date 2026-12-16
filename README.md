@@ -110,7 +110,8 @@ engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, 
                   pipelines whose layouts come from reflection, buffers and images (VMA),
                   staging uploads
 engine/render/    renderer: frames in flight, swapchain rebuilds, shader library (hot reload),
-                  meshes, reverse-Z depth, camera and free-fly controller, procedural sky,
+                  meshes, materials (unlit, lambert, Blinn-Phong, PBR; a pipeline per
+                  kind), reverse-Z depth, camera and free-fly controller, procedural sky,
                   GPU pass timings, overlay pass
 engine/ui/        Dear ImGui on the platform layer and renderer: debug UI, stats panels,
                   the inspector (widgets generated from reflection)
@@ -128,7 +129,8 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
                watch this folder itself. sandbox/scene.world.json is the sandbox's scene
                (with prefabs in sandbox/prefabs/), sandbox/ship.def.json the ship's mass,
                thrust and boost, sandbox/meshes/*.shape.json its meshes (asteroids and
-               all); edit any of them while the sandbox runs
+               all), sandbox/materials/*.material.json their materials; edit any of
+               them while the sandbox runs
 tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions
 ```

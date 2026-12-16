@@ -206,6 +206,8 @@ void renderer_section(const render::RendererStats& stats) {
         row("draws", std::format("{}", stats.draws));
         row("triangles", std::format("{}", stats.triangles));
         row("meshes", std::format("{}", stats.meshes));
+        row("materials", std::format("{} ({} pipelines, {} bound)", stats.materials,
+                                     stats.material_pipelines, stats.pipeline_binds));
         row("uploaded", format_bytes(stats.uploaded_bytes));
         row("presented / skipped",
             std::format("{} / {}", stats.frames_presented, stats.frames_skipped));

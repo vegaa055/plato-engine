@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -76,6 +77,9 @@ struct FrameSlot {
     VkSemaphore image_acquired = VK_NULL_HANDLE;
     /// Timeline value of this slot's last submission (0 = never used).
     u64 submitted = 0;
+    /// This frame's lights, materials and instances, read by the mesh shaders. Written
+    /// only once the GPU is done with the slot's previous frame.
+    rhi::Buffer mesh_data;
 };
 
 } // namespace
@@ -93,6 +97,8 @@ struct Renderer::Impl {
     std::optional<BackgroundPass> background;
     std::optional<MeshPass> mesh_pass;
     MeshStore meshes;
+    MaterialStore materials;
+    MaterialHandle default_material;
     /// One depth buffer, shared by the frames in flight (they run in order on one
     /// queue, and each frame clears it). Resized with the swapchain; empty while the
     /// swapchain is (the window has no area).
@@ -126,6 +132,9 @@ struct Renderer::Impl {
         deletions.flush();
         uploader.clear();
         meshes.clear();
+        for (FrameSlot& frame : frames) {
+            frame.mesh_data = {};
+        }
         depth.reset();
         profiler = {};
         mesh_pass.reset();
@@ -151,7 +160,7 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> create_depth_buffer();
     [[nodiscard]] Result<void> rebuild_swapchain(ivec2 pixels);
     void reload_shaders();
-    void record(const FrameSlot& frame, u32 slot, u32 image_index, const FrameView& view);
+    void record(FrameSlot& frame, u32 slot, u32 image_index, const FrameView& view);
     void collect_gpu_timings(u32 slot);
     [[nodiscard]] Result<void> submit(FrameSlot& frame, u32 image_index);
 };
@@ -257,12 +266,14 @@ Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
 
 void Renderer::Impl::reload_shaders() {
     const std::vector<std::string> changed = shaders->poll();
-    ShaderPipeline* pipelines[] = {background ? &background->pipeline() : nullptr,
-                                   mesh_pass ? &mesh_pass->pipeline() : nullptr};
+    std::vector<ShaderPipeline*> pipelines;
+    if (background) {
+        pipelines.push_back(&background->pipeline());
+    }
+    if (mesh_pass) {
+        std::ranges::copy(mesh_pass->pipelines(), std::back_inserter(pipelines));
+    }
     for (ShaderPipeline* pipeline : pipelines) {
-        if (pipeline == nullptr) {
-            continue;
-        }
         const bool shader_changed = std::ranges::contains(changed, pipeline->shader_name());
         const bool format_changed = pipeline->color_format() != swapchain->format();
         if (!shader_changed && !format_changed) {
@@ -292,8 +303,7 @@ void Renderer::Impl::collect_gpu_timings(u32 slot) {
     PLATO_PROFILE_PLOT("GPU frame (ms)", stats.gpu_frame_ms);
 }
 
-void Renderer::Impl::record(const FrameSlot& frame, u32 slot, u32 image_index,
-                            const FrameView& view) {
+void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const FrameView& view) {
     PLATO_PROFILE_ZONE("Renderer::record");
     const vec4& color = view.background_color;
     const VkCommandBuffer cmd = frame.command_buffer;
@@ -372,10 +382,16 @@ void Renderer::Impl::record(const FrameSlot& frame, u32 slot, u32 image_index,
     MeshPassStats drawn;
     if (mesh_pass) {
         const rhi::GpuScope scope(device, &profiler, cmd, "Meshes");
-        drawn = mesh_pass->record(cmd, extent, view, meshes);
+        if (auto recorded = mesh_pass->record(cmd, extent, view, meshes, materials,
+                                              default_material, frame.mesh_data)) {
+            drawn = *recorded;
+        } else {
+            PLATO_LOG_ERROR("Meshes not drawn: {}", recorded.error());
+        }
     }
     stats.draws = drawn.draws;
     stats.triangles = drawn.triangles;
+    stats.pipeline_binds = drawn.pipeline_binds;
     vkCmdEndRendering(cmd);
 
     // The overlay draws over the finished scene in a pass of its own: colour only,
@@ -518,6 +534,12 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     } else {
         PLATO_LOG_WARN("No mesh pipeline ({}); meshes will not be drawn", mesh_pass.error());
     }
+    // The default material: white lambert, the look of meshes before materials.
+    auto fallback = make_material({.shading = "lambert"}, "Default");
+    if (!fallback) {
+        return std::unexpected(std::move(fallback.error()));
+    }
+    impl->default_material = impl->materials.emplace(std::move(*fallback));
     PLATO_LOG_INFO("Renderer ready: {} frames in flight, shaders from {}", desc.frames_in_flight,
                    impl->shaders->directory().string());
     return Renderer(std::move(impl));
@@ -582,6 +604,61 @@ void Renderer::destroy_mesh(MeshHandle mesh) {
 
 bool Renderer::has_mesh(MeshHandle mesh) const noexcept {
     return impl_->meshes.contains(mesh);
+}
+
+Result<MaterialHandle> Renderer::create_material(const MaterialDef& def, std::string_view name) {
+    Impl& r = *impl_;
+    auto entry = make_material(def, name);
+    if (!entry) {
+        return std::unexpected(std::move(entry.error()));
+    }
+    if (r.mesh_pass) {
+        if (auto built =
+                r.mesh_pass->ensure_pipeline(entry->key, r.swapchain->format(), depth_format);
+            !built) {
+            PLATO_LOG_ERROR("Material '{}' draws with the default pipeline: {}", name,
+                            built.error());
+        }
+    }
+    return r.materials.emplace(std::move(*entry));
+}
+
+Result<> Renderer::update_material(MaterialHandle material, const MaterialDef& def) {
+    Impl& r = *impl_;
+    GpuMaterialEntry* existing = r.materials.get(material);
+    if (existing == nullptr) {
+        return fail(ErrorCode::NotFound, "no material {}", material);
+    }
+    auto entry = make_material(def, existing->name);
+    if (!entry) {
+        return std::unexpected(std::move(entry.error()));
+    }
+    if (r.mesh_pass) {
+        if (auto built =
+                r.mesh_pass->ensure_pipeline(entry->key, r.swapchain->format(), depth_format);
+            !built) {
+            PLATO_LOG_ERROR("Material '{}' draws with the default pipeline: {}", existing->name,
+                            built.error());
+        }
+    }
+    // Frames are written from the table when recorded, so in-flight frames keep the
+    // values they were recorded with.
+    *existing = std::move(*entry);
+    return {};
+}
+
+void Renderer::destroy_material(MaterialHandle material) {
+    if (material != impl_->default_material) {
+        impl_->materials.erase(material);
+    }
+}
+
+bool Renderer::has_material(MaterialHandle material) const noexcept {
+    return impl_->materials.contains(material);
+}
+
+MaterialHandle Renderer::default_material() const noexcept {
+    return impl_->default_material;
 }
 
 Result<FrameStatus> Renderer::draw(const FrameView& view) {
@@ -703,6 +780,8 @@ RendererStats Renderer::stats() const noexcept {
     // Compile errors are counted by the library; pipeline rejections here.
     stats.failed_shader_reloads += impl_->shaders->failed_reloads();
     stats.meshes = impl_->meshes.size();
+    stats.materials = impl_->materials.size();
+    stats.material_pipelines = impl_->mesh_pass ? impl_->mesh_pass->pipeline_count() : 0;
     stats.uploaded_bytes = impl_->uploader.total_bytes();
     stats.width = impl_->swapchain->extent().width;
     stats.height = impl_->swapchain->extent().height;

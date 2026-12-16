@@ -1,6 +1,6 @@
 // ShaderPipeline: a graphics pipeline built from one shader in the ShaderLibrary
-// (entry points vs_main and fs_main), rebuilt when that shader is hot-reloaded or the
-// render targets' formats change. Internal to plato::render.
+// (entry points vs_main and fs_main unless the config names others), rebuilt when that shader is
+// hot-reloaded or the render targets' formats change. Internal to plato::render.
 #pragma once
 
 #include <plato/core/result.hpp>
@@ -27,6 +27,9 @@ struct ShaderPipelineConfig {
     bool depth_test = false;
     bool depth_write = false;
     VkCullModeFlags cull_mode = VK_CULL_MODE_NONE;
+    rhi::BlendMode blend = rhi::BlendMode::Opaque;
+    std::string vertex_entry = "vs_main";
+    std::string fragment_entry = "fs_main";
 };
 
 class ShaderPipeline {

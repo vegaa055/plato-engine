@@ -9,10 +9,11 @@
 // The ship's tuning is data too: sandbox.ship (assets/sandbox/ship.def.json, a
 // sandbox.ShipDef), which the ship's ShipTuning names. Edits apply within a second.
 //
-// So are the meshes: every plato.Shape asset (assets/sandbox/meshes/*.shape.json) is
-// generated and uploaded at start-up, and Model names one ("sandbox.meshes.moon").
-// Edit a shape file, or a shape in the inspector's Definitions tab, and its mesh is
-// generated again.
+// So are the meshes and materials: every plato.Shape asset (assets/sandbox/meshes) is
+// generated and uploaded at start-up, every plato.Material (assets/sandbox/materials)
+// becomes a renderer material, and Model names one of each ("sandbox.meshes.moon",
+// "sandbox.materials.chalk"). Edit a file, or the definition in the inspector's
+// Definitions tab, and the mesh is generated again or the material updated.
 //
 // Entities (from the file):
 //   - a ship (Newtonian: thrust, velocity, no friction) with two engine pods as
@@ -93,13 +94,15 @@ Result<> add_components(ecs::ComponentTypes& components);
 // Saved (in world files): Velocity, Spin, Model, ShipTuning, Lifetime.
 // Derived at run time: Ship, ShipControls.
 
-/// What an entity looks like: a mesh, tinted.
+/// What an entity looks like: a mesh, its material, and a tint.
 ///
 /// Version 2: `mesh` names a plato.Shape asset ("sandbox.meshes.box"); version 1 had
-/// short names ("box"), which load as "sandbox.meshes.box".
+/// short names ("box"), which load as "sandbox.meshes.box". `material` names a
+/// plato.Material asset; empty (or unknown) is the renderer's default, white lambert.
 struct Model {
     std::string mesh;
     vec3 tint{1.0F};
+    std::string material;
 };
 
 struct Velocity {
@@ -172,16 +175,24 @@ struct SceneServices {
     }
 };
 
-/// The meshes Model names, by shape asset name. Empty when headless.
-struct MeshLibrary {
-    struct Entry {
+/// The meshes and materials Model names, by asset name. Empty when headless.
+struct RenderLibrary {
+    struct Mesh {
         assets::AssetHandle<geometry::ShapeDef> shape; ///< kept loaded: it reloads
         render::MeshHandle mesh;
         u32 version = 0; ///< of the shape the mesh was made from
     };
-    std::map<std::string, Entry, std::less<>> meshes;
+    struct Material {
+        assets::AssetHandle<render::MaterialDef> def; ///< kept loaded: it reloads
+        render::MaterialHandle material;
+        u32 version = 0;
+    };
+    std::map<std::string, Mesh, std::less<>> meshes;
+    std::map<std::string, Material, std::less<>> materials;
 
-    [[nodiscard]] render::MeshHandle find(std::string_view name) const;
+    [[nodiscard]] render::MeshHandle find_mesh(std::string_view name) const;
+    /// Null for an empty or unknown name: the renderer's default material.
+    [[nodiscard]] render::MaterialHandle find_material(std::string_view name) const;
 };
 
 /// Filled by the app each frame before the Render phase.
@@ -201,17 +212,21 @@ constexpr ActionId boost_action = "ship.boost"_action;
 constexpr ActionId thrust_x_action = "ship.thrust_x"_action;
 constexpr ActionId thrust_y_action = "ship.thrust_y"_action;
 
-/// Generates and uploads a mesh for every plato.Shape asset. A shape that fails to load
-/// or generate is logged and left out (Model names it in vain: nothing is drawn).
-[[nodiscard]] MeshLibrary create_meshes(render::Renderer& renderer, assets::AssetRegistry& assets);
+/// Generates and uploads a mesh for every plato.Shape asset, and creates a material for
+/// every plato.Material. One that fails to load or build is logged and left out: a
+/// Model naming a missing mesh draws nothing, one naming a missing material draws with
+/// the default.
+[[nodiscard]] RenderLibrary create_render_library(render::Renderer& renderer,
+                                                  assets::AssetRegistry& assets);
 
-/// Generates the meshes whose shapes were reloaded (call after AssetRegistry::update).
-/// The old mesh is destroyed once the new one is up; if generating fails, it stays.
-/// Returns how many meshes were replaced.
-usize refresh_meshes(MeshLibrary& library, render::Renderer& renderer);
+/// Rebuilds the meshes and materials whose definitions were reloaded (call after
+/// AssetRegistry::update). An old mesh is destroyed once the new one is up; a mesh or
+/// material whose new definition fails stays as it was. Returns how many changed.
+usize refresh_render_library(RenderLibrary& library, render::Renderer& renderer);
 
 /// Adds the scene's resources to an empty world. Load a scene next.
-void init_world(ecs::World& world, ActionMap actions, SceneServices services, MeshLibrary meshes);
+void init_world(ecs::World& world, ActionMap actions, SceneServices services,
+                RenderLibrary library);
 
 /// Replaces the world's entities with a world file's. Returns the ship: the scene must
 /// have exactly one entity with ShipTuning, and its definition must load. On failure

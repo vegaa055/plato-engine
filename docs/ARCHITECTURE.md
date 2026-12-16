@@ -73,6 +73,7 @@ plato-engine/
 ui ──► render ──► rhi ──► platform ──► core
  │       │
  │       ├──► geometry ──► reflect, core   (MeshData is geometry's)
+ │       ├──► reflect   (MaterialDef is a reflected definition)
  │       └──(reads snapshots only)──► sim
  └──► ecs (world and schedule panels)
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
@@ -268,7 +269,9 @@ Meshes follow the same split (ADR 0013): a `plato.Shape` definition names a gene
 and its parameters (`"kind": "asteroid"`, a seed, roughness, craters), and the mesh is
 built from it on the CPU (`geometry::generate`) and uploaded. The mesh is runtime state,
 the shape is the data: edit the file or the shape in the inspector and the mesh is
-generated again.
+generated again. Materials work the same way (ADR 0014): a `plato.Material` names a
+shading model (unlit, lambert, Blinn-Phong, PBR) and its parameters, the renderer turns
+it into a material handle instances use, and a reload updates it in place.
 
 ### 4.5 Core data structures
 

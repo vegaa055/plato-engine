@@ -4,7 +4,8 @@
 // components and systems (scene.hpp): a cube spinning at the origin carrying three moons (a
 // transform hierarchy), a field of generated low-poly asteroids, a 2 km moon 20 km away (reverse-Z
 // keeps depth precise out there), and a tiny Newtonian "ship" (no friction: it keeps drifting)
-// steered by input actions. Every mesh is generated from a shape asset (assets/sandbox/meshes). A
+// steered by input actions. Every mesh is generated from a shape asset (assets/sandbox/meshes)
+// and drawn with a material (assets/sandbox/materials: lambert, blinn-phong, PBR, glowing). A
 // free-fly camera looks at it all over a procedural sky; the deep-space colour leans toward the
 // ship's direction of travel. A stats panel (Dear ImGui; F1 hides it) shows frame and GPU times per
 // pass, GPU memory, the renderer's counters, the simulation and the camera. The inspector (F2)
@@ -347,7 +348,7 @@ public:
         // Finished loads and hot reloads land here, between frames.
         static_cast<void>(services().assets->update());
         if (renderer_ != nullptr) {
-            refresh_meshes(world_.resources().get<MeshLibrary>(), *renderer_);
+            refresh_render_library(world_.resources().get<RenderLibrary>(), *renderer_);
         }
         if (scene_.version() != scene_version_) {
             scene_version_ = scene_.version();
@@ -785,6 +786,7 @@ int main(int argc, char** argv) {
     reflect::TypeRegistry types;
     if (auto registered = ecs::register_types(types)
                               .and_then([&] { return geometry::register_types(types); })
+                              .and_then([&] { return render::register_types(types); })
                               .and_then([&] { return register_types(types); });
         !registered) {
         PLATO_LOG_FATAL("Could not register types: {}", registered.error());
@@ -889,9 +891,9 @@ int main(int argc, char** argv) {
         debug_ui.emplace(std::move(*created));
     }
 
-    MeshLibrary meshes;
+    RenderLibrary render_library;
     if (renderer) {
-        meshes = create_meshes(*renderer, *asset_registry);
+        render_library = create_render_library(*renderer, *asset_registry);
     }
 
     ecs::World world;
@@ -899,7 +901,7 @@ int main(int argc, char** argv) {
                {.assets = &*asset_registry,
                 .components = &components,
                 .puff = puff ? std::move(*puff) : assets::AssetHandle<ecs::PrefabDef>{}},
-               std::move(meshes));
+               std::move(render_library));
     const auto ship = load_scene(world, scene);
     if (!ship) {
         PLATO_LOG_FATAL("Could not load the scene {}: {}", scene_name, ship.error());
@@ -953,6 +955,8 @@ int main(int argc, char** argv) {
                        stats.failed_shader_reloads);
         PLATO_LOG_INFO("Last frame: {} draws, {} triangles; {} meshes, {} bytes uploaded",
                        stats.draws, stats.triangles, stats.meshes, stats.uploaded_bytes);
+        PLATO_LOG_INFO("Materials: {}, {} pipelines, {} pipeline binds in the last frame",
+                       stats.materials, stats.material_pipelines, stats.pipeline_binds);
         if (app.stress()) {
             app.stress()->report();
         }

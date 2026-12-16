@@ -5,7 +5,7 @@
     "name": "puff",
     "components": {
       "plato.Transform": { "scale": [0.3, 0.3, 0.3] },
-      "sandbox.Model": { "mesh": "sandbox.meshes.puff", "tint": [1, 0.75, 0.35] },
+      "sandbox.Model": { "mesh": "sandbox.meshes.puff", "material": "sandbox.materials.glow", "tint": [1, 0.75, 0.35] },
       "sandbox.Velocity": {},
       "sandbox.Lifetime": { "seconds": 1.5 }
     }

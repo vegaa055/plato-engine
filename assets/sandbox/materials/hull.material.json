@@ -1,0 +1,8 @@
+{
+  "$type": "plato.Material@1",
+  "$id": "sandbox.materials.hull",
+  "shading": "pbr",
+  "base_color": [0.92, 0.9, 0.86],
+  "metallic": 0.85,
+  "roughness": 0.32
+}

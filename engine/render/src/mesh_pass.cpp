@@ -1,85 +1,245 @@
 #include "mesh_pass.hpp"
 
+#include <plato/core/log.hpp>
+
+#include <algorithm>
 #include <cstddef>
+#include <cstring>
+#include <format>
 
 namespace plato::render {
 
-MeshConstants make_mesh_constants(const MeshInstance& instance, const Camera& camera,
-                                  const mat4& projection) noexcept {
+namespace {
+
+constexpr MaterialKey default_key{};
+
+/// Byte offsets of the three parts of a frame's buffer.
+struct FrameLayout {
+    u64 frame = 0;
+    u64 materials = 0;
+    u64 instances = 0;
+    u64 size = 0;
+};
+
+FrameLayout layout_for(usize materials, usize instances) {
+    FrameLayout layout;
+    layout.materials = sizeof(GpuFrame);
+    layout.instances = layout.materials + std::max<usize>(materials, 1) * sizeof(GpuMaterial);
+    layout.size = layout.instances + std::max<usize>(instances, 1) * sizeof(GpuInstance);
+    return layout;
+}
+
+std::string pipeline_name(const MaterialKey& key) {
+    return std::format("Meshes ({}{}{})", to_string(key.model),
+                       key.double_sided ? ", double-sided" : "",
+                       key.blend == MaterialBlend::Additive ? ", additive" : "");
+}
+
+} // namespace
+
+Result<GpuMaterialEntry> make_material(const MaterialDef& def, std::string_view name) {
+    if (auto valid = def.validate(); !valid) {
+        return fail(valid.error().code, "material '{}': {}", name, valid.error().message);
+    }
+    GpuMaterialEntry entry;
+    entry.key = {.model = *parse_shading(def.shading),
+                 .double_sided = def.double_sided,
+                 .blend = *parse_blend(def.blend)};
+    entry.gpu = {.base_color = vec4(def.base_color, 1.0F),
+                 .emissive = vec4(def.emissive, 0.0F),
+                 .params = vec4(def.roughness, def.metallic, def.specular, def.shininess)};
+    entry.name = std::string(name);
+    return entry;
+}
+
+GpuInstance make_instance(const MeshInstance& instance, const Camera& camera,
+                          const mat4& projection) noexcept {
     // Position relative to the camera: subtracted in double, then small enough for float.
     const vec3 relative = to_camera_relative(instance.position, camera.position);
     const dmat3 rotation_scale =
         glm::mat3_cast(instance.orientation) * dmat3(glm::scale(dmat4(1.0), instance.scale));
     mat4 model{mat3(rotation_scale)};
     model[3] = vec4(relative, 1.0F);
+    const mat4 rows = glm::transpose(model);
 
     // Normals need the inverse transpose, or non-uniform scale bends them.
     const mat3 normal{glm::transpose(glm::inverse(rotation_scale))};
     return {.clip_from_object = projection * camera.view_rotation() * model,
+            .world_x = rows[0],
+            .world_y = rows[1],
+            .world_z = rows[2],
             .normal_x = vec4(normal[0], 0.0F),
             .normal_y = vec4(normal[1], 0.0F),
             .normal_z = vec4(normal[2], 0.0F),
             .tint = vec4(instance.tint, 1.0F)};
 }
 
-Result<MeshPass> MeshPass::create(const rhi::Device& device, ShaderLibrary& shaders, VkFormat color,
-                                  VkFormat depth) {
-    auto pipeline =
-        ShaderPipeline::create(device, shaders,
-                               {.shader = "mesh",
-                                .name = "Meshes",
-                                .push_constant_size = sizeof(MeshConstants),
-                                .vertex_stride = sizeof(Vertex),
-                                .vertex_attributes = {{.location = 0,
-                                                       .format = VK_FORMAT_R32G32B32_SFLOAT,
-                                                       .offset = offsetof(Vertex, position)},
-                                                      {.location = 1,
-                                                       .format = VK_FORMAT_R32G32B32_SFLOAT,
-                                                       .offset = offsetof(Vertex, normal)},
-                                                      {.location = 2,
-                                                       .format = VK_FORMAT_R32G32B32_SFLOAT,
-                                                       .offset = offsetof(Vertex, color)}},
-                                .depth_test = true,
-                                .depth_write = true,
-                                .cull_mode = VK_CULL_MODE_BACK_BIT},
-                               color, depth);
-    if (!pipeline) {
-        return std::unexpected(pipeline.error());
-    }
-    return MeshPass(std::move(*pipeline));
+GpuFrame make_frame(const Lighting& lighting) noexcept {
+    const f32 length = glm::length(lighting.sun_direction);
+    const vec3 direction = length > 0.0F ? lighting.sun_direction / length : vec3(0, 1, 0);
+    return {.sun_direction = vec4(direction, 0.0F),
+            .sun_color = vec4(lighting.sun_color, 0.0F),
+            .fill_color = vec4(lighting.fill_color, 0.0F),
+            .ambient = vec4(lighting.ambient, 0.0F)};
 }
 
-MeshPassStats MeshPass::record(VkCommandBuffer cmd, VkExtent2D extent, const FrameView& view,
-                               const MeshStore& meshes) const {
+void sort_draws(std::vector<DrawItem>& draws) {
+    std::ranges::sort(draws, [](const DrawItem& a, const DrawItem& b) {
+        if (a.pipeline != b.pipeline) {
+            return a.pipeline < b.pipeline;
+        }
+        if (a.mesh != b.mesh) {
+            return a.mesh < b.mesh;
+        }
+        return a.source < b.source;
+    });
+}
+
+Result<MeshPass> MeshPass::create(const rhi::Device& device, ShaderLibrary& shaders, VkFormat color,
+                                  VkFormat depth) {
+    MeshPass pass(device, shaders);
+    if (auto built = pass.ensure_pipeline(default_key, color, depth); !built) {
+        return std::unexpected(std::move(built.error()));
+    }
+    return pass;
+}
+
+Result<> MeshPass::ensure_pipeline(const MaterialKey& key, VkFormat color, VkFormat depth) {
+    if (pipelines_.contains(key.packed())) {
+        return {};
+    }
+    const bool additive = key.blend == MaterialBlend::Additive;
+    auto pipeline = ShaderPipeline::create(
+        *device_, *shaders_,
+        {.shader = "mesh",
+         .name = pipeline_name(key),
+         .push_constant_size = sizeof(DrawConstants),
+         .vertex_stride = sizeof(Vertex),
+         .vertex_attributes = {{.location = 0,
+                                .format = VK_FORMAT_R32G32B32_SFLOAT,
+                                .offset = offsetof(Vertex, position)},
+                               {.location = 1,
+                                .format = VK_FORMAT_R32G32B32_SFLOAT,
+                                .offset = offsetof(Vertex, normal)},
+                               {.location = 2,
+                                .format = VK_FORMAT_R32G32B32_SFLOAT,
+                                .offset = offsetof(Vertex, color)}},
+         .depth_test = true,
+         .depth_write = !additive, // glows add up behind each other
+         .cull_mode = key.double_sided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT,
+         .blend = additive ? rhi::BlendMode::Additive : rhi::BlendMode::Opaque,
+         .fragment_entry = std::format("fs_{}", to_string(key.model))},
+        color, depth);
+    if (!pipeline) {
+        return fail(pipeline.error().code, "{}: {}", pipeline_name(key), pipeline.error().message);
+    }
+    pipelines_.emplace(key.packed(), std::move(*pipeline));
+    return {};
+}
+
+Result<MeshPassStats> MeshPass::record(VkCommandBuffer cmd, VkExtent2D extent,
+                                       const FrameView& view, const MeshStore& meshes,
+                                       const MaterialStore& materials,
+                                       MaterialHandle default_material, rhi::Buffer& frame_buffer) {
     MeshPassStats stats;
     if (view.meshes.empty()) {
         return stats;
     }
-    const rhi::GraphicsPipeline& pipeline = pipeline_.pipeline();
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
-    const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
-    const mat4 projection = view.camera.projection(aspect);
+    const GpuMaterialEntry* fallback = materials.get(default_material);
+    const auto material_of = [&](const MeshInstance& instance) {
+        const GpuMaterialEntry* material = materials.get(instance.material);
+        return material != nullptr ? material : fallback;
+    };
 
-    const GpuMesh* bound = nullptr;
-    for (const MeshInstance& instance : view.meshes) {
-        const GpuMesh* mesh = meshes.get(instance.mesh);
-        if (mesh == nullptr) {
+    // What to draw, in the order to draw it.
+    draws_.clear();
+    for (usize i = 0; i < view.meshes.size(); ++i) {
+        const MeshInstance& instance = view.meshes[i];
+        const GpuMaterialEntry* material = material_of(instance);
+        if (!meshes.contains(instance.mesh) || material == nullptr) {
             continue;
         }
-        if (mesh != bound) {
+        const u32 key = material->key.packed();
+        draws_.push_back({.pipeline = pipelines_.contains(key) ? key : default_key.packed(),
+                          .mesh = instance.mesh.index(),
+                          .source = static_cast<u32>(i)});
+    }
+    if (draws_.empty()) {
+        return stats;
+    }
+    sort_draws(draws_);
+
+    // The frame's buffer: lights, the material table (dense, as the store keeps it), then
+    // one instance per draw in draw order.
+    const FrameLayout layout = layout_for(materials.size(), draws_.size());
+    if (frame_buffer.size() < layout.size) {
+        auto grown = rhi::Buffer::create(
+            *device_, {.name = "Mesh frame data",
+                       .size = std::max<u64>(layout.size + layout.size / 2, 64 * 1024),
+                       .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                       .memory = rhi::MemoryUsage::Upload});
+        if (!grown) {
+            return std::unexpected(std::move(grown.error()));
+        }
+        frame_buffer = std::move(*grown);
+    }
+    std::byte* bytes = frame_buffer.mapped().data();
+    const GpuFrame frame = make_frame(view.lighting);
+    std::memcpy(bytes + layout.frame, &frame, sizeof(frame));
+    const auto table = materials.values();
+    for (usize m = 0; m < table.size(); ++m) {
+        std::memcpy(bytes + layout.materials + m * sizeof(GpuMaterial), &table[m].gpu,
+                    sizeof(GpuMaterial));
+    }
+    const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
+    const mat4 projection = view.camera.projection(aspect);
+    for (usize d = 0; d < draws_.size(); ++d) {
+        const MeshInstance& instance = view.meshes[draws_[d].source];
+        GpuInstance gpu = make_instance(instance, view.camera, projection);
+        gpu.material = static_cast<u32>(material_of(instance) - table.data());
+        std::memcpy(bytes + layout.instances + d * sizeof(GpuInstance), &gpu, sizeof(gpu));
+    }
+
+    // Record: bind each pipeline and mesh once.
+    const VkDeviceAddress base = frame_buffer.device_address();
+    DrawConstants constants{.frame = base + layout.frame,
+                            .instances = base + layout.instances,
+                            .materials = base + layout.materials};
+    const rhi::GraphicsPipeline* bound_pipeline = nullptr;
+    const GpuMesh* bound_mesh = nullptr;
+    for (usize d = 0; d < draws_.size(); ++d) {
+        const DrawItem& draw = draws_[d];
+        const rhi::GraphicsPipeline& pipeline = pipelines_.at(draw.pipeline).pipeline();
+        if (&pipeline != bound_pipeline) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
+            bound_pipeline = &pipeline;
+            ++stats.pipeline_binds;
+        }
+        const GpuMesh* mesh = meshes.get(view.meshes[draw.source].mesh);
+        if (mesh != bound_mesh) {
             const VkBuffer vertex_buffer = mesh->vertices.handle();
             const VkDeviceSize offset = 0;
             vkCmdBindVertexBuffers(cmd, 0, 1, &vertex_buffer, &offset);
             vkCmdBindIndexBuffer(cmd, mesh->indices.handle(), 0, VK_INDEX_TYPE_UINT32);
-            bound = mesh;
+            bound_mesh = mesh;
         }
-        const MeshConstants constants = make_mesh_constants(instance, view.camera, projection);
+        constants.instance = static_cast<u32>(d);
         pipeline.push(cmd, &constants, sizeof(constants));
         vkCmdDrawIndexed(cmd, mesh->index_count, 1, 0, 0, 0);
         ++stats.draws;
         stats.triangles += mesh->index_count / 3;
     }
     return stats;
+}
+
+std::vector<ShaderPipeline*> MeshPass::pipelines() {
+    std::vector<ShaderPipeline*> result;
+    result.reserve(pipelines_.size());
+    for (auto& [key, pipeline] : pipelines_) {
+        result.push_back(&pipeline);
+    }
+    return result;
 }
 
 } // namespace plato::render

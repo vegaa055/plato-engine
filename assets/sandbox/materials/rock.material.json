@@ -1,0 +1,8 @@
+{
+  "$type": "plato.Material@1",
+  "$id": "sandbox.materials.rock",
+  "shading": "pbr",
+  "base_color": [0.9, 0.9, 0.9],
+  "roughness": 0.92,
+  "specular": 0.35
+}

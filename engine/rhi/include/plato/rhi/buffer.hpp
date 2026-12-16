@@ -48,6 +48,9 @@ public:
     /// The mapped bytes of an Upload or Readback buffer (coherent: no flushes needed);
     /// empty for GpuOnly.
     [[nodiscard]] std::span<std::byte> mapped() const noexcept { return mapped_; }
+    /// The buffer's GPU address (shaders read it through a pointer), for buffers
+    /// created with VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT; 0 otherwise.
+    [[nodiscard]] VkDeviceAddress device_address() const noexcept { return address_; }
     [[nodiscard]] explicit operator bool() const noexcept { return buffer_ != VK_NULL_HANDLE; }
 
 private:
@@ -58,6 +61,7 @@ private:
     VkBuffer buffer_ = VK_NULL_HANDLE;
     u64 size_ = 0;
     std::span<std::byte> mapped_{};
+    VkDeviceAddress address_ = 0;
 };
 
 struct ImageDesc {

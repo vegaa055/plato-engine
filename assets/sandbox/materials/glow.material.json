@@ -1,0 +1,7 @@
+{
+  "$type": "plato.Material@1",
+  "$id": "sandbox.materials.glow",
+  "shading": "unlit",
+  "base_color": [1, 1, 1],
+  "blend": "additive"
+}

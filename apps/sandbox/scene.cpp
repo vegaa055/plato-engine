@@ -176,16 +176,17 @@ void expire(ecs::World& world, const ecs::SystemContext& context) {
 void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
     auto& instances = world.resources().get<RenderList>().instances;
     instances.clear();
-    const auto& meshes = world.resources().get<MeshLibrary>().meshes;
+    const RenderLibrary& library = world.resources().get<RenderLibrary>();
     const ecs::Registry& registry = world.registry();
     for (auto [entity, model, latest] : registry.view<Model, ecs::WorldTransform>().each()) {
-        const auto mesh = meshes.find(model.mesh);
-        if (mesh == meshes.end()) {
+        const render::MeshHandle mesh = library.find_mesh(model.mesh);
+        if (mesh.is_null()) {
             continue; // an unknown mesh name draws nothing (load_scene warns about it)
         }
         const ecs::Transform shown =
             ecs::interpolated_world_transform(registry, entity, context.alpha);
-        instances.push_back({.mesh = mesh->second.mesh,
+        instances.push_back({.mesh = mesh,
+                             .material = library.find_material(model.material),
                              .position = shown.position,
                              .orientation = shown.rotation,
                              .scale = shown.scale,
@@ -242,15 +243,37 @@ Result<render::MeshHandle> make_mesh(render::Renderer& renderer,
 
 } // namespace
 
-render::MeshHandle MeshLibrary::find(std::string_view name) const {
+render::MeshHandle RenderLibrary::find_mesh(std::string_view name) const {
     const auto entry = meshes.find(name);
     return entry != meshes.end() ? entry->second.mesh : render::MeshHandle{};
 }
 
-MeshLibrary create_meshes(render::Renderer& renderer, assets::AssetRegistry& assets) {
-    MeshLibrary library;
+render::MaterialHandle RenderLibrary::find_material(std::string_view name) const {
+    const auto entry = materials.find(name);
+    return entry != materials.end() ? entry->second.material : render::MaterialHandle{};
+}
+
+RenderLibrary create_render_library(render::Renderer& renderer, assets::AssetRegistry& assets) {
+    RenderLibrary library;
     usize triangles = 0;
     for (const assets::AssetInfo* info : assets.assets()) {
+        if (info->type == "plato.Material") {
+            auto def = assets.load_now<render::MaterialDef>(info->id);
+            if (!def) {
+                PLATO_LOG_ERROR("Material {}: {}", info->name, def.error());
+                continue;
+            }
+            auto material = renderer.create_material(**def, info->name);
+            if (!material) {
+                PLATO_LOG_ERROR("Material {}: {}", info->name, material.error());
+                continue;
+            }
+            const u32 version = def->version();
+            library.materials.emplace(info->name, RenderLibrary::Material{.def = std::move(*def),
+                                                                          .material = *material,
+                                                                          .version = version});
+            continue;
+        }
         if (info->type != "plato.Shape") {
             continue;
         }
@@ -268,15 +291,27 @@ MeshLibrary create_meshes(render::Renderer& renderer, assets::AssetRegistry& ass
         const u32 version = shape->version();
         library.meshes.emplace(
             info->name,
-            MeshLibrary::Entry{.shape = std::move(*shape), .mesh = *mesh, .version = version});
+            RenderLibrary::Mesh{.shape = std::move(*shape), .mesh = *mesh, .version = version});
     }
-    PLATO_LOG_INFO("{} meshes generated from shapes ({} triangles)", library.meshes.size(),
-                   triangles);
+    PLATO_LOG_INFO("{} meshes generated from shapes ({} triangles); {} materials",
+                   library.meshes.size(), triangles, library.materials.size());
     return library;
 }
 
-usize refresh_meshes(MeshLibrary& library, render::Renderer& renderer) {
+usize refresh_render_library(RenderLibrary& library, render::Renderer& renderer) {
     usize replaced = 0;
+    for (auto& [name, entry] : library.materials) {
+        if (entry.def.version() == entry.version || !entry.def.ready()) {
+            continue;
+        }
+        entry.version = entry.def.version();
+        if (auto updated = renderer.update_material(entry.material, *entry.def); !updated) {
+            PLATO_LOG_ERROR("Material {} changed, but was kept: {}", name, updated.error());
+            continue;
+        }
+        ++replaced;
+        PLATO_LOG_INFO("Material {} updated", name);
+    }
     for (auto& [name, entry] : library.meshes) {
         if (entry.shape.version() == entry.version || !entry.shape.ready()) {
             continue;
@@ -331,10 +366,11 @@ Result<> ShipDef::validate() const {
     return {};
 }
 
-void init_world(ecs::World& world, ActionMap actions, SceneServices services, MeshLibrary meshes) {
+void init_world(ecs::World& world, ActionMap actions, SceneServices services,
+                RenderLibrary library) {
     world.resources().emplace<ActionMap>(std::move(actions));
     world.resources().emplace<SceneServices>(std::move(services));
-    world.resources().emplace<MeshLibrary>(std::move(meshes));
+    world.resources().emplace<RenderLibrary>(std::move(library));
     ecs::add_events<ShipCommand>(world, ecs::EventCadence::Tick);
     ecs::add_events<Boosted>(world, ecs::EventCadence::Tick);
     world.resources().emplace<InputFocus>();
@@ -389,13 +425,18 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
     ship_tuning(world, {.command_queue = &tuned});
     tuned.apply(world);
 
-    const auto& meshes = world.resources().get<MeshLibrary>().meshes;
-    if (!meshes.empty()) {
+    const RenderLibrary& library = world.resources().get<RenderLibrary>();
+    if (!library.meshes.empty()) {
         for (auto [entity, model] : world.registry().view<Model>().each()) {
-            if (!meshes.contains(model.mesh)) {
+            if (!library.meshes.contains(model.mesh)) {
                 PLATO_LOG_WARN("Scene: no mesh named '{}' (the shapes are in "
                                "assets/sandbox/meshes)",
                                model.mesh);
+            }
+            if (!model.material.empty() && !library.materials.contains(model.material)) {
+                PLATO_LOG_WARN("Scene: no material named '{}' (they are in "
+                               "assets/sandbox/materials); the default is used",
+                               model.material);
             }
         }
     }

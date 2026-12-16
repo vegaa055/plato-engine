@@ -50,6 +50,12 @@ Result<Buffer> Buffer::create(const Device& device, const BufferDesc& desc) {
     if (allocation_info.pMappedData != nullptr) {
         buffer.mapped_ = {static_cast<std::byte*>(allocation_info.pMappedData), desc.size};
     }
+    if ((desc.usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0) {
+        VkBufferDeviceAddressInfo address{};
+        address.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+        address.buffer = buffer.buffer_;
+        buffer.address_ = vkGetBufferDeviceAddress(device.device(), &address);
+    }
     device.set_debug_name(buffer.buffer_, desc.name);
     return buffer;
 }
@@ -63,7 +69,8 @@ Buffer::Buffer(Buffer&& other) noexcept
     , allocation_(std::exchange(other.allocation_, nullptr))
     , buffer_(std::exchange(other.buffer_, VK_NULL_HANDLE))
     , size_(std::exchange(other.size_, 0))
-    , mapped_(std::exchange(other.mapped_, {})) {}
+    , mapped_(std::exchange(other.mapped_, {}))
+    , address_(std::exchange(other.address_, 0)) {}
 
 Buffer& Buffer::operator=(Buffer&& other) noexcept {
     if (this != &other) {
@@ -73,6 +80,7 @@ Buffer& Buffer::operator=(Buffer&& other) noexcept {
         buffer_ = std::exchange(other.buffer_, VK_NULL_HANDLE);
         size_ = std::exchange(other.size_, 0);
         mapped_ = std::exchange(other.mapped_, {});
+        address_ = std::exchange(other.address_, 0);
     }
     return *this;
 }
@@ -84,6 +92,7 @@ void Buffer::destroy() noexcept {
         allocation_ = nullptr;
         size_ = 0;
         mapped_ = {};
+        address_ = 0;
     }
 }
 

@@ -9,6 +9,7 @@
 #include <plato/core/math.hpp>
 #include <plato/core/types.hpp>
 #include <plato/geometry/mesh_data.hpp>
+#include <plato/render/material.hpp>
 
 #include <vector>
 
@@ -24,6 +25,8 @@ using MeshHandle = Handle<struct MeshTag>;
 /// One mesh to draw this frame, placed in the world (double precision).
 struct MeshInstance {
     MeshHandle mesh{};
+    /// Null (or destroyed): the renderer's default material, white lambert.
+    MaterialHandle material{};
     dvec3 position{0.0};
     dquat orientation{1.0, 0.0, 0.0, 0.0};
     dvec3 scale{1.0};

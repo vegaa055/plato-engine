@@ -1,8 +1,12 @@
-// The mesh pass's per-instance maths (no GPU needed).
+// The mesh pass and materials's per-instance maths (no GPU needed).
 #include <plato/core/units.hpp>
 #include <plato/geometry/primitives.hpp>
+#include <plato/platform/os.hpp>
+#include <plato/reflect/registry.hpp>
 #include <plato/render/camera.hpp>
+#include <plato/render/material.hpp>
 #include <plato/render/mesh.hpp>
+#include <plato/rhi/shader.hpp>
 
 #include <doctest/doctest.h>
 
@@ -47,8 +51,7 @@ TEST_CASE("faces toward the camera are front faces after projection") {
     // faces face the camera and three face away.
     camera.position = instance.position + instance.orientation * dvec3(2.0, 3.0, 2.5);
     controller.look_at(camera, instance.position);
-    const MeshConstants constants =
-        make_mesh_constants(instance, camera, camera.projection(16.0F / 9.0F));
+    const GpuInstance constants = make_instance(instance, camera, camera.projection(16.0F / 9.0F));
 
     const dmat4 model = glm::translate(dmat4(1.0), instance.position) *
                         glm::mat4_cast(instance.orientation) *
@@ -84,8 +87,8 @@ TEST_CASE("instance transforms are camera-relative: far from the origin loses no
     far_instance.position += far_away.position;
 
     const mat4 projection = at_origin.projection(1.0F);
-    const MeshConstants a = make_mesh_constants(near_origin, at_origin, projection);
-    const MeshConstants b = make_mesh_constants(far_instance, far_away, projection);
+    const GpuInstance a = make_instance(near_origin, at_origin, projection);
+    const GpuInstance b = make_instance(far_instance, far_away, projection);
     for (int column = 0; column < 4; ++column) {
         for (int row = 0; row < 4; ++row) {
             CHECK(b.clip_from_object[column][row] ==
@@ -98,7 +101,7 @@ TEST_CASE("normals stay perpendicular to surfaces under non-uniform scale") {
     const MeshInstance instance{.orientation = glm::angleAxis(0.785, dvec3(0.0, 0.0, 1.0)),
                                 .scale = dvec3(4.0, 1.0, 1.0)};
     const Camera camera;
-    const MeshConstants constants = make_mesh_constants(instance, camera, mat4(1.0F));
+    const GpuInstance constants = make_instance(instance, camera, mat4(1.0F));
 
     const dmat3 model =
         glm::mat3_cast(instance.orientation) * dmat3(glm::scale(dmat4(1.0), instance.scale));
@@ -112,4 +115,123 @@ TEST_CASE("normals stay perpendicular to surfaces under non-uniform scale") {
     // The plain model matrix would have bent it.
     CHECK(std::abs(glm::dot(mat3(model) * normal, world_tangent)) > 1.0F);
     CHECK(constants.tint == vec4(1.0F));
+}
+
+TEST_CASE("instances carry their camera-relative world transform") {
+    Camera camera;
+    camera.position = dvec3(1.0e9, -2.0e9, 5.0e8);
+    const MeshInstance instance{.position = camera.position + dvec3(3.0, -4.0, 12.0),
+                                .orientation = glm::angleAxis(0.4, glm::normalize(dvec3(1, 1, 0))),
+                                .scale = dvec3(2.0, 0.5, 1.0),
+                                .tint = vec3(0.2F, 0.4F, 0.6F)};
+    const GpuInstance gpu = make_instance(instance, camera, mat4(1.0F));
+    const vec4 p(0.5F, -1.0F, 2.0F, 1.0F);
+    const vec3 world(glm::dot(gpu.world_x, p), glm::dot(gpu.world_y, p), glm::dot(gpu.world_z, p));
+    const dvec3 expected =
+        dvec3(3.0, -4.0, 12.0) + instance.orientation * (instance.scale * dvec3(0.5, -1.0, 2.0));
+    CHECK(world.x == doctest::Approx(expected.x).epsilon(1e-5));
+    CHECK(world.y == doctest::Approx(expected.y).epsilon(1e-5));
+    CHECK(world.z == doctest::Approx(expected.z).epsilon(1e-5));
+    CHECK(gpu.tint == vec4(0.2F, 0.4F, 0.6F, 1.0F));
+}
+
+TEST_CASE("materials: definitions, validation and pipeline keys") {
+    const auto pbr = make_material({.shading = "pbr",
+                                    .base_color = vec3(0.5F),
+                                    .roughness = 0.3F,
+                                    .metallic = 1.0F,
+                                    .emissive = vec3(2.0F, 0.0F, 0.0F)},
+                                   "metal");
+    REQUIRE(pbr);
+    CHECK(pbr->key.model == ShadingModel::Pbr);
+    CHECK(pbr->gpu.base_color == vec4(0.5F, 0.5F, 0.5F, 1.0F));
+    CHECK(pbr->gpu.params == vec4(0.3F, 1.0F, 0.5F, 32.0F));
+    CHECK(pbr->gpu.emissive.x == 2.0F);
+    CHECK(pbr->name == "metal");
+
+    CHECK(!make_material({.shading = "toon"}, "x"));
+    CHECK(!make_material({.blend = "multiply"}, "x"));
+    CHECK(!make_material({.base_color = vec3(1.5F)}, "x"));
+    CHECK(!make_material({.roughness = -0.1F}, "x"));
+    CHECK(!make_material({.shininess = 0.0F}, "x"));
+    CHECK(!make_material({.emissive = vec3(-1.0F)}, "x"));
+    const auto bad = make_material({.metallic = 2.0F}, "hull");
+    REQUIRE(!bad);
+    CHECK(bad.error().message.find("hull") != std::string::npos);
+
+    // Opaque pipelines sort before additive ones, whatever the model.
+    const MaterialKey opaque_pbr{.model = ShadingModel::Pbr};
+    const MaterialKey additive_unlit{.model = ShadingModel::Unlit,
+                                     .blend = MaterialBlend::Additive};
+    const MaterialKey two_sided{.model = ShadingModel::Pbr, .double_sided = true};
+    CHECK(opaque_pbr.packed() < additive_unlit.packed());
+    CHECK(opaque_pbr.packed() != two_sided.packed());
+    CHECK(to_string(ShadingModel::BlinnPhong) == "blinn_phong");
+}
+
+TEST_CASE("materials are data: plato.Material reads from JSON") {
+    reflect::TypeRegistry types;
+    REQUIRE(register_types(types));
+    const auto def = reflect::from_json<MaterialDef>(types, R"({
+        "$type": "plato.Material@1",
+        "shading": "blinn_phong",
+        "base_color": [0.9, 0.2, 0.1],
+        "shininess": 64
+    })");
+    REQUIRE(def);
+    CHECK(def->shading == "blinn_phong");
+    CHECK(def->shininess == 64.0F);
+    CHECK(def->roughness == MaterialDef{}.roughness); // defaults kept
+    CHECK(!reflect::from_json<MaterialDef>(types,
+                                           R"({"$type": "plato.Material@1", "shading": "x"})"));
+}
+
+TEST_CASE("draws sort by pipeline, then mesh, then view order") {
+    std::vector<DrawItem> draws = {{.pipeline = 0x100, .mesh = 1, .source = 0},
+                                   {.pipeline = 2, .mesh = 5, .source = 1},
+                                   {.pipeline = 2, .mesh = 1, .source = 2},
+                                   {.pipeline = 6, .mesh = 1, .source = 3},
+                                   {.pipeline = 2, .mesh = 1, .source = 4}};
+    sort_draws(draws);
+    std::vector<u32> order;
+    for (const DrawItem& draw : draws) {
+        order.push_back(draw.source);
+    }
+    CHECK(order == std::vector<u32>{2, 4, 1, 3, 0});
+}
+
+TEST_CASE("lights reach the shaders normalized") {
+    const GpuFrame frame = make_frame({.sun_direction = vec3(0.0F, 0.0F, 3.0F),
+                                       .sun_color = vec3(2.0F),
+                                       .fill_color = vec3(0.1F),
+                                       .ambient = vec3(0.01F)});
+    CHECK(frame.sun_direction == vec4(0.0F, 0.0F, 1.0F, 0.0F));
+    CHECK(frame.sun_color.x == 2.0F);
+    CHECK(make_frame({.sun_direction = vec3(0.0F)}).sun_direction == vec4(0, 1, 0, 0));
+    // The defaults are the look from before materials.
+    const Lighting defaults;
+    CHECK(defaults.ambient == vec3(0.06F));
+    CHECK(defaults.fill_color == vec3(0.12F));
+    CHECK(defaults.sun_color == vec3(0.94F));
+}
+
+TEST_CASE("mesh.slang: one vertex shader, a fragment shader per model, 32 bytes of constants") {
+    const auto path = executable_directory() / "shaders" / "mesh.spv";
+    if (!std::filesystem::exists(path)) {
+        MESSAGE("no compiled shaders (no Vulkan SDK): skipped");
+        return;
+    }
+    const auto code = rhi::load_spirv(path);
+    REQUIRE(code);
+    const auto reflection = rhi::reflect_spirv(*code);
+    REQUIRE(reflection);
+    CHECK(reflection->push_constants.size == sizeof(DrawConstants));
+    CHECK(reflection->find_entry_point("vs_main") != nullptr);
+    for (const ShadingModel model : {ShadingModel::Unlit, ShadingModel::Lambert,
+                                     ShadingModel::BlinnPhong, ShadingModel::Pbr}) {
+        CAPTURE(to_string(model));
+        CHECK(reflection->find_entry_point(std::string("fs_") + std::string(to_string(model))) !=
+              nullptr);
+    }
+    CHECK(reflection->bindings.empty()); // everything arrives through pointers
 }

@@ -5,7 +5,7 @@
     "name": "ship",
     "components": {
       "plato.Transform": {},
-      "sandbox.Model": { "mesh": "sandbox.meshes.ship" },
+      "sandbox.Model": { "mesh": "sandbox.meshes.ship", "material": "sandbox.materials.hull" },
       "sandbox.ShipTuning": { "def": "sandbox.ship" },
       "sandbox.Velocity": {}
     },
@@ -14,14 +14,14 @@
         "name": "left pod",
         "components": {
           "plato.Transform": { "position": [-0.47, -0.5, 0], "scale": [0.12, 0.45, 0.12] },
-          "sandbox.Model": { "mesh": "sandbox.meshes.pod", "tint": [0.95, 0.55, 0.2] }
+          "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.engine", "tint": [0.95, 0.55, 0.2] }
         }
       },
       {
         "name": "right pod",
         "components": {
           "plato.Transform": { "position": [0.47, -0.5, 0], "scale": [0.12, 0.45, 0.12] },
-          "sandbox.Model": { "mesh": "sandbox.meshes.pod", "tint": [0.95, 0.55, 0.2] }
+          "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.engine", "tint": [0.95, 0.55, 0.2] }
         }
       }
     ]

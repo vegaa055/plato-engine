@@ -36,6 +36,9 @@ hull and a planet 20 000 km away in one view) shape most of the choices below.
    the same matrix as one at the origin (tested). Push constants are the simplest thing
    that works for hundreds of draws. Per-instance data moves to a storage buffer when
    draw counts need instancing (Phase 3).
+   - *Amended 2026-12-16 (ADR 0014):* per-instance data now lives in a per-frame
+     buffer read through its device address; each draw pushes 32 bytes (three
+     addresses and an instance index).
 
 4. **Staging uploads recorded into the frame.** `rhi::StagingUploader::upload` copies the
    bytes into a fresh mapped staging buffer straight away, so the caller's data can go.
