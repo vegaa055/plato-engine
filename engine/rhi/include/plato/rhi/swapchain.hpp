@@ -11,6 +11,12 @@
 // recreate() does not stall the GPU. The old swapchain is handed to the new one
 // (oldSwapchain, so the switch is seamless) and its destruction goes to a
 // DeletionQueue, to run once frames still using it have finished.
+//
+// A window with no area (minimized) cannot have a swapchain: Vulkan forbids a zero
+// extent. create() and recreate() then leave the swapchain empty (ready() is false, no
+// images) instead of failing. format() is still known, chosen from the surface when the
+// Swapchain is created, so pipelines can be built before the first image exists. The
+// owner calls recreate() again once the window has a size.
 #pragma once
 
 #include <plato/core/types.hpp>
@@ -55,18 +61,22 @@ public:
     Swapchain& operator=(const Swapchain&) = delete;
 
     /// Replace the swapchain, e.g. after a resize. The old one is destroyed through
-    /// `deletions` once the GPU timeline reaches `safe_after`. On failure the swapchain
-    /// is left empty (the old one is retired either way, as Vulkan requires).
+    /// `deletions` once the GPU timeline reaches `safe_after`. On failure, or when the
+    /// surface has no area, the swapchain is left empty (the old one is retired either
+    /// way, as Vulkan requires).
     [[nodiscard]] Result<void> recreate(const SwapchainDesc& desc, DeletionQueue& deletions,
                                         u64 safe_after);
 
-    /// Get the next image to render into. `signal` is signalled when it is ready.
+    /// Get the next image to render into (only when ready()). `signal` is signalled when it is ready.
     [[nodiscard]] Result<AcquiredImage> acquire(VkSemaphore signal);
     /// Queue image `index` for display once `wait` is signalled.
     [[nodiscard]] Result<SwapchainStatus> present(VkQueue queue, VkSemaphore wait, u32 index);
 
+    /// There are images to acquire. False while the surface has no area (minimized).
+    [[nodiscard]] bool ready() const noexcept { return swapchain_ != VK_NULL_HANDLE; }
     [[nodiscard]] VkSwapchainKHR handle() const noexcept { return swapchain_; }
-    [[nodiscard]] VkFormat format() const noexcept { return format_; }
+    /// Known from create() on, even while the swapchain is empty.
+    [[nodiscard]] VkFormat format() const noexcept { return surface_format_.format; }
     [[nodiscard]] VkExtent2D extent() const noexcept { return extent_; }
     [[nodiscard]] VkPresentModeKHR present_mode() const noexcept { return present_mode_; }
     [[nodiscard]] u32 image_count() const noexcept { return static_cast<u32>(images_.size()); }
@@ -81,7 +91,7 @@ private:
 
     const Device* device_ = nullptr;
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
-    VkFormat format_ = VK_FORMAT_UNDEFINED;
+    VkSurfaceFormatKHR surface_format_{};
     VkExtent2D extent_{};
     VkPresentModeKHR present_mode_ = VK_PRESENT_MODE_FIFO_KHR;
     std::vector<VkImage> images_;

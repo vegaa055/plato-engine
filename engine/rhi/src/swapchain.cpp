@@ -1,15 +1,70 @@
+#include <plato/core/assert.hpp>
 #include <plato/core/log.hpp>
 #include <plato/rhi/deletion_queue.hpp>
 #include <plato/rhi/device.hpp>
 #include <plato/rhi/swapchain.hpp>
 
+#include <algorithm>
 #include <format>
+#include <limits>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <VkBootstrap.h>
 
 namespace plato::rhi {
+namespace {
+
+/// sRGB B8G8R8A8 where available, else R8G8B8A8, else whatever the surface offers first
+/// (the order vk-bootstrap would pick in). Chosen once, so the format is known before
+/// the first swapchain exists and stays the same across rebuilds.
+Result<VkSurfaceFormatKHR> choose_surface_format(const Device& device) {
+    u32 count = 0;
+    if (const VkResult r = vkGetPhysicalDeviceSurfaceFormatsKHR(
+            device.physical_device(), device.surface(), &count, nullptr);
+        r != VK_SUCCESS) {
+        return vk_fail("vkGetPhysicalDeviceSurfaceFormatsKHR", r);
+    }
+    std::vector<VkSurfaceFormatKHR> formats(count);
+    if (const VkResult r = vkGetPhysicalDeviceSurfaceFormatsKHR(
+            device.physical_device(), device.surface(), &count, formats.data());
+        r != VK_SUCCESS && r != VK_INCOMPLETE) {
+        return vk_fail("vkGetPhysicalDeviceSurfaceFormatsKHR", r);
+    }
+    formats.resize(count);
+    if (formats.empty()) {
+        return fail(ErrorCode::GraphicsApi, "The window's surface offers no image formats");
+    }
+    for (const VkFormat wanted : {VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB}) {
+        const auto found = std::ranges::find_if(formats, [&](const VkSurfaceFormatKHR& f) {
+            return f.format == wanted && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        });
+        if (found != formats.end()) {
+            return *found;
+        }
+    }
+    return formats.front();
+}
+
+/// The size a swapchain for this surface would have now: the surface's own size, or
+/// `desc`'s when the surface leaves it to the swapchain. Zero while minimized.
+Result<VkExtent2D> surface_extent(const Device& device, const SwapchainDesc& desc) {
+    VkSurfaceCapabilitiesKHR caps{};
+    if (const VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physical_device(),
+                                                                     device.surface(), &caps);
+        r != VK_SUCCESS) {
+        return vk_fail("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", r);
+    }
+    if (caps.currentExtent.width != std::numeric_limits<u32>::max()) {
+        return caps.currentExtent;
+    }
+    return VkExtent2D{
+        .width = std::clamp(desc.width, caps.minImageExtent.width, caps.maxImageExtent.width),
+        .height = std::clamp(desc.height, caps.minImageExtent.height, caps.maxImageExtent.height)};
+}
+
+} // namespace
 
 std::string_view to_string(VkPresentModeKHR mode) noexcept {
     switch (mode) {
@@ -26,6 +81,11 @@ Result<Swapchain> Swapchain::create(const Device& device, const SwapchainDesc& d
         return fail(ErrorCode::InvalidArgument, "a headless device has no surface to present to");
     }
     Swapchain swapchain(device);
+    auto surface_format = choose_surface_format(device);
+    if (!surface_format) {
+        return std::unexpected(surface_format.error());
+    }
+    swapchain.surface_format_ = *surface_format;
     if (auto built = swapchain.build(desc, VK_NULL_HANDLE); !built) {
         return std::unexpected(built.error());
     }
@@ -39,7 +99,7 @@ Swapchain::~Swapchain() {
 Swapchain::Swapchain(Swapchain&& other) noexcept
     : device_(other.device_)
     , swapchain_(std::exchange(other.swapchain_, VK_NULL_HANDLE))
-    , format_(other.format_)
+    , surface_format_(other.surface_format_)
     , extent_(other.extent_)
     , present_mode_(other.present_mode_)
     , images_(std::move(other.images_))
@@ -50,7 +110,7 @@ Swapchain& Swapchain::operator=(Swapchain&& other) noexcept {
         destroy();
         device_ = other.device_;
         swapchain_ = std::exchange(other.swapchain_, VK_NULL_HANDLE);
-        format_ = other.format_;
+        surface_format_ = other.surface_format_;
         extent_ = other.extent_;
         present_mode_ = other.present_mode_;
         images_ = std::move(other.images_);
@@ -82,11 +142,21 @@ Result<void> Swapchain::recreate(const SwapchainDesc& desc, DeletionQueue& delet
 }
 
 Result<void> Swapchain::build(const SwapchainDesc& desc, VkSwapchainKHR old_swapchain) {
+    // Vulkan forbids a zero-sized swapchain: a minimized window gets none for now.
+    auto extent = surface_extent(*device_, desc);
+    if (!extent) {
+        return std::unexpected(extent.error());
+    }
+    if (desc.width == 0 || desc.height == 0 || extent->width == 0 || extent->height == 0) {
+        extent_ = {};
+        PLATO_LOG_DEBUG("Swapchain deferred: the window has no area");
+        return {};
+    }
+
     vkb::SwapchainBuilder builder(device_->physical_device(), device_->device(), device_->surface(),
                                   device_->graphics_queue().family,
                                   device_->present_queue().family);
-    builder.set_desired_format({VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
-        .add_fallback_format({VK_FORMAT_R8G8B8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
+    builder.set_desired_format(surface_format_)
         .set_desired_extent(desc.width, desc.height)
         .set_image_usage_flags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                                VK_IMAGE_USAGE_TRANSFER_DST_BIT)
@@ -115,7 +185,7 @@ Result<void> Swapchain::build(const SwapchainDesc& desc, VkSwapchainKHR old_swap
     }
 
     swapchain_ = created.swapchain;
-    format_ = created.image_format;
+    surface_format_ = {.format = created.image_format, .colorSpace = created.color_space};
     extent_ = created.extent;
     present_mode_ = created.present_mode;
     images_ = std::move(images_and_views->first);
@@ -127,7 +197,7 @@ Result<void> Swapchain::build(const SwapchainDesc& desc, VkSwapchainKHR old_swap
         device_->set_debug_name(views_[i], std::format("Swapchain view {}", i));
     }
     PLATO_LOG_INFO("Swapchain {}x{}, {} images, {}, {}", extent_.width, extent_.height,
-                   images_.size(), to_string(format_), to_string(present_mode_));
+                   images_.size(), to_string(format()), to_string(present_mode_));
     return {};
 }
 
@@ -145,6 +215,7 @@ void Swapchain::destroy() noexcept {
 }
 
 Result<AcquiredImage> Swapchain::acquire(VkSemaphore signal) {
+    PLATO_ASSERT(ready(), "acquire() on an empty swapchain");
     AcquiredImage acquired;
     const VkResult result = vkAcquireNextImageKHR(device_->device(), swapchain_, UINT64_MAX, signal,
                                                   VK_NULL_HANDLE, &acquired.index);

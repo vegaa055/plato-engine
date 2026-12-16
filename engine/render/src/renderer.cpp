@@ -94,7 +94,8 @@ struct Renderer::Impl {
     std::optional<MeshPass> mesh_pass;
     MeshStore meshes;
     /// One depth buffer, shared by the frames in flight (they run in order on one
-    /// queue, and each frame clears it). Resized with the swapchain.
+    /// queue, and each frame clears it). Resized with the swapchain; empty while the
+    /// swapchain is (the window has no area).
     std::optional<rhi::Image> depth;
     rhi::GpuProfiler profiler;
     std::vector<FrameSlot> frames;
@@ -228,15 +229,6 @@ Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
     });
     render_finished.clear();
 
-    auto rebuilt = swapchain->recreate(
-        {.width = static_cast<u32>(pixels.x), .height = static_cast<u32>(pixels.y), .vsync = vsync},
-        deletions, safe_after);
-    if (!rebuilt) {
-        return rebuilt;
-    }
-    ++stats.swapchain_rebuilds;
-    swapchain_stale = false;
-
     // The depth buffer follows the swapchain's size. Only submitted frames use the old
     // one (presentation never touches it).
     if (depth) {
@@ -244,6 +236,19 @@ Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
                        [old = std::move(*depth)]() mutable { old = {}; });
         depth.reset();
     }
+
+    auto rebuilt = swapchain->recreate(
+        {.width = static_cast<u32>(pixels.x), .height = static_cast<u32>(pixels.y), .vsync = vsync},
+        deletions, safe_after);
+    if (!rebuilt) {
+        return rebuilt;
+    }
+    if (!swapchain->ready()) {
+        return {}; // the surface has no area after all; the next frame tries again
+    }
+    ++stats.swapchain_rebuilds;
+    swapchain_stale = false;
+
     if (auto created = create_depth_buffer(); !created) {
         return created;
     }
@@ -470,11 +475,18 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     if (auto created = impl->create_frame_slots(desc.frames_in_flight); !created) {
         return std::unexpected(created.error());
     }
-    if (auto created = impl->create_present_semaphores(); !created) {
-        return std::unexpected(created.error());
-    }
-    if (auto created = impl->create_depth_buffer(); !created) {
-        return std::unexpected(created.error());
+    // A window that starts minimized has no swapchain yet: the first frame drawn after
+    // it gets a size builds the swapchain, its semaphores and the depth buffer, as after
+    // any minimize.
+    if (impl->swapchain->ready()) {
+        if (auto created = impl->create_present_semaphores(); !created) {
+            return std::unexpected(created.error());
+        }
+        if (auto created = impl->create_depth_buffer(); !created) {
+            return std::unexpected(created.error());
+        }
+    } else {
+        PLATO_LOG_INFO("The window has no area; the swapchain waits until it has one");
     }
     auto profiler = rhi::GpuProfiler::create(impl->device, desc.frames_in_flight);
     if (!profiler) {
@@ -611,13 +623,20 @@ Result<FrameStatus> Renderer::draw(const FrameView& view) {
         return FrameStatus::Skipped;
     }
 
-    // 4. Keep the swapchain matching the window and the vsync setting.
+    // 4. Keep the swapchain matching the window and the vsync setting. This also builds
+    //    the first one when the window started minimized. The surface can still have no
+    //    area (it lags the window), and then there is nothing to draw to yet.
     const VkExtent2D extent = r.swapchain->extent();
-    if (r.swapchain_stale || static_cast<u32>(pixels.x) != extent.width ||
+    if (r.swapchain_stale || !r.swapchain->ready() ||
+        static_cast<u32>(pixels.x) != extent.width ||
         static_cast<u32>(pixels.y) != extent.height) {
         PLATO_PROFILE_ZONE("Rebuild swapchain");
         if (auto rebuilt = r.rebuild_swapchain(pixels); !rebuilt) {
             return std::unexpected(rebuilt.error());
+        }
+        if (!r.swapchain->ready()) {
+            ++r.stats.frames_skipped;
+            return FrameStatus::Skipped;
         }
     }
 

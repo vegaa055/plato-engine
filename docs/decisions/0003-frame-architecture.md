@@ -38,6 +38,18 @@ makes rebuilds (resize, minimize, vsync change) cheap and validation-clean.
    present fences would make this exact. That is a later refinement if it ever matters.)
    A minimized window, or one with zero pixels, draws nothing and rebuilds nothing.
 
+   *Amended 2026-12-16:* the swapchain may also be **empty**. Vulkan forbids a
+   zero-extent swapchain, and a window that starts minimized has a zero-sized surface,
+   so `Renderer::create` used to fail. Now `rhi::Swapchain::create` and `recreate`
+   check the surface's current extent and, when it is zero, build nothing
+   (`ready()` is false, no images) instead of failing. The colour format is chosen
+   from the surface's formats when the `Swapchain` is created, not by the first build,
+   so pipelines and the debug UI can be built before any image exists, and every
+   rebuild reuses it. The renderer creates the per-image semaphores and the depth
+   buffer only for a ready swapchain. The first frame drawn once the window has a size
+   builds them through the ordinary rebuild path. If the surface still has no area by
+   then (it can lag the window), the frame is skipped and the next one tries again.
+
 6. **An automated stress test.** `sandbox --resize-stress` resizes, minimizes, restores
    and toggles vsync every few frames. It runs under validation, including
    synchronization validation, and exits with a failure if any error is reported.

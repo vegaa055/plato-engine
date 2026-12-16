@@ -12,7 +12,8 @@
 //     that could use them (old swapchains today; buffers and images later).
 //   - Swapchain rebuilds (resize, vsync change, out-of-date) never stall the GPU: the
 //     old swapchain is retired through the deletion queue. A minimized window draws
-//     nothing and rebuilds nothing.
+//     nothing and rebuilds nothing. A window that starts minimized has no swapchain
+//     (nor depth buffer) until it first has a size; the colour format is known before.
 //
 // Per frame: wait for the slot -> collect deletions -> reload changed shaders ->
 // rebuild if needed -> acquire -> record (barrier, dynamic rendering, barrier) ->
