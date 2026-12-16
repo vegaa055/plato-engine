@@ -86,17 +86,19 @@ uvx --from clang-format==18.1.8 clang-format -i (Get-ChildItem engine,apps,tests
 
 ```
 engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O, file watcher,
-               allocators (arena, pool), containers (SlotMap, RingBuffer, TripleBuffer)
+               allocators (arena, pool), containers (SlotMap, RingBuffer, TripleBuffer),
+               job system (enkiTS: parallel_for, background jobs)
 engine/platform/  SDL3 layer: window, events, input state, input actions, running processes
 engine/runtime/   main loop: fixed-step simulation, interpolated render, headless mode
 engine/reflect/   type registry (glaze): JSON definition files with "$type": "name@version",
                   schema migrations, a binary form (BEVE), field access by name
-engine/assets/    asset registry: definitions found by "$id", loaded in the background,
+engine/assets/    asset registry: definitions found by "$id", loaded as background jobs,
                   shared through counted handles, hot reloaded when their files change
 engine/ecs/       entities and components (EnTT): transforms with parent-child hierarchy,
                   system phases (Input, Sim, PostSim, Extract, Render) and their schedule,
-                  a command buffer for structural changes, world files and prefabs (spawn,
-                  save, load)
+                  which runs non-conflicting systems in parallel by declared access,
+                  typed event queues, per-system command buffers for structural changes,
+                  world files and prefabs (spawn, save, load)
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
                   GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
                   pipelines whose layouts come from reflection, buffers and images (VMA),
@@ -111,7 +113,8 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--ticks N` / `--frames N` stop after N ticks / frames,
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
                `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--no-hot-reload`,
-               `--no-ui`, `--world FILE` (start from a save), `--save-world FILE`;
+               `--no-ui`, `--world FILE` (start from a save), `--save-world FILE`,
+               `--no-parallel` (every system on the main thread), `--threads N`;
                F5 / F9 quick-save and quick-load
 assets/        source assets, copied to <build>/bin/assets; with hot reload, apps read and
                watch this folder itself. sandbox/scene.world.json is the sandbox's scene

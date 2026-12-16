@@ -78,7 +78,8 @@ voxel  ──► ecs, assets      (voxel/render glue lives in render/)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
-- `core` depends on nothing but the standard library and GLM.
+- `core` depends on nothing but the standard library and GLM, and privately on enkiTS
+  (hidden behind `plato::JobSystem`; ADR 0011).
 - `ecs` depends on `core`, EnTT, `reflect` (to register and save components) and `assets`
   (world files and prefabs are assets; ADR 0010).
 - `assets` depends on `reflect` and `core`. Apps hold the registry and give systems handles
@@ -107,20 +108,28 @@ Systems run in five phases (ADR 0007), mapped onto this loop:
 
 | Phase | Runs | Does |
 |---|---|---|
-| `Input` | once per frame | input becomes intent: control components, command queues |
+| `Input` | once per frame | input becomes intent: control components, events |
 | `Sim` | once per tick | the deterministic simulation; first saves the previous world transforms |
 | `PostSim` | once per tick | derived state: world transforms from the hierarchy |
 | `Extract` | once per frame | the last two ticks, interpolated by α, become render data |
 | `Render` | once per frame | render data goes to the GPU |
 
-Within a phase, systems run in the order they were added. After each system, the
-structural changes it queued (`world.commands()`: destroy, add, remove, re-parent, spawn)
-are applied, so the next system sees them (ADR 0010). A headless run uses only the first
-three phases.
+Within a phase, systems run as if in the order they were added. Each declares what it
+reads and writes (`Access`); consecutive systems that do not conflict form a stage, and a
+stage's systems run at once on the job system. Structural changes go through each
+system's own queue (`context.commands()`: destroy, add, remove, re-parent, spawn),
+applied in system order when its stage ends, so results are the same with or without
+threads (ADR 0010, 0011). A headless run uses only the first three phases.
 
-This starts on a single thread with the same structure: an accumulator loop
-("Fix Your Timestep"). Because the boundary is already in place, moving the simulation onto its
-own thread later is a small change rather than a rewrite.
+Systems talk through components, resources and **events**: `Events<T>` queues in which
+every reader sees every event once. Frame queues turn over at the start of each frame,
+tick queues at the end of each tick, so the simulation never misses input sent in a
+frame that ran no tick (ADR 0011).
+
+The loop itself runs on the main thread: an accumulator loop ("Fix Your Timestep"), with
+systems spreading onto the job system's workers within a phase. Because the boundary is
+already in place, moving the simulation onto its own thread later is a small change
+rather than a rewrite.
 
 **Time warp:** the simulation clock advances by `dt × warp`. At high warp, the
 `sim` module switches bodies to analytic "on-rails" propagation, or raises the integrator
@@ -305,7 +314,7 @@ FetchContent. See [decision 0001](decisions/0001-build-and-dependencies.md).
 | Logging | in-house `plato::log` (`std::format`) | Keeps `core` free of dependencies; sinks for console and file |
 | Profiling | **Tracy**, **RenderDoc**, Vulkan validation layers | CPU and GPU profiling, frame capture |
 | Testing | **doctest** | Unit tests and physics truth tests; header-only, fast to compile |
-| Jobs | **enkiTS** or **Taskflow** (Jolt gets an adapter) | Multithreaded systems, meshing, N-body |
+| Jobs | **enkiTS**, behind `plato::JobSystem` (Jolt gets an adapter) | Parallel systems, asset loads, later meshing and N-body (ADR 0011) |
 | Meshes | **fastgltf**, **meshoptimizer** | glTF import, index/vertex optimization, meshlets |
 | Textures | **stb_image**, **KTX-Software** (BasisU) | Load source images, ship compressed GPU textures |
 | Noise | **FastNoise2** | Voxel terrain, asteroids, planet surfaces |

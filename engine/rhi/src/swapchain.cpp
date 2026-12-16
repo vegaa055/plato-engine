@@ -21,8 +21,8 @@ namespace {
 /// the first swapchain exists and stays the same across rebuilds.
 Result<VkSurfaceFormatKHR> choose_surface_format(const Device& device) {
     u32 count = 0;
-    if (const VkResult r = vkGetPhysicalDeviceSurfaceFormatsKHR(
-            device.physical_device(), device.surface(), &count, nullptr);
+    if (const VkResult r = vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical_device(),
+                                                                device.surface(), &count, nullptr);
         r != VK_SUCCESS) {
         return vk_fail("vkGetPhysicalDeviceSurfaceFormatsKHR", r);
     }

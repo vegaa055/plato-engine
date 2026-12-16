@@ -627,8 +627,7 @@ Result<FrameStatus> Renderer::draw(const FrameView& view) {
     //    the first one when the window started minimized. The surface can still have no
     //    area (it lags the window), and then there is nothing to draw to yet.
     const VkExtent2D extent = r.swapchain->extent();
-    if (r.swapchain_stale || !r.swapchain->ready() ||
-        static_cast<u32>(pixels.x) != extent.width ||
+    if (r.swapchain_stale || !r.swapchain->ready() || static_cast<u32>(pixels.x) != extent.width ||
         static_cast<u32>(pixels.y) != extent.height) {
         PLATO_PROFILE_ZONE("Rebuild swapchain");
         if (auto rebuilt = r.rebuild_swapchain(pixels); !rebuilt) {

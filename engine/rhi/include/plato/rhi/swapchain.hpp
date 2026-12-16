@@ -67,7 +67,8 @@ public:
     [[nodiscard]] Result<void> recreate(const SwapchainDesc& desc, DeletionQueue& deletions,
                                         u64 safe_after);
 
-    /// Get the next image to render into (only when ready()). `signal` is signalled when it is ready.
+    /// Get the next image to render into (only when ready()). `signal` is signalled when it is
+    /// ready.
     [[nodiscard]] Result<AcquiredImage> acquire(VkSemaphore signal);
     /// Queue image `index` for display once `wait` is signalled.
     [[nodiscard]] Result<SwapchainStatus> present(VkQueue queue, VkSemaphore wait, u32 index);

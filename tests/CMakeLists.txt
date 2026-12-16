@@ -9,6 +9,7 @@ add_executable(plato_core_tests
     core/test_file_watcher.cpp
     core/test_fixed_step.cpp
     core/test_id.cpp
+    core/test_jobs.cpp
     core/test_log.cpp
     core/test_math.cpp
     core/test_pool.cpp
@@ -111,7 +112,9 @@ add_test(NAME plato_assets_tests COMMAND plato_assets_tests)
 add_executable(plato_ecs_tests
     main.cpp
     ecs/test_commands.cpp
+    ecs/test_events.cpp
     ecs/test_hierarchy.cpp
+    ecs/test_parallel.cpp
     ecs/test_transform.cpp
     ecs/test_world_file.cpp
 )

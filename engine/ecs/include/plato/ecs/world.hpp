@@ -10,13 +10,14 @@
 //   for (auto [entity, transform, velocity] :
 //        world.registry().view<ecs::Transform, Velocity>().each()) { ... }
 //
-// World-wide state that is not per entity (input, a frame's render list, command
+// World-wide state that is not per entity (input, a frame's render list, event
 // queues) lives in the registry's context, one value per type:
 //
-//   world.resources().emplace<ShipCommands>();
-//   world.resources().get<ShipCommands>().pending.push_back(...);
+//   world.resources().emplace<RenderList>();
+//   world.resources().get<RenderList>().instances.clear();
 //
-// Structural changes during iteration go through world.commands() (commands.hpp).
+// Structural changes during iteration go through commands (commands.hpp): a system's
+// own, context.commands(), or world.commands() for code outside systems.
 //
 // What World adds to the bare registry:
 //   - destroy() removes an entity together with its children (hierarchy.hpp);
@@ -48,9 +49,13 @@ public:
     World(World&&) noexcept = default;
     World& operator=(World&&) noexcept = default;
 
-    [[nodiscard]] Entity create() { return registry_.create(); }
+    /// Not during a parallel stage (schedule.hpp): queue it with commands instead.
+    [[nodiscard]] Entity create() {
+        check_not_parallel("World::create");
+        return registry_.create();
+    }
     /// Destroys the entity and all its descendants, children before parents. Does nothing
-    /// for an entity that is not alive.
+    /// for an entity that is not alive. Not during a parallel stage.
     void destroy(Entity entity);
     /// Destroys every entity; resources stay.
     void clear();
@@ -62,8 +67,13 @@ public:
     [[nodiscard]] Registry& registry() noexcept { return registry_; }
     [[nodiscard]] const Registry& registry() const noexcept { return registry_; }
 
-    /// Changes queued for after the running system (commands.hpp).
+    /// Changes queued for after the running system (commands.hpp): for code outside
+    /// systems. Systems use context.commands(). Not during a parallel stage.
     [[nodiscard]] Commands& commands();
+
+    /// Set by the schedule while systems run on several threads.
+    void set_parallel(bool parallel) noexcept { parallel_ = parallel; }
+    [[nodiscard]] bool parallel() const noexcept { return parallel_; }
 
     /// World-wide state, one value per type (the registry's context).
     [[nodiscard]] auto& resources() noexcept { return registry_.ctx(); }
@@ -71,8 +81,10 @@ public:
 
 private:
     void connect_signals();
+    void check_not_parallel(const char* what) const;
 
     Registry registry_;
+    bool parallel_ = false;
 };
 
 } // namespace plato::ecs

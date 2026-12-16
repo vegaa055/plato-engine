@@ -24,14 +24,14 @@ struct TagCount {
     usize seen = 0;
 };
 
-void tag_and_cull(World& world, const SystemContext&) {
+void tag_and_cull(World& world, const SystemContext& context) {
     // Adding a component to, and destroying, the entities being iterated: only safe
     // because both wait until the system is done.
     for (auto [entity, health] : world.registry().view<Health>().each()) {
         if (health.value <= 0) {
-            world.commands().destroy(entity);
+            context.commands().destroy(entity);
         } else {
-            world.commands().emplace<Tagged>(entity);
+            context.commands().emplace<Tagged>(entity);
         }
     }
 }

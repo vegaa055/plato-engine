@@ -15,6 +15,10 @@ identically and hot-reloads.
 ## Decisions
 
 1. **A command buffer, applied after every system.**
+   - *Amended 2026-12-16 (ADR 0011):* each system now has its own queue,
+     `context.commands()`, applied in system order when its stage ends. A system with no
+     declared access is a stage of its own, so for it the behaviour below is unchanged.
+     `world.commands()` remains for code outside systems.
    - `world.commands()` (a `Commands`, kept in the world's resources) queues destroy,
      emplace, remove, set_parent, and any `void(World&)` with `push`.
    - The schedule applies the queue after each system, not at the end of the phase. So the

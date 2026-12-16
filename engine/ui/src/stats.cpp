@@ -240,12 +240,14 @@ void world_section(const ecs::World& world, ecs::Schedule& schedule) {
     if (!ImGui::CollapsingHeader("World", ImGuiTreeNodeFlags_DefaultOpen)) {
         return;
     }
-    ImGui::Text("%zu entities, %zu systems", world.size(), schedule.size());
+    ImGui::Text("%zu entities, %zu systems (%s)", world.size(), schedule.size(),
+                schedule.jobs() != nullptr ? "stages run in parallel" : "one at a time");
     constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
-    if (!ImGui::BeginTable("systems", 2, flags)) {
+    if (!ImGui::BeginTable("systems", 3, flags)) {
         return;
     }
     ImGui::TableSetupColumn("system", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("stage", ImGuiTableColumnFlags_WidthFixed);
     ImGui::TableSetupColumn("ms", ImGuiTableColumnFlags_WidthFixed);
     for (usize p = 0; p < ecs::phase_count; ++p) {
         const auto phase = static_cast<ecs::Phase>(p);
@@ -255,12 +257,18 @@ void world_section(const ecs::World& world, ecs::Schedule& schedule) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::TextDisabled("%s", std::string(ecs::to_string(phase)).c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("%u", schedule.stage_count(phase)); // stages in the phase
         for (const ecs::SystemInfo& system : schedule.systems(phase)) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             bool enabled = system.enabled;
             if (ImGui::Checkbox(system.name.c_str(), &enabled)) {
                 schedule.set_enabled(system.name, enabled); // flips a flag; the list stays
+            }
+            ImGui::TableNextColumn();
+            if (system.enabled) {
+                ImGui::Text("%u%s", system.stage + 1, system.access.declared() ? "" : " alone");
             }
             ImGui::TableNextColumn();
             ImGui::Text("%.3f", system.average_ms);

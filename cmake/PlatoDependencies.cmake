@@ -136,6 +136,21 @@ FetchContent_Declare(EnTT
 )
 FetchContent_MakeAvailable(EnTT)
 
+# --- enkiTS: job system ------------------------------------------------------
+# Work-stealing task scheduler: one .cpp, built static. Only plato::core sees it
+# (core/jobs.hpp hides it behind plato::JobSystem). See ADR 0011.
+set(ENKITS_BUILD_C_INTERFACE OFF CACHE BOOL "" FORCE)
+set(ENKITS_BUILD_EXAMPLES    OFF CACHE BOOL "" FORCE)
+set(ENKITS_BUILD_SHARED      OFF CACHE BOOL "" FORCE)
+set(ENKITS_INSTALL           OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(enkiTS
+    GIT_REPOSITORY https://github.com/dougbinks/enkiTS.git
+    GIT_TAG        v1.12
+    GIT_SHALLOW    TRUE
+    SYSTEM
+)
+FetchContent_MakeAvailable(enkiTS)
+
 # --- Dear ImGui: debug UI and tools -----------------------------------------
 # The docking branch. ImGui ships no CMake build, so the target is defined here,
 # with the SDL3 and Vulkan backends compiled in. Always built from source: the

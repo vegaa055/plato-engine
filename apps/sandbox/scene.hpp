@@ -17,18 +17,20 @@
 //     spins too and carries a tiny satellite of its own (a third level);
 //   - a field of static rocks, and a 2 km box 20 km away.
 //
-// Systems, by phase:
+// Systems, by phase (in brackets: the stages that run at once with a job system):
 //   Input    Ship controls | Scripted thrust (headless)
-//   Sim      Store previous transforms, Ship tuning, Ship commands, Ship thrust,
-//            Integrate velocity, Spin, Expire
+//   Sim      [Store previous transforms, Ship tuning] [Ship commands]
+//            [Exhaust, Ship thrust] [Integrate velocity] [Spin, Expire]
 //   PostSim  Update world transforms
 //   Extract  Collect meshes
 //   Render   Draw
 //
-// Systems talk only through components and world resources: ShipControls and
-// ShipCommands (input -> simulation), RenderList (extract -> draw), DrawRequest (what
-// the app wants drawn this frame, and the renderer to draw it with). Structural changes
-// (a ship's derived components, puffs coming and going) go through world.commands().
+// Systems talk only through components, world resources and events: ShipControls and
+// ShipCommand events (input -> simulation), Boosted events (Ship commands -> Exhaust),
+// RenderList (extract -> draw), DrawRequest (what the app wants drawn this frame, and
+// the renderer to draw it with). Structural changes (a ship's derived components, puffs
+// coming and going) go through each system's context.commands(). Every system declares
+// what it reads and writes (add_scene_systems), which is what lets stages run at once.
 #pragma once
 
 #include <plato/assets/asset_ref.hpp>
@@ -125,11 +127,16 @@ struct ShipControls {
 
 // --- Resources -----------------------------------------------------------------------
 
+// --- Events (tick events: read by the simulation) -------------------------------------
+
+/// One-off commands from input (or the stats panel), read by the next tick.
 enum class ShipCommand : u8 { Boost, Reset };
 
-/// One-off commands from input, consumed exactly once by the next tick.
-struct ShipCommands {
-    std::vector<ShipCommand> pending;
+/// A ship boosted: where it was, how fast it was moving before, and which way it went.
+struct Boosted {
+    dvec3 position{0.0};
+    dvec3 velocity{0.0};
+    dvec3 direction{0.0};
 };
 
 /// Set by the app before the Input phase: while the mouse flies the camera, the keys

@@ -27,6 +27,10 @@
 //   sandbox --world FILE           start from a world file (a save) instead of the
 //                                  asset sandbox.scene
 //   sandbox --save-world FILE      save the world to FILE on the way out
+//   sandbox --no-parallel          run every system on the main thread (the results
+//                                  are the same: a check of the parallel schedule)
+//   sandbox --threads N            N worker threads (default: one per hardware thread,
+//                                  less one)
 //
 // Rendering options (windowed):
 //   --gpu N | --gpu NAME | --gpu integrated   choose a GPU (default: the fastest)
@@ -56,6 +60,7 @@
 
 #include <plato/assets/asset_registry.hpp>
 #include <plato/core/file.hpp>
+#include <plato/core/jobs.hpp>
 #include <plato/core/log.hpp>
 #include <plato/core/math.hpp>
 #include <plato/core/units.hpp>
@@ -119,6 +124,8 @@ struct Options {
     std::string gpu;
     std::string world;      ///< a world file to start from, instead of sandbox.scene
     std::string save_world; ///< where to save the world at exit
+    bool parallel = true;   ///< run non-conflicting systems at once
+    u32 threads = 0;        ///< worker threads; 0: the hardware's, less one
 };
 
 std::optional<u64> parse_count(std::string_view text) {
@@ -157,6 +164,15 @@ Options parse_options(std::span<char*> args) {
             options.hot_reload = false;
         } else if (arg == "--no-ui") {
             options.ui = false;
+        } else if (arg == "--no-parallel") {
+            options.parallel = false;
+        } else if (arg == "--threads" && has_value) {
+            const std::string_view text(args[++i]);
+            if (const auto count = parse_count(text); count && *count <= 256) {
+                options.threads = static_cast<u32>(*count);
+            } else {
+                PLATO_LOG_WARN("Ignoring invalid --threads value '{}' (1-256)", text);
+            }
         } else if (arg == "--frames-in-flight" && has_value) {
             const std::string_view text(args[++i]);
             if (const auto count = parse_count(text); count && *count <= 4) {
@@ -298,7 +314,7 @@ public:
     SandboxApp(Window* window, render::Renderer* renderer, ui::DebugUi* debug_ui,
                const reflect::TypeRegistry* types, ecs::World world, ecs::Entity ship,
                assets::AssetHandle<ecs::WorldDef> scene, bool scripted,
-               std::optional<ResizeStress> stress)
+               std::optional<ResizeStress> stress, JobSystem* parallel_jobs)
         : window_(window)
         , renderer_(renderer)
         , ui_(debug_ui)
@@ -313,6 +329,7 @@ public:
         camera_.position = dvec3(0.0, 2.0, 20.0);
         controller_.look_at(camera_, dvec3(0.0, -1.0, 0.0));
         add_scene_systems(schedule_, scripted, renderer != nullptr);
+        schedule_.set_jobs(parallel_jobs);
     }
 
     void update(const Frame& frame) override {
@@ -568,7 +585,7 @@ private:
             ImGui::Text("ship  (%+.2f, %+.2f) m  (%+.2f, %+.2f) m/s", ship.x, ship.y, velocity.x,
                         velocity.y);
             if (ImGui::Button("reset ship (R)")) {
-                world_.resources().get<ShipCommands>().pending.push_back(ShipCommand::Reset);
+                ecs::send_event(world_, ShipCommand::Reset);
             }
             ImGui::Text("world: %zu entities", world_.size());
             ImGui::SameLine();
@@ -717,9 +734,14 @@ int main(int argc, char** argv) {
         PLATO_LOG_FATAL("Could not register types: {}", registered.error());
         return EXIT_FAILURE;
     }
+    // Outlives everything that runs work on it: the asset registry and the schedule.
+    JobSystem jobs({.worker_threads = options.threads});
+    PLATO_LOG_INFO("Jobs: {} threads; systems run {}", jobs.thread_count(),
+                   options.parallel ? "in parallel where they can" : "one at a time");
     const bool watch_assets = options.hot_reload && !options.headless;
     auto asset_registry = assets::AssetRegistry::create(
         {.types = &types,
+         .jobs = &jobs,
          .root = assets::find_asset_root(executable_directory(), watch_assets),
          .hot_reload = watch_assets});
     if (!asset_registry) {
@@ -848,7 +870,8 @@ int main(int argc, char** argv) {
                    debug_ui ? &*debug_ui : nullptr, &types, std::move(world), *ship,
                    std::move(scene_asset), options.headless,
                    options.resize_stress && window ? std::optional<ResizeStress>(ResizeStress{})
-                                                   : std::nullopt);
+                                                   : std::nullopt,
+                   options.parallel ? &jobs : nullptr);
 
     const RunSummary summary = loop.run(app);
     PLATO_LOG_INFO("Ran {} frames and {} ticks: {:.2f} simulated s in {:.3f} real s",

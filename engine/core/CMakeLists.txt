@@ -1,5 +1,6 @@
-# plato::core: the bottom layer. Depends on the standard library and GLM only (and,
-# when PLATO_ENABLE_TRACY is on, the Tracy client behind core/profile.hpp).
+# plato::core: the bottom layer. Depends on the standard library and GLM, and privately
+# on enkiTS behind core/jobs.hpp (and, when PLATO_ENABLE_TRACY is on, the Tracy client
+# behind core/profile.hpp).
 
 add_library(plato_core
     src/assert.cpp
@@ -7,6 +8,7 @@ add_library(plato_core
     src/file_watcher.cpp
     src/fixed_step.cpp
     src/id.cpp
+    src/jobs.cpp
     src/log.cpp
     src/memory/arena.cpp
     src/memory/pool.cpp
@@ -24,7 +26,7 @@ target_include_directories(plato_core
         ${CMAKE_CURRENT_BINARY_DIR}/generated/include
 )
 
-target_link_libraries(plato_core PUBLIC glm::glm)
+target_link_libraries(plato_core PUBLIC glm::glm PRIVATE enkiTS)
 
 # GLM settings must be identical in every translation unit, so they are
 # PUBLIC and travel with plato::core to everything that links it.

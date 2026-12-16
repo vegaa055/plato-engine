@@ -13,7 +13,7 @@
 // Code asks for assets by ID, never by path, so files can move freely:
 //
 //   assets::AssetRegistry registry = assets::AssetRegistry::create(
-//       {.types = &types, .root = assets_dir, .hot_reload = true}).value();
+//       {.types = &types, .jobs = &jobs, .root = assets_dir, .hot_reload = true}).value();
 //   auto ship = registry.load<ShipDef>("sandbox.ship"_id);     // Loading
 //   ...each frame, on the main thread:
 //   registry.update();                                         // Ready, reloads applied
@@ -22,14 +22,17 @@
 // Problems (a file without "$id", two files with one ID) are logged and kept in
 // issues(); the other assets stay usable.
 //
-// Loads run on worker threads; update() publishes their results, so handles change
-// only there. load_now() loads on the calling thread instead, for start-up and tools.
-// The registry and the handles it makes belong to one thread (the main one); handles
-// may be read elsewhere between updates. The TypeRegistry must outlive the registry.
+// Loads run as low-priority jobs on the job system (core/jobs.hpp); update() publishes
+// their results, so handles change only there. load_now() loads on the calling thread
+// instead, for start-up and tools. The registry and the handles it makes belong to the
+// thread that made the job system (the main one); handles may be read elsewhere between
+// updates, by systems running in parallel among them. The TypeRegistry and the
+// JobSystem must outlive the registry, whose destruction waits for its loads.
 #pragma once
 
 #include <plato/assets/asset_handle.hpp>
 #include <plato/core/id.hpp>
+#include <plato/core/jobs.hpp>
 #include <plato/core/result.hpp>
 
 #include <filesystem>
@@ -46,8 +49,8 @@ namespace plato::assets {
 
 struct AssetRegistryDesc {
     const reflect::TypeRegistry* types = nullptr;
+    JobSystem* jobs = nullptr;  ///< runs the background loads
     std::filesystem::path root; ///< searched recursively for *.json definitions
-    u32 worker_threads = 1;     ///< threads loading in the background (at least 1)
     bool hot_reload = false;    ///< watch the root; reload assets whose files change
     f64 poll_interval_seconds = 0.25;
 };

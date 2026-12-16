@@ -2,18 +2,16 @@
 #include <plato/core/file.hpp>
 #include <plato/core/file_watcher.hpp>
 #include <plato/core/log.hpp>
+#include <plato/core/profile.hpp>
 #include <plato/core/time.hpp>
 #include <plato/reflect/json.hpp>
 #include <plato/reflect/registry.hpp>
 
 #include <algorithm>
-#include <condition_variable>
-#include <deque>
+#include <atomic>
 #include <format>
 #include <map>
 #include <mutex>
-#include <stop_token>
-#include <thread>
 #include <unordered_map>
 
 namespace plato::assets {
@@ -56,7 +54,7 @@ Result<Header> read_header(std::string_view text) {
     return Header{.name = id->second, .type = std::move(header->type.name)};
 }
 
-/// A load for a worker: everything it needs, copied, so it never touches a Slot.
+/// A load for a job: everything it needs, copied, so it never touches a Slot.
 struct Job {
     u64 request = 0;
     AssetId id;
@@ -159,22 +157,27 @@ struct AssetRegistry::Impl {
     u64 reloads = 0;
     u64 failures = 0;
 
-    // Shared with the workers, under `mutex`.
+    JobSystem* job_system = nullptr;
+    std::vector<JobHandle> in_flight; ///< loads not yet known to have finished
+    /// Shared with the loads: finished ones, under `mutex`.
     std::mutex mutex;
-    std::condition_variable_any wake; ///< a job was queued
-    std::condition_variable_any idle; ///< a job finished
-    std::deque<Job> jobs;
     std::vector<Done> done;
-    usize busy = 0;
-    /// Last, so the threads stop (and join) before anything they use is destroyed.
-    std::vector<std::jthread> workers;
+    /// Set when the registry goes: loads not started yet then do nothing.
+    std::atomic<bool> stopping = false;
 
     Impl() = default;
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
     ~Impl() {
-        const std::scoped_lock lock(mutex);
-        jobs.clear(); // the workers then stop as soon as their current load ends
+        stopping = true;
+        wait_all(); // nothing a load uses may go before it has finished
+    }
+
+    void wait_all() {
+        for (const JobHandle& load : in_flight) {
+            job_system->wait(load);
+        }
+        in_flight.clear();
     }
 
     [[nodiscard]] std::string display(const fs::path& path) const {
@@ -228,33 +231,18 @@ struct AssetRegistry::Impl {
 
     void submit(detail::Slot& slot) {
         slot.request = next_request++;
-        {
-            const std::scoped_lock lock(mutex);
-            jobs.push_back(make_job(slot));
-        }
-        wake.notify_one();
-    }
-
-    void work(const std::stop_token& stop) {
-        while (true) {
-            Job job;
-            {
-                std::unique_lock lock(mutex);
-                if (!wake.wait(lock, stop, [this] { return !jobs.empty(); })) {
-                    return; // stopping
+        std::erase_if(in_flight, [](const JobHandle& load) { return load.done(); });
+        in_flight.push_back(job_system->submit(
+            [this, job = make_job(slot)] {
+                if (stopping) {
+                    return;
                 }
-                job = std::move(jobs.front());
-                jobs.pop_front();
-                ++busy;
-            }
-            auto data = run(job);
-            {
+                PLATO_PROFILE_ZONE("Load asset");
+                auto data = run(job);
                 const std::scoped_lock lock(mutex);
                 done.push_back(Done{.request = job.request, .id = job.id, .data = std::move(data)});
-                --busy;
-            }
-            idle.notify_all();
-        }
+            },
+            JobPriority::Low));
     }
 
     /// Puts a finished load into its slot. Returns what happened.
@@ -347,8 +335,9 @@ AssetRegistry::AssetRegistry(AssetRegistry&&) noexcept = default;
 AssetRegistry& AssetRegistry::operator=(AssetRegistry&&) noexcept = default;
 
 Result<AssetRegistry> AssetRegistry::create(const AssetRegistryDesc& desc) {
-    if (desc.types == nullptr) {
-        return fail(ErrorCode::InvalidArgument, "AssetRegistry needs a TypeRegistry");
+    if (desc.types == nullptr || desc.jobs == nullptr) {
+        return fail(ErrorCode::InvalidArgument,
+                    "AssetRegistry needs a TypeRegistry and a JobSystem");
     }
     std::error_code error;
     if (!fs::is_directory(desc.root, error)) {
@@ -356,6 +345,7 @@ Result<AssetRegistry> AssetRegistry::create(const AssetRegistryDesc& desc) {
     }
     auto impl = std::make_unique<Impl>();
     impl->types = desc.types;
+    impl->job_system = desc.jobs;
     impl->root = fs::absolute(desc.root, error).lexically_normal();
     impl->hot_reload = desc.hot_reload;
     impl->poll_interval = desc.poll_interval_seconds;
@@ -374,10 +364,6 @@ Result<AssetRegistry> AssetRegistry::create(const AssetRegistryDesc& desc) {
     }
     if (impl->hot_reload) {
         impl->watcher.watch_directory(impl->root, ".json");
-    }
-    for (u32 i = 0; i < std::max(desc.worker_threads, 1U); ++i) {
-        impl->workers.emplace_back(
-            [state = impl.get()](const std::stop_token& stop) { state->work(stop); });
     }
     PLATO_LOG_INFO("Assets: {} indexed under {}{}", impl->entries.size(), impl->root.string(),
                    impl->hot_reload ? " (hot reload on)" : "");
@@ -498,9 +484,7 @@ usize AssetRegistry::check_files() {
 }
 
 void AssetRegistry::wait_idle() {
-    Impl& state = *impl_;
-    std::unique_lock lock(state.mutex);
-    state.idle.wait(lock, [&state] { return state.jobs.empty() && state.busy == 0; });
+    impl_->wait_all();
 }
 
 AssetStats AssetRegistry::stats() const {

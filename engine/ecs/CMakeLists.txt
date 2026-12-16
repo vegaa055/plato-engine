@@ -4,6 +4,7 @@
 
 add_library(plato_ecs
     src/commands.cpp
+    src/events.cpp
     src/hierarchy.cpp
     src/schedule.cpp
     src/transform.cpp

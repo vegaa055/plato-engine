@@ -59,6 +59,9 @@ on disk"; this is the part of that for definitions.
    - The roadmap said "async load via the job system", but the job system comes in 2.5.
    - Meanwhile the registry has a small pool (`std::jthread`, default 1 thread). A worker
      gets a copy of everything a load needs, never the slot itself.
+   - *Amended 2026-12-16 (ADR 0011):* the pool is gone. Loads are low-priority jobs on the
+     app's `JobSystem` (`AssetRegistryDesc::jobs`), and destroying the registry waits for
+     them. The rest of this decision stands.
    - Results wait in a queue until `update()` publishes them on the owning thread. Handles
      therefore change only between frames, and readers need no locks.
    - A newer request supersedes an older one: each load carries a serial number, and a

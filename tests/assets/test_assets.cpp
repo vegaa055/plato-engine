@@ -3,6 +3,7 @@
 #include <plato/assets/asset_registry.hpp>
 #include <plato/core/file.hpp>
 #include <plato/core/file_watcher.hpp>
+#include <plato/core/jobs.hpp>
 #include <plato/reflect/registry.hpp>
 
 #include <doctest/doctest.h>
@@ -94,11 +95,17 @@ private:
     fs::path path_;
 };
 
+/// Shared by the tests' registries (made, like them, on the main thread).
+JobSystem& shared_jobs() {
+    static JobSystem jobs({.worker_threads = 1});
+    return jobs;
+}
+
 AssetRegistry make_registry(const reflect::TypeRegistry& types, const TempDir& dir,
-                            bool hot_reload = false, u32 threads = 1) {
+                            bool hot_reload = false, JobSystem* jobs = nullptr) {
     auto registry = AssetRegistry::create({.types = &types,
+                                           .jobs = jobs != nullptr ? jobs : &shared_jobs(),
                                            .root = dir.path(),
-                                           .worker_threads = threads,
                                            .hot_reload = hot_reload,
                                            .poll_interval_seconds = 1e9}); // tests poll
     REQUIRE(registry);
@@ -414,7 +421,8 @@ TEST_CASE("many loads on several threads") {
         dir.write(std::format("engines/e{}.def.json", i),
                   engine_file(std::format("engine.e{}", i), static_cast<f64>(i)));
     }
-    AssetRegistry registry = make_registry(types, dir, false, 4);
+    JobSystem jobs({.worker_threads = 4});
+    AssetRegistry registry = make_registry(types, dir, false, &jobs);
     std::vector<AssetHandle<EngineDef>> handles;
     for (int i = 0; i < count; ++i) {
         auto handle = registry.load<EngineDef>(std::format("engine.e{}", i));
@@ -441,6 +449,27 @@ TEST_CASE("many loads on several threads") {
     CHECK(registry.stats().live == 0);
 }
 
+TEST_CASE("Destroying the registry waits for its loads") {
+    const reflect::TypeRegistry types = make_types();
+    const TempDir dir;
+    for (int i = 0; i < 32; ++i) {
+        dir.write(std::format("engines/e{}.def.json", i),
+                  engine_file(std::format("engine.e{}", i), static_cast<f64>(i)));
+    }
+    JobSystem jobs({.worker_threads = 2});
+    {
+        AssetRegistry registry = make_registry(types, dir, false, &jobs);
+        for (int i = 0; i < 32; ++i) {
+            static_cast<void>(registry.load<EngineDef>(std::format("engine.e{}", i)));
+        }
+    } // loads still queued or running: they finish (or skip) before the registry goes
+    jobs.wait_all();
+    AssetRegistry again = make_registry(types, dir, false, &jobs);
+    auto handle = again.load_now<EngineDef>("engine.e7");
+    REQUIRE(handle);
+    CHECK((*handle)->thrust == 7.0);
+}
+
 TEST_CASE("find_asset_root prefers the sources only when asked and present") {
     const TempDir bin;
     const TempDir sources;
@@ -452,11 +481,17 @@ TEST_CASE("find_asset_root prefers the sources only when asked and present") {
     CHECK(find_asset_root(bin.path(), true) == bin.path() / "assets");
 }
 
-TEST_CASE("create() refuses a missing folder or no types") {
+TEST_CASE("create() refuses a missing folder, no types or no job system") {
     const reflect::TypeRegistry types = make_types();
     const TempDir dir;
-    CHECK(AssetRegistry::create({.types = &types, .root = dir.path() / "missing"}).error().code ==
-          ErrorCode::NotFound);
-    CHECK(AssetRegistry::create({.types = nullptr, .root = dir.path()}).error().code ==
-          ErrorCode::InvalidArgument);
+    JobSystem& jobs = shared_jobs();
+    CHECK(AssetRegistry::create({.types = &types, .jobs = &jobs, .root = dir.path() / "missing"})
+              .error()
+              .code == ErrorCode::NotFound);
+    CHECK(
+        AssetRegistry::create({.types = nullptr, .jobs = &jobs, .root = dir.path()}).error().code ==
+        ErrorCode::InvalidArgument);
+    CHECK(AssetRegistry::create({.types = &types, .jobs = nullptr, .root = dir.path()})
+              .error()
+              .code == ErrorCode::InvalidArgument);
 }

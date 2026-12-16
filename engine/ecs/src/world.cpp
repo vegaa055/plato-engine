@@ -1,3 +1,4 @@
+#include <plato/core/assert.hpp>
 #include <plato/ecs/commands.hpp>
 #include <plato/ecs/hierarchy.hpp>
 #include <plato/ecs/transform.hpp>
@@ -57,7 +58,12 @@ World::World() {
 }
 
 Commands& World::commands() {
+    check_not_parallel("World::commands");
     return registry_.ctx().get<Commands>();
+}
+
+void World::check_not_parallel([[maybe_unused]] const char* what) const {
+    PLATO_ASSERT(!parallel_, "{} during a parallel stage: queue it with context.commands()", what);
 }
 
 World::~World() = default;
@@ -69,6 +75,7 @@ void World::connect_signals() {
 }
 
 void World::destroy(Entity entity) {
+    check_not_parallel("World::destroy");
     if (!registry_.valid(entity)) {
         return;
     }

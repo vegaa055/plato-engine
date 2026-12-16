@@ -2,16 +2,18 @@
 //
 // Adding or removing components of a type a view is iterating, or destroying entities
 // other than the current one, is unsafe in the middle of a loop over them. Systems queue
-// such changes instead, and the schedule applies them after each system:
+// such changes instead, each in its own queue, and the schedule applies the queues in
+// system order when the system's stage ends (schedule.hpp):
 //
 //   for (auto [entity, life] : world.registry().view<Lifetime>().each()) {
 //       if ((life.seconds -= context.dt) <= 0.0) {
-//           world.commands().destroy(entity);
+//           context.commands().destroy(entity);
 //       }
 //   }
 //
-// Creating an entity is safe at any time (world.create()), so it is not deferred: a new
-// entity simply has no components, so no view sees it, until its commands are applied.
+// Code outside systems uses world.commands(), applied after every stage too. Creating
+// an entity (world.create()) is safe in a system that runs alone, but not while systems
+// run in parallel: queue it, with push(), there.
 //
 // Commands run in the order they were queued. A command for an entity destroyed in the
 // meantime does nothing. push() queues any function of the world, for changes the

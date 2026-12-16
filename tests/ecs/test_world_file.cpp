@@ -1,6 +1,7 @@
 // World files and prefabs: spawning, all-or-nothing failure, schema migration, saving,
 // round trips, and a simulation that carries on identically after a save and a load.
 #include <plato/core/file.hpp>
+#include <plato/core/jobs.hpp>
 #include <plato/ecs/commands.hpp>
 #include <plato/ecs/hierarchy.hpp>
 #include <plato/ecs/schedule.hpp>
@@ -168,11 +169,14 @@ void spin(World& world, const SystemContext& context) {
     }
 }
 
-Schedule make_schedule() {
+/// With a job system, "Store previous transforms" and "Integrate" share a stage.
+Schedule make_schedule(JobSystem* jobs = nullptr) {
     Schedule schedule;
+    schedule.set_jobs(jobs);
     add_transform_systems(schedule);
-    REQUIRE(schedule.add(Phase::Sim, "Integrate", integrate));
-    REQUIRE(schedule.add(Phase::Sim, "Spin", spin));
+    REQUIRE(
+        schedule.add(Phase::Sim, "Integrate", integrate, Access().write<Velocity, Transform>()));
+    REQUIRE(schedule.add(Phase::Sim, "Spin", spin, Access().read<Spin>().write<Transform>()));
     return schedule;
 }
 
@@ -303,7 +307,9 @@ TEST_CASE("Prefabs: instances, overrides, nesting and loops") {
       "$type": "plato.Prefab@1", "$id": "test.loop",
       "root": { "children": [ { "prefab": "test.loop" } ] }
     })json");
-    auto assets = assets::AssetRegistry::create({.types = &fixture.types, .root = dir.path()});
+    JobSystem jobs({.worker_threads = 1});
+    auto assets =
+        assets::AssetRegistry::create({.types = &fixture.types, .jobs = &jobs, .root = dir.path()});
     REQUIRE(assets);
     CHECK(assets->issues().empty());
     const SpawnContext context = fixture.context(&*assets);
@@ -391,4 +397,27 @@ TEST_CASE("A world saved mid-run carries on exactly as if it never stopped") {
 
     CHECK(fixture.save(after) == fixture.save(continuous)); // bit for bit: doubles round-trip
     CHECK(fixture.save(after) != midway);
+}
+
+TEST_CASE("Running systems in parallel changes nothing") {
+    const Fixture fixture;
+    constexpr std::string_view orbiters = R"json({"$type": "plato.World@1", "entities": [
+        { "components": { "plato.Transform": { "position": [3, 0, 0] },
+                          "test.Velocity": { "linear": [0, 0.7, 0.1] }, "test.Spin": { "rate": 1.3 } },
+          "children": [ { "components": { "plato.Transform": { "position": [0, 1, 0] },
+                                          "test.Velocity": { "linear": [0.2, 0, 0] } } } ] },
+        { "components": { "plato.Transform": { "position": [-1, 2, 0.5] },
+                          "test.Velocity": { "linear": [0.3, -0.1, 0] } } } ]})json";
+
+    Schedule sequential = make_schedule();
+    World alone = fixture.load(orbiters);
+    run_ticks(sequential, alone, 0, 300);
+
+    JobSystem jobs({.worker_threads = 3});
+    Schedule parallel = make_schedule(&jobs);
+    CHECK(parallel.stage_count(Phase::Sim) == 2);
+    World together = fixture.load(orbiters);
+    run_ticks(parallel, together, 0, 300);
+
+    CHECK(fixture.save(together) == fixture.save(alone));
 }

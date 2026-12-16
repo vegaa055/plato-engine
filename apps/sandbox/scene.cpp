@@ -2,6 +2,7 @@
 
 #include <plato/core/log.hpp>
 #include <plato/ecs/commands.hpp>
+#include <plato/ecs/events.hpp>
 #include <plato/ecs/hierarchy.hpp>
 #include <plato/ecs/types.hpp>
 #include <plato/reflect/registry.hpp>
@@ -16,14 +17,13 @@ namespace {
 
 void ship_controls(ecs::World& world, const ecs::SystemContext&) {
     const ActionMap& actions = world.resources().get<ActionMap>();
-    auto& commands = world.resources().get<ShipCommands>().pending;
-    // Edges become commands; held input is sampled, so every tick this frame reads the
-    // same value.
+    // Edges become commands, read once by the next tick; held input is sampled, so
+    // every tick this frame reads the same value.
     if (actions.pressed(boost_action)) {
-        commands.push_back(ShipCommand::Boost);
+        ecs::send_event(world, ShipCommand::Boost);
     }
     if (actions.pressed(reset_action)) {
-        commands.push_back(ShipCommand::Reset);
+        ecs::send_event(world, ShipCommand::Reset);
     }
     dvec3 thrust(static_cast<f64>(actions.value(thrust_x_action)),
                  static_cast<f64>(actions.value(thrust_y_action)), 0.0);
@@ -49,7 +49,7 @@ void scripted_thrust(ecs::World& world, const ecs::SystemContext&) {
 /// Copies a ship's definition into its Ship when the definition is new: first loaded
 /// (the ship gets Ship and ShipControls, its start where it stands now) or reloaded
 /// (the ship keeps its start, position and velocity).
-void ship_tuning(ecs::World& world, const ecs::SystemContext&) {
+void ship_tuning(ecs::World& world, const ecs::SystemContext& context) {
     ecs::Registry& registry = world.registry();
     for (auto [entity, tuning] : registry.view<ShipTuning>().each()) {
         const bool reloaded = tuning.def.seen != 0;
@@ -62,13 +62,13 @@ void ship_tuning(ecs::World& world, const ecs::SystemContext&) {
             ship->max_thrust = def.max_thrust;
             ship->boost_delta_v = def.boost_delta_v;
         } else {
-            // Adding components to entities being iterated waits for the system's end.
+            // Adding components to entities being iterated waits for the stage's end.
             const auto* placed = registry.try_get<ecs::Transform>(entity);
-            world.commands().emplace(entity, Ship{.mass = def.mass,
-                                                  .max_thrust = def.max_thrust,
-                                                  .boost_delta_v = def.boost_delta_v,
-                                                  .start = placed ? *placed : ecs::Transform{}});
-            world.commands().emplace(entity, ShipControls{});
+            context.commands().emplace(entity, Ship{.mass = def.mass,
+                                                    .max_thrust = def.max_thrust,
+                                                    .boost_delta_v = def.boost_delta_v,
+                                                    .start = placed ? *placed : ecs::Transform{}});
+            context.commands().emplace(entity, ShipControls{});
         }
         if (reloaded) {
             PLATO_LOG_INFO("Ship tuning: {} version {}: {} kg, {} N ({} m/s^2), boost {} m/s",
@@ -79,8 +79,8 @@ void ship_tuning(ecs::World& world, const ecs::SystemContext&) {
 }
 
 /// Queues a puff of exhaust: the prefab sandbox.puff, placed and moving as given.
-void leave_puff(ecs::World& world, const dvec3& position, const dvec3& velocity) {
-    world.commands().push([position, velocity](ecs::World& w) {
+void leave_puff(const ecs::SystemContext& context, const dvec3& position, const dvec3& velocity) {
+    context.commands().push([position, velocity](ecs::World& w) {
         const SceneServices& services = w.resources().get<SceneServices>();
         if (!services.puff.ready()) {
             return;
@@ -98,9 +98,8 @@ void leave_puff(ecs::World& world, const dvec3& position, const dvec3& velocity)
     });
 }
 
-void ship_commands(ecs::World& world, const ecs::SystemContext&) {
-    auto& pending = world.resources().get<ShipCommands>().pending;
-    for (const ShipCommand command : pending) {
+void ship_commands(ecs::World& world, const ecs::SystemContext& context) {
+    for (const ShipCommand command : ecs::read_events<ShipCommand>(world, context)) {
         for (auto [entity, ship, controls, velocity] :
              world.registry().view<Ship, ShipControls, Velocity>().each()) {
             switch (command) {
@@ -108,11 +107,12 @@ void ship_commands(ecs::World& world, const ecs::SystemContext&) {
                 const dvec3 direction = glm::length(controls.thrust) > 0.0
                                             ? glm::normalize(controls.thrust)
                                             : dvec3(0.0, 1.0, 0.0);
-                // The exhaust keeps the ship's old velocity, less a little kick backwards.
-                const dvec3 behind =
-                    world.registry().get<ecs::WorldTransform>(entity).value.position -
-                    direction * 0.9;
-                leave_puff(world, behind, velocity.linear - direction * 2.0);
+                ecs::send_event(
+                    world,
+                    Boosted{.position =
+                                world.registry().get<ecs::WorldTransform>(entity).value.position,
+                            .velocity = velocity.linear,
+                            .direction = direction});
                 velocity.linear += direction * ship.boost_delta_v;
                 break;
             }
@@ -123,7 +123,15 @@ void ship_commands(ecs::World& world, const ecs::SystemContext&) {
             }
         }
     }
-    pending.clear();
+}
+
+/// A puff of exhaust behind each boost. It keeps the ship's old velocity, less a little
+/// kick backwards.
+void exhaust(ecs::World& world, const ecs::SystemContext& context) {
+    for (const Boosted& boost : ecs::read_events<Boosted>(world, context)) {
+        leave_puff(context, boost.position - boost.direction * 0.9,
+                   boost.velocity - boost.direction * 2.0);
+    }
 }
 
 void ship_thrust(ecs::World& world, const ecs::SystemContext& context) {
@@ -158,7 +166,7 @@ void expire(ecs::World& world, const ecs::SystemContext& context) {
     for (auto [entity, lifetime] : world.registry().view<Lifetime>().each()) {
         lifetime.seconds -= context.dt;
         if (lifetime.seconds <= 0.0) {
-            world.commands().destroy(entity);
+            context.commands().destroy(entity);
         }
     }
 }
@@ -268,7 +276,8 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services, Me
     world.resources().emplace<ActionMap>(std::move(actions));
     world.resources().emplace<SceneServices>(std::move(services));
     world.resources().emplace<MeshLibrary>(std::move(meshes));
-    world.resources().emplace<ShipCommands>();
+    ecs::add_events<ShipCommand>(world, ecs::EventCadence::Tick);
+    ecs::add_events<Boosted>(world, ecs::EventCadence::Tick);
     world.resources().emplace<InputFocus>();
     world.resources().emplace<RenderList>();
     world.resources().emplace<DrawRequest>();
@@ -303,7 +312,7 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
     }
 
     world.commands().clear();
-    world.resources().get<ShipCommands>().pending.clear();
+    ecs::clear_events(world); // commands and boosts were for the old ship
     world.clear();
     auto spawned = ecs::spawn_world(world, scene, context);
     if (!spawned) {
@@ -317,8 +326,9 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
         }
     }
     // Tune the ship now, so the first frame's input already has its controls to set.
-    ship_tuning(world, {});
-    world.commands().apply(world);
+    ecs::Commands tuned;
+    ship_tuning(world, {.command_queue = &tuned});
+    tuned.apply(world);
 
     const auto& meshes = world.resources().get<MeshLibrary>().meshes;
     if (!meshes.empty()) {
@@ -333,21 +343,40 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
 }
 
 void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
+    using ecs::Access;
+    using ecs::Phase;
     ecs::add_transform_systems(schedule);
     if (scripted) {
-        schedule.add(ecs::Phase::Input, "Scripted thrust", scripted_thrust);
+        schedule.add(Phase::Input, "Scripted thrust", scripted_thrust,
+                     Access().write<ShipControls>());
     } else {
-        schedule.add(ecs::Phase::Input, "Ship controls", ship_controls);
+        schedule.add(Phase::Input, "Ship controls", ship_controls,
+                     Access()
+                         .read_resource<ActionMap, InputFocus>()
+                         .send_events<ShipCommand>()
+                         .write<ShipControls>());
     }
-    schedule.add(ecs::Phase::Sim, "Ship tuning", ship_tuning);
-    schedule.add(ecs::Phase::Sim, "Ship commands", ship_commands);
-    schedule.add(ecs::Phase::Sim, "Ship thrust", ship_thrust);
-    schedule.add(ecs::Phase::Sim, "Integrate velocity", integrate_velocity);
-    schedule.add(ecs::Phase::Sim, "Spin", spin);
-    schedule.add(ecs::Phase::Sim, "Expire", expire);
+    // Ship tuning reads its asset through the handle: the asset registry is thread-safe.
+    schedule.add(Phase::Sim, "Ship tuning", ship_tuning,
+                 Access().write<ShipTuning, Ship>().read<ecs::Transform>());
+    schedule.add(Phase::Sim, "Ship commands", ship_commands,
+                 Access()
+                     .read_events<ShipCommand>()
+                     .send_events<Boosted>()
+                     .read<Ship, ShipControls, ecs::Hierarchy>()
+                     .write<Velocity, ecs::Transform, ecs::WorldTransform,
+                            ecs::PreviousWorldTransform>()); // teleport settles the ship
+    schedule.add(Phase::Sim, "Exhaust", exhaust, Access().read_events<Boosted>());
+    schedule.add(Phase::Sim, "Ship thrust", ship_thrust,
+                 Access().read<Ship, ShipControls>().write<Velocity>());
+    schedule.add(Phase::Sim, "Integrate velocity", integrate_velocity,
+                 Access().read<Velocity>().write<ecs::Transform>());
+    schedule.add(Phase::Sim, "Spin", spin, Access().read<Spin>().write<ecs::Transform>());
+    schedule.add(Phase::Sim, "Expire", expire, Access().write<Lifetime>());
     if (rendering) {
-        schedule.add(ecs::Phase::Extract, "Collect meshes", collect_meshes);
-        schedule.add(ecs::Phase::Render, "Draw", draw);
+        // The renderer is not thread-safe: these two run alone (no Access).
+        schedule.add(Phase::Extract, "Collect meshes", collect_meshes);
+        schedule.add(Phase::Render, "Draw", draw);
     }
 }
 
