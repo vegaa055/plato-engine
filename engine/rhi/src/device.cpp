@@ -464,6 +464,50 @@ void Device::set_debug_name(VkObjectType type, u64 handle, std::string_view name
     vkSetDebugUtilsObjectNameEXT(impl_->device.device, &info);
 }
 
+void Device::begin_label(VkCommandBuffer cmd, std::string_view name) const {
+    if (!impl_->debug_utils || vkCmdBeginDebugUtilsLabelEXT == nullptr) {
+        return;
+    }
+    const std::string terminated(name);
+    VkDebugUtilsLabelEXT label{};
+    label.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+    label.pLabelName = terminated.c_str();
+    vkCmdBeginDebugUtilsLabelEXT(cmd, &label);
+}
+
+void Device::end_label(VkCommandBuffer cmd) const {
+    if (!impl_->debug_utils || vkCmdEndDebugUtilsLabelEXT == nullptr) {
+        return;
+    }
+    vkCmdEndDebugUtilsLabelEXT(cmd);
+}
+
+void Device::set_frame_index(u32 frame) const noexcept {
+    vmaSetCurrentFrameIndex(impl_->allocator, frame);
+}
+
+std::vector<MemoryHeapStats> Device::memory_heaps() const {
+    const VkPhysicalDeviceMemoryProperties* properties = nullptr;
+    vmaGetMemoryProperties(impl_->allocator, &properties);
+    std::vector<VmaBudget> budgets(properties->memoryHeapCount);
+    vmaGetHeapBudgets(impl_->allocator, budgets.data());
+
+    std::vector<MemoryHeapStats> heaps;
+    heaps.reserve(properties->memoryHeapCount);
+    for (u32 i = 0; i < properties->memoryHeapCount; ++i) {
+        const VkMemoryHeap& heap = properties->memoryHeaps[i];
+        const VmaBudget& budget = budgets[i];
+        heaps.push_back({.size = heap.size,
+                         .budget = budget.budget,
+                         .usage = budget.usage,
+                         .allocated_bytes = budget.statistics.blockBytes,
+                         .used_bytes = budget.statistics.allocationBytes,
+                         .allocations = budget.statistics.allocationCount,
+                         .device_local = (heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0});
+    }
+    return heaps;
+}
+
 void Device::wait_idle() const noexcept {
     if (impl_ && impl_->device.device != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(impl_->device.device);

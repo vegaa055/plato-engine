@@ -5,7 +5,8 @@
 // big box 20 km away (reverse-Z keeps depth precise out there), and a tiny Newtonian
 // "ship" (no friction: it keeps drifting) steered by input actions. A free-fly camera
 // looks at it all over a procedural sky; the deep-space colour leans toward the ship's
-// direction of travel, and the numbers are in the window title.
+// direction of travel. A stats panel (Dear ImGui; F1 hides it) shows frame and GPU
+// times per pass, GPU memory, the renderer's counters, the simulation and the camera.
 // It demonstrates the main-loop pattern:
 //   - held inputs (thrust) are sampled once per frame into a controls value,
 //   - one-off presses (boost, reset) become commands the next tick consumes once,
@@ -32,10 +33,14 @@
 //                                            and toggle vsync on a schedule, to test
 //                                            swapchain rebuilds (use with --frames N)
 //   --no-hot-reload                          don't watch shader sources
+//   --no-ui                                  no debug UI
 //
 // Shader hot reload: while the sandbox runs, edit engine/render/shaders/*.slang and save;
 // the scene updates within a second. A compile error is logged and the previous
 // shader kept.
+//
+// Profiling: build with the relwithdebinfo preset (Tracy) and connect the Tracy
+// profiler; capture a frame in RenderDoc to see each pass as a labelled region.
 //
 // A windowed run exits with a failure code if the validation layer reported errors.
 
@@ -48,6 +53,8 @@
 #include <plato/platform/window.hpp>
 #include <plato/render/renderer.hpp>
 #include <plato/runtime/main_loop.hpp>
+#include <plato/ui/debug_ui.hpp>
+#include <plato/ui/stats.hpp>
 
 #include <algorithm>
 #include <array>
@@ -61,6 +68,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <imgui.h>
 
 namespace {
 
@@ -86,6 +95,7 @@ struct Options {
     u32 frames_in_flight = 2;
     bool resize_stress = false;
     bool hot_reload = true;
+    bool ui = true;
     std::string gpu;
 };
 
@@ -119,6 +129,8 @@ Options parse_options(std::span<char*> args) {
             options.resize_stress = true;
         } else if (arg == "--no-hot-reload") {
             options.hot_reload = false;
+        } else if (arg == "--no-ui") {
+            options.ui = false;
         } else if (arg == "--frames-in-flight" && has_value) {
             const std::string_view text(args[++i]);
             if (const auto count = parse_count(text); count && *count <= 4) {
@@ -152,6 +164,7 @@ constexpr ActionId boost_action = "ship.boost"_action;
 constexpr ActionId thrust_x_action = "ship.thrust_x"_action;
 constexpr ActionId thrust_y_action = "ship.thrust_y"_action;
 constexpr ActionId vsync_action = "render.vsync"_action;
+constexpr ActionId stats_action = "ui.stats"_action;
 constexpr ActionId fly_action = "camera.fly"_action;
 constexpr ActionId follow_action = "camera.follow"_action;
 constexpr ActionId move_x_action = "camera.move_x"_action;
@@ -174,6 +187,7 @@ ActionMap make_actions() {
     actions.bind("sim.faster", KeyBinding{.key = Key::RightBracket});
     actions.bind("sim.slower", KeyBinding{.key = Key::LeftBracket});
     actions.bind("render.vsync", KeyBinding{.key = Key::V});
+    actions.bind("ui.stats", KeyBinding{.key = Key::F1});
     actions.bind("ship.reset", KeyBinding{.key = Key::R});
     actions.bind("ship.boost", KeyBinding{.key = Key::Space});
     actions.bind("ship.boost", GamepadButtonBinding{.button = GamepadButton::South});
@@ -323,10 +337,12 @@ std::vector<render::MeshInstance> make_box_field(render::MeshHandle box) {
 
 class SandboxApp final : public Application {
 public:
-    SandboxApp(Window* window, render::Renderer* renderer, std::optional<SceneMeshes> meshes,
-               ActionMap actions, bool scripted, std::optional<ResizeStress> stress)
+    SandboxApp(Window* window, render::Renderer* renderer, ui::DebugUi* debug_ui,
+               std::optional<SceneMeshes> meshes, ActionMap actions, bool scripted,
+               std::optional<ResizeStress> stress)
         : window_(window)
         , renderer_(renderer)
+        , ui_(debug_ui)
         , meshes_(meshes)
         , actions_(std::move(actions))
         , scripted_(scripted)
@@ -344,8 +360,24 @@ public:
             return;
         }
 
-        actions_.update(frame.input);
+        // Input the debug UI is using is not the game's. While the mouse flies the
+        // camera, the UI ignores it instead.
+        InputState input = frame.input;
+        if (ui_ != nullptr) {
+            const bool flying = window_ != nullptr && window_->relative_mouse_mode();
+            ui_->set_mouse_enabled(!flying);
+            if (ui_->wants_keyboard()) {
+                input.hide_keyboard();
+            }
+            if (!flying && ui_->wants_mouse()) {
+                input.hide_mouse();
+            }
+        }
+        actions_.update(input);
         FixedStepClock& clock = frame.loop.clock();
+        if (actions_.pressed(stats_action)) {
+            show_stats_ = !show_stats_;
+        }
 
         if (actions_.pressed(quit_action)) {
             frame.loop.request_quit();
@@ -438,11 +470,21 @@ public:
                 instances_.push_back({.mesh = meshes_->cube, .orientation = spin});
                 instances_.push_back({.mesh = meshes_->ship, .position = shown});
             }
+            render::Overlay* overlay = nullptr;
+            if (ui_ != nullptr) {
+                ui_->begin_frame();
+                build_ui(frame, shown);
+                ui_->end_frame();
+                overlay = ui_->overlay();
+            }
             const auto drawn = renderer_->draw({.camera = view_camera,
                                                 .meshes = instances_,
                                                 .time = frame.loop.clock().sim_time(),
                                                 .background_color = space_color(velocity),
-                                                .nebula_tint = {0.20F, 0.08F, 0.30F, 0.5F}});
+                                                .nebula_tint = {0.20F, 0.08F, 0.30F, 0.5F},
+                                                .overlay = overlay});
+            frame_history_.push(static_cast<f32>(frame.real_dt * 1000.0));
+            gpu_history_.push(static_cast<f32>(renderer_->stats().gpu_frame_ms));
             if (!drawn) {
                 PLATO_LOG_FATAL("Rendering failed: {}", drawn.error());
                 render_failed_ = true;
@@ -474,14 +516,91 @@ public:
     [[nodiscard]] const std::optional<ResizeStress>& stress() const noexcept { return stress_; }
 
 private:
+    /// The stats panel: engine sections from plato::ui, then the sandbox's own.
+    void build_ui(const Frame& frame, const dvec3& ship) {
+        if (show_demo_) {
+            ImGui::ShowDemoWindow(&show_demo_);
+        }
+        if (!show_stats_) {
+            return;
+        }
+        const f32 scale = ImGui::GetStyle().FontScaleDpi;
+        ImGui::SetNextWindowPos(ImVec2(10.0F * scale, 10.0F * scale), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(380.0F * scale, 0.0F), ImGuiCond_FirstUseEver);
+        if (!ImGui::Begin("Stats (F1)", &show_stats_)) {
+            ImGui::End();
+            return;
+        }
+        const render::RendererStats stats = renderer_->stats();
+        const LoopStats& loop = frame.loop.stats();
+        ImGui::TextDisabled("Plato %s on %s", std::string(version_string).c_str(),
+                            renderer_->device().gpu().name.c_str());
+
+        ui::frame_time_section(frame_history_, gpu_history_, loop.frames_per_second);
+        ImGui::Text("CPU %.2f ms/frame incl. GPU wait, %.3f ms/tick", loop.frame_work_ms,
+                    loop.tick_ms);
+        bool vsync = renderer_->vsync();
+        if (ImGui::Checkbox("vsync (V)", &vsync)) {
+            renderer_->set_vsync(vsync);
+        }
+        ui::gpu_timings_section(stats);
+        ui::renderer_section(stats);
+        ui::gpu_memory_section(renderer_->device().memory_heaps());
+
+        if (ImGui::CollapsingHeader("Simulation", ImGuiTreeNodeFlags_DefaultOpen)) {
+            FixedStepClock& clock = frame.loop.clock();
+            bool paused = clock.paused();
+            if (ImGui::Checkbox("paused (P)", &paused)) {
+                clock.set_paused(paused);
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!clock.paused());
+            if (ImGui::Button("step (.)")) {
+                clock.step_once();
+            }
+            ImGui::EndDisabled();
+            ImGui::Text("t = %.2f s, time scale x%g, %.0f ticks/s", clock.sim_time(),
+                        clock.time_scale(), loop.ticks_per_second);
+            ImGui::Text("ship  (%+.2f, %+.2f) m  (%+.2f, %+.2f) m/s", ship.x, ship.y,
+                        current_.velocity.x, current_.velocity.y);
+            if (ImGui::Button("reset ship (R)")) {
+                commands_.push_back(ShipCommand::Reset);
+            }
+        }
+        if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
+            const dvec3 eye = follow_ ? camera_.position + ship : camera_.position;
+            ImGui::Text("position (%.1f, %.1f, %.1f) m", eye.x, eye.y, eye.z);
+            ImGui::Text("yaw %.1f, pitch %.1f deg", glm::degrees(controller_.yaw()),
+                        glm::degrees(controller_.pitch()));
+            constexpr f64 min_speed = 0.5;
+            constexpr f64 max_speed = 20000.0;
+            ImGui::SliderScalar("speed (wheel)", ImGuiDataType_Double, &controller_.speed,
+                                &min_speed, &max_speed, "%.1f m/s", ImGuiSliderFlags_Logarithmic);
+            bool follow = follow_;
+            if (ImGui::Checkbox("follow the ship (F)", &follow)) {
+                set_follow(follow);
+            }
+            ImGui::TextDisabled("Hold the right mouse button to fly");
+        }
+        ImGui::Checkbox("ImGui demo window", &show_demo_);
+        ImGui::End();
+    }
+
+    void set_follow(bool follow) {
+        if (follow == follow_) {
+            return;
+        }
+        follow_ = follow;
+        // Keep the view where it is: switch between world and ship-relative positions.
+        camera_.position += follow_ ? -ship_shown_ : ship_shown_;
+        PLATO_LOG_INFO("Camera {} the ship", follow_ ? "follows" : "stops following");
+    }
+
     /// Fly the camera this frame (real time). Returns whether the mouse is flying it,
     /// in which case the movement keys belong to the camera.
     bool update_camera(f64 real_dt) {
         if (actions_.pressed(follow_action)) {
-            follow_ = !follow_;
-            // Keep the view where it is: switch between world and ship-relative positions.
-            camera_.position += follow_ ? -ship_shown_ : ship_shown_;
-            PLATO_LOG_INFO("Camera {} the ship", follow_ ? "follows" : "stops following");
+            set_follow(!follow_);
         }
         if (window_ != nullptr && actions_.pressed(fly_action)) {
             window_->set_relative_mouse_mode(true);
@@ -530,6 +649,11 @@ private:
 
     Window* window_;
     render::Renderer* renderer_;
+    ui::DebugUi* ui_;
+    bool show_stats_ = true;
+    bool show_demo_ = false;
+    ui::FrameHistory frame_history_;
+    ui::FrameHistory gpu_history_;
     std::optional<SceneMeshes> meshes_;
     bool render_failed_ = false;
     ActionMap actions_;
@@ -609,7 +733,19 @@ int main(int argc, char** argv) {
         PLATO_LOG_INFO("Controls: WASD / left stick thrust, Space boost, R reset, P pause,");
         PLATO_LOG_INFO("          . single step, [ ] time scale, V vsync, Esc quit;");
         PLATO_LOG_INFO("          hold right mouse to fly: mouse look, WASD/QE move, Shift fast,");
-        PLATO_LOG_INFO("          wheel speed; right stick looks; F follows the ship");
+        PLATO_LOG_INFO("          wheel speed; right stick looks; F follows the ship;");
+        PLATO_LOG_INFO("          F1 stats panel");
+    }
+
+    // Declared after the renderer, so destroyed before it.
+    std::optional<ui::DebugUi> debug_ui;
+    if (renderer && options.ui) {
+        auto created = ui::DebugUi::create(*platform, *window, *renderer);
+        if (!created) {
+            PLATO_LOG_FATAL("Could not start the debug UI: {}", created.error());
+            return EXIT_FAILURE;
+        }
+        debug_ui.emplace(std::move(*created));
     }
 
     std::optional<SceneMeshes> meshes;
@@ -628,8 +764,8 @@ int main(int argc, char** argv) {
         .max_ticks = options.ticks != 0 ? options.ticks : (options.headless ? 600 : 0),
     };
     MainLoop loop(*platform, config);
-    SandboxApp app(window ? &*window : nullptr, renderer ? &*renderer : nullptr, meshes,
-                   make_actions(), options.headless,
+    SandboxApp app(window ? &*window : nullptr, renderer ? &*renderer : nullptr,
+                   debug_ui ? &*debug_ui : nullptr, meshes, make_actions(), options.headless,
                    options.resize_stress && window ? std::optional<ResizeStress>(ResizeStress{})
                                                    : std::nullopt);
 

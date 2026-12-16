@@ -85,6 +85,16 @@ void InputState::release_all() noexcept {
     }
 }
 
+void InputState::hide_keyboard() noexcept {
+    keys_ = {};
+}
+
+void InputState::hide_mouse() noexcept {
+    mouse_ = {};
+    mouse_delta_ = vec2(0.0F);
+    wheel_delta_ = vec2(0.0F);
+}
+
 bool InputState::gamepad_down(GamepadButton button) const noexcept {
     return std::ranges::any_of(
         gamepads_, [button](const Gamepad& pad) { return test(pad.buttons.down, button); });

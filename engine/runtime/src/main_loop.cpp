@@ -1,4 +1,5 @@
 #include <plato/core/log.hpp>
+#include <plato/core/profile.hpp>
 #include <plato/core/time.hpp>
 #include <plato/runtime/main_loop.hpp>
 
@@ -27,7 +28,10 @@ RunSummary MainLoop::run(Application& app) {
         const f64 real_dt = frame_timer.lap_seconds();
         const Stopwatch work_timer;
 
-        const auto events = platform_.poll_events();
+        const auto events = [&] {
+            PLATO_PROFILE_ZONE("Poll events");
+            return platform_.poll_events();
+        }();
         handle_events(events);
         if (quit_requested_) {
             break;
@@ -39,7 +43,10 @@ RunSummary MainLoop::run(Application& app) {
                     .alpha = clock_.alpha(),
                     .events = events,
                     .input = platform_.input()};
-        app.update(frame);
+        {
+            PLATO_PROFILE_ZONE("Update");
+            app.update(frame);
+        }
         if (quit_requested_) {
             break;
         }
@@ -47,12 +54,14 @@ RunSummary MainLoop::run(Application& app) {
         const FrameTicks ticks = next_ticks(real_dt);
         const Stopwatch tick_timer;
         for (u32 i = 0; i < ticks.count; ++i) {
+            PLATO_PROFILE_ZONE("Simulate");
             app.simulate(Tick{.index = ticks.first + i, .dt = clock_.tick_seconds()});
         }
         const f64 tick_seconds = tick_timer.elapsed_seconds();
         summary.ticks += ticks.count;
 
         if (!headless() && !minimized_) {
+            PLATO_PROFILE_ZONE("Render");
             frame.alpha = clock_.alpha();
             app.render(frame);
         }
@@ -66,7 +75,11 @@ RunSummary MainLoop::run(Application& app) {
         }
 
         // Sleep until the next frame is due, measured from the start of this frame.
-        sleep_precise(target_frame_seconds() - frame_timer.elapsed_seconds());
+        {
+            PLATO_PROFILE_ZONE("Frame pacing sleep");
+            sleep_precise(target_frame_seconds() - frame_timer.elapsed_seconds());
+        }
+        PLATO_PROFILE_FRAME();
     }
 
     summary.sim_seconds = clock_.sim_time();

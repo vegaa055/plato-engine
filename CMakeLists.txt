@@ -12,6 +12,7 @@ option(PLATO_BUILD_TESTS            "Build unit tests"                         $
 option(PLATO_BUILD_APPS             "Build applications (sandbox, simrun)"     ${PROJECT_IS_TOP_LEVEL})
 option(PLATO_WARNINGS_AS_ERRORS     "Treat compiler warnings as errors"        ON)
 option(PLATO_ENABLE_ASSERTS         "Enable PLATO_ASSERT in all configs"       OFF)
+option(PLATO_ENABLE_TRACY          "Build with the Tracy profiler client"     OFF)
 
 # ---------------------------------------------------------------------------
 # Global settings

@@ -145,6 +145,14 @@ public:
     /// Release everything held, e.g. when the window loses focus (no stuck keys).
     void release_all() noexcept;
 
+    // --- Sharing with a UI ---------------------------------------------------------
+    /// Read as if no key were held or touched this frame. For a copy handed to the
+    /// game while a UI has the keyboard; held game actions see a normal release.
+    void hide_keyboard() noexcept;
+    /// Read as if no mouse button were held and the mouse had not moved or scrolled.
+    /// The position is kept.
+    void hide_mouse() noexcept;
+
     // --- Keyboard and mouse ----------------------------------------------------
     [[nodiscard]] bool key_down(Key key) const noexcept { return test(keys_.down, key); }
     [[nodiscard]] bool key_pressed(Key key) const noexcept { return test(keys_.pressed, key); }

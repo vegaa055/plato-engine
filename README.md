@@ -12,7 +12,8 @@ physics at the core, with rendering as an observer of the simulation.
 ## Building
 
 Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 18+ or MSVC 17.10+).
-Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, SPIRV-Reflect, doctest) are downloaded
+Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, SPIRV-Reflect, Dear ImGui,
+doctest, and Tracy for profiling builds) are downloaded
 automatically on first configure, which takes a few minutes because SDL3 is built from source.
 If `VCPKG_ROOT` is set, you can use the `vcpkg-*` presets instead.
 
@@ -42,6 +43,18 @@ background with the build's own command and swapped in within a second. A compil
 logged with the compiler's message and the previous shader keeps drawing. Recompiled shaders
 go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 
+### Profiling and frame capture
+
+- **Stats panel:** the sandbox shows frame times, GPU time per pass, GPU memory per heap
+  and the renderer's counters (F1 hides it).
+- **Tracy (CPU):** build the `relwithdebinfo` preset, run the sandbox, and connect the
+  [Tracy profiler](https://github.com/wolfpld/tracy) **v0.15.0** (client and profiler
+  versions must match). The client records only while a profiler is connected and listens
+  on localhost only. Other presets compile the zones out.
+- **RenderDoc (GPU):** launch the sandbox from RenderDoc and capture a frame. Each pass
+  (`Uploads`, `Sky`, `Meshes`, `Overlay`) is a labelled region, and every buffer, image and
+  pipeline has a debug name.
+
 ### Sandbox controls
 
 | Input | Does |
@@ -51,13 +64,14 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 | WASD / left stick | Thrust the ship (when not flying the camera) |
 | Space, R | Boost, reset the ship |
 | F | Camera follows the ship |
+| F1 | Show or hide the stats panel |
 | P, `.`, `[` `]` | Pause, single step, time scale |
 | V, Esc | Toggle vsync, quit |
 
 | Preset | Use |
 |---|---|
 | `debug` | Day-to-day development; asserts on |
-| `relwithdebinfo` | Profiling |
+| `relwithdebinfo` | Profiling: optimized, with debug info and the Tracy client |
 | `release` | Shipping builds |
 | `vcpkg-debug`, `vcpkg-release` | Same, using vcpkg packages |
 
@@ -79,12 +93,15 @@ engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, 
                   pipelines whose layouts come from reflection, buffers and images (VMA),
                   staging uploads
 engine/render/    renderer: frames in flight, swapchain rebuilds, shader library (hot reload),
-                  meshes, reverse-Z depth, camera and free-fly controller, procedural sky
+                  meshes, reverse-Z depth, camera and free-fly controller, procedural sky,
+                  GPU pass timings, overlay pass
+engine/ui/        Dear ImGui on the platform layer and renderer: debug UI, stats panels
 engine/render/shaders/  Slang shaders (compiled at build time; lib/ holds shared modules)
 apps/sandbox/  interactive test-bed: `sandbox`, `sandbox --headless [--realtime]`,
                `--ticks N` / `--frames N` stop after N ticks / frames,
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
-               `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--no-hot-reload`
+               `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--no-hot-reload`,
+               `--no-ui`
 tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions
 ```

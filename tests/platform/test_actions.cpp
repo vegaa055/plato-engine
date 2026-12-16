@@ -138,3 +138,40 @@ TEST_CASE("unknown actions read as zero; unbinding silences an action") {
     REQUIRE(actions.actions().size() == 1);
     CHECK(actions.actions()[0].name == "boost");
 }
+
+TEST_CASE("hiding a device from actions releases what it held, cleanly") {
+    // How the sandbox shares input with the debug UI: the game's actions read a copy
+    // with the UI's devices hidden.
+    ActionMap actions;
+    const ActionId fire = actions.bind("fire", MouseButtonBinding{.button = MouseButton::Left});
+    const ActionId walk = actions.bind("walk", KeyBinding{.key = Key::W});
+    const ActionId look = actions.bind("look", MouseAxisBinding{.axis = MouseAxis::X});
+
+    InputState input;
+    input.begin_frame();
+    input.on_key(Key::W, true);
+    input.on_mouse_button(MouseButton::Left, true);
+    input.on_mouse_motion(vec2(100.0F, 50.0F), vec2(7.0F, 0.0F));
+    actions.update(input);
+    CHECK(actions.down(walk));
+    CHECK(actions.down(fire));
+    CHECK(actions.value(look) == 7.0F);
+
+    // The UI takes the mouse: the game sees the button released and no motion, but
+    // keeps the keyboard.
+    InputState game = input;
+    game.hide_mouse();
+    actions.update(game);
+    CHECK(actions.released(fire));
+    CHECK_FALSE(actions.down(fire));
+    CHECK(actions.value(look) == 0.0F);
+    CHECK(actions.down(walk));
+    CHECK(game.mouse_position() == input.mouse_position()); // position kept
+
+    // And the keyboard.
+    game.hide_keyboard();
+    actions.update(game);
+    CHECK(actions.released(walk));
+    CHECK_FALSE(game.key_down(Key::W));
+    CHECK(input.key_down(Key::W)); // the original is untouched
+}

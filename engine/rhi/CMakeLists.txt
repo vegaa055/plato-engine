@@ -6,6 +6,7 @@ add_library(plato_rhi
     src/buffer.cpp
     src/deletion_queue.cpp
     src/device.cpp
+    src/gpu_profiler.cpp
     src/gpu_selection.cpp
     src/pipeline.cpp
     src/shader.cpp

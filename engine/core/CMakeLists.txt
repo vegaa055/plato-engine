@@ -1,4 +1,5 @@
-# plato::core: the bottom layer. Depends on the standard library and GLM only.
+# plato::core: the bottom layer. Depends on the standard library and GLM only (and,
+# when PLATO_ENABLE_TRACY is on, the Tracy client behind core/profile.hpp).
 
 add_library(plato_core
     src/assert.cpp
@@ -31,5 +32,10 @@ target_compile_definitions(plato_core PUBLIC
     GLM_FORCE_DEPTH_ZERO_TO_ONE   # Vulkan clip space depth is [0, 1]
     GLM_FORCE_EXPLICIT_CTOR       # no silent dvec3 <-> vec3 conversions (precision rule)
 )
+
+if(PLATO_ENABLE_TRACY)
+    target_link_libraries(plato_core PUBLIC Tracy::TracyClient)
+    target_compile_definitions(plato_core PUBLIC PLATO_TRACY=1)
+endif()
 
 plato_set_compile_options(plato_core)

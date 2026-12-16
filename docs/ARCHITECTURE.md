@@ -69,9 +69,9 @@ plato-engine/
 **Dependency direction (arrows point at what is depended on):**
 
 ```
-render ──► rhi ──► platform ──► core
-   │
-   └──(reads snapshots only)──► sim
+ui ──► render ──► rhi ──► platform ──► core
+         │
+         └──(reads snapshots only)──► sim
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
 voxel  ──► ecs, assets      (voxel/render glue lives in render/)
 ```

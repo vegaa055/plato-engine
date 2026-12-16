@@ -1,6 +1,7 @@
 #include <plato/core/file.hpp>
 #include <plato/core/file_watcher.hpp>
 #include <plato/core/log.hpp>
+#include <plato/core/profile.hpp>
 #include <plato/core/time.hpp>
 #include <plato/platform/os.hpp>
 #include <plato/render/shader_library.hpp>
@@ -69,8 +70,10 @@ struct CompileResult {
 
 /// Runs on the worker thread: only processes and files, never Vulkan.
 std::vector<CompileResult> compile_all(std::vector<CompileJob> jobs) {
+    PLATO_PROFILE_THREAD_NAME("Shader compiler");
     std::vector<CompileResult> results;
     for (CompileJob& job : jobs) {
+        PLATO_PROFILE_ZONE("Compile shader");
         const Stopwatch timer;
         CompileResult result{.name = job.name,
                              .succeeded = false,

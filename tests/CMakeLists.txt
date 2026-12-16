@@ -53,6 +53,7 @@ add_executable(plato_rhi_tests
     main.cpp
     rhi/test_buffer.cpp
     rhi/test_deletion_queue.cpp
+    rhi/test_gpu_profiler.cpp
     rhi/test_device.cpp
     rhi/test_gpu_selection.cpp
     rhi/test_shader.cpp
@@ -87,3 +88,12 @@ target_link_libraries(plato_render_tests PRIVATE plato::render doctest::doctest)
 target_compile_definitions(plato_render_tests PRIVATE PLATO_SLANGC="${PLATO_SLANGC}")
 plato_set_compile_options(plato_render_tests)
 add_test(NAME plato_render_tests COMMAND plato_render_tests)
+
+# --- ui: stats widgets (ImGui without a window or GPU) ---------------------------
+add_executable(plato_ui_tests
+    main.cpp
+    ui/test_stats.cpp
+)
+target_link_libraries(plato_ui_tests PRIVATE plato::ui doctest::doctest)
+plato_set_compile_options(plato_ui_tests)
+add_test(NAME plato_ui_tests COMMAND plato_ui_tests)

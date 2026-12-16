@@ -1,0 +1,17 @@
+# plato::ui: Dear ImGui on the platform layer and renderer (debug UI, stats panels;
+# inspectors from Phase 2.6). Above render: render knows only the Overlay interface.
+
+add_library(plato_ui
+    src/debug_ui.cpp
+    src/stats.cpp
+)
+add_library(plato::ui ALIAS plato_ui)
+
+target_include_directories(plato_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(plato_ui
+    # ImGui is public: apps build their own windows with it.
+    PUBLIC  plato::core plato::render imgui::imgui
+    PRIVATE plato::platform SDL3::SDL3
+)
+
+plato_set_compile_options(plato_ui)

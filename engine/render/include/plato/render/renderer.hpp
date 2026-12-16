@@ -29,6 +29,11 @@
 // direction only), then the FrameView's mesh instances (mesh.slang) against a reverse-Z
 // depth buffer, all relative to the camera.
 //
+// Debug tooling (Phase 1.5): an optional Overlay (the debug UI) is drawn last, in its
+// own colour-only pass. Every pass is a labelled region of the command buffer (seen in
+// RenderDoc) and is timed on the GPU with timestamp queries (RendererStats::gpu_zones).
+// CPU work is marked with Tracy zones in profiling builds.
+//
 // The renderer only observes: it reads what it is given and never writes simulation
 // state.
 #pragma once
@@ -38,12 +43,15 @@
 #include <plato/core/types.hpp>
 #include <plato/render/camera.hpp>
 #include <plato/render/mesh.hpp>
+#include <plato/render/overlay.hpp>
 #include <plato/rhi/device.hpp>
+#include <plato/rhi/gpu_profiler.hpp>
 
 #include <filesystem>
 #include <memory>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace plato {
 
@@ -73,6 +81,8 @@ struct FrameView {
     vec4 background_color{0.004F, 0.006F, 0.02F, 1.0F};
     /// Nebula colour (linear RGB) and strength (alpha, 0 = none).
     vec4 nebula_tint{0.20F, 0.08F, 0.30F, 0.5F};
+    /// Drawn over the scene, last. Null: none.
+    Overlay* overlay = nullptr;
 };
 
 /// What happened to one frame.
@@ -99,6 +109,13 @@ struct RendererStats {
     /// Meshes alive, and bytes uploaded to the GPU so far.
     usize meshes = 0;
     u64 uploaded_bytes = 0;
+    /// GPU time of the latest frame the GPU has finished (frames_in_flight behind), in
+    /// total and per pass. Empty on GPUs that cannot time their graphics queue.
+    f64 gpu_frame_ms = 0.0;
+    std::vector<rhi::GpuTiming> gpu_zones;
+    /// Swapchain size in pixels.
+    u32 width = 0;
+    u32 height = 0;
 };
 
 class Renderer {
@@ -128,6 +145,9 @@ public:
     [[nodiscard]] bool vsync() const noexcept;
 
     [[nodiscard]] const rhi::Device& device() const noexcept;
+    /// Colour format of the frames drawn (the swapchain's; overlays build pipelines
+    /// for it).
+    [[nodiscard]] VkFormat color_format() const noexcept;
     [[nodiscard]] RendererStats stats() const noexcept;
 
 private:

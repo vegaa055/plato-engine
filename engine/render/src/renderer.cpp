@@ -1,4 +1,5 @@
 #include <plato/core/log.hpp>
+#include <plato/core/profile.hpp>
 #include <plato/core/time.hpp>
 #include <plato/platform/window.hpp>
 #include <plato/render/renderer.hpp>
@@ -95,6 +96,7 @@ struct Renderer::Impl {
     /// One depth buffer, shared by the frames in flight (they run in order on one
     /// queue, and each frame clears it). Resized with the swapchain.
     std::optional<rhi::Image> depth;
+    rhi::GpuProfiler profiler;
     std::vector<FrameSlot> frames;
     /// One per swapchain image: presentation may hold an image's semaphore after the
     /// frame that signalled it finished, so it is reused only when that image is
@@ -124,6 +126,7 @@ struct Renderer::Impl {
         uploader.clear();
         meshes.clear();
         depth.reset();
+        profiler = {};
         mesh_pass.reset();
         background.reset();
         shaders.reset();
@@ -147,7 +150,8 @@ struct Renderer::Impl {
     [[nodiscard]] Result<void> create_depth_buffer();
     [[nodiscard]] Result<void> rebuild_swapchain(ivec2 pixels);
     void reload_shaders();
-    void record(const FrameSlot& frame, u32 image_index, const FrameView& view);
+    void record(const FrameSlot& frame, u32 slot, u32 image_index, const FrameView& view);
+    void collect_gpu_timings(u32 slot);
     [[nodiscard]] Result<void> submit(FrameSlot& frame, u32 image_index);
 };
 
@@ -274,7 +278,18 @@ void Renderer::Impl::reload_shaders() {
     }
 }
 
-void Renderer::Impl::record(const FrameSlot& frame, u32 image_index, const FrameView& view) {
+void Renderer::Impl::collect_gpu_timings(u32 slot) {
+    if (!profiler.collect(slot)) {
+        return;
+    }
+    stats.gpu_frame_ms = profiler.frame_ms();
+    stats.gpu_zones.assign(profiler.zones().begin(), profiler.zones().end());
+    PLATO_PROFILE_PLOT("GPU frame (ms)", stats.gpu_frame_ms);
+}
+
+void Renderer::Impl::record(const FrameSlot& frame, u32 slot, u32 image_index,
+                            const FrameView& view) {
+    PLATO_PROFILE_ZONE("Renderer::record");
     const vec4& color = view.background_color;
     const VkCommandBuffer cmd = frame.command_buffer;
     const VkImage image = swapchain->images()[image_index];
@@ -284,10 +299,14 @@ void Renderer::Impl::record(const FrameSlot& frame, u32 image_index, const Frame
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     PLATO_VK_VERIFY(vkBeginCommandBuffer(cmd, &begin));
+    profiler.begin_frame(cmd, slot);
 
     // New meshes' data first, so this frame can draw them. The staging buffers are
     // freed once this submission (the next timeline value) completes.
-    uploader.record(cmd, deletions, timeline->last_submitted() + 1);
+    if (!uploader.empty()) {
+        const rhi::GpuScope scope(device, &profiler, cmd, "Uploads");
+        uploader.record(cmd, deletions, timeline->last_submitted() + 1);
+    }
 
     // The previous contents are discarded (UNDEFINED). The wait on the acquire semaphore
     // happens at COLOR_ATTACHMENT_OUTPUT, so the transition is ordered after it.
@@ -342,21 +361,44 @@ void Renderer::Impl::record(const FrameSlot& frame, u32 image_index, const Frame
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
     if (background) {
+        const rhi::GpuScope scope(device, &profiler, cmd, "Sky");
         background->record(cmd, extent, view);
     }
     MeshPassStats drawn;
     if (mesh_pass) {
+        const rhi::GpuScope scope(device, &profiler, cmd, "Meshes");
         drawn = mesh_pass->record(cmd, extent, view, meshes);
     }
     stats.draws = drawn.draws;
     stats.triangles = drawn.triangles;
     vkCmdEndRendering(cmd);
 
+    // The overlay draws over the finished scene in a pass of its own: colour only,
+    // loading what the scene drew. The barrier orders its blending after those writes.
+    if (view.overlay != nullptr) {
+        const rhi::GpuScope scope(device, &profiler, cmd, "Overlay");
+        transition_image(
+            cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        VkRenderingAttachmentInfo overlay_attachment = color_attachment;
+        overlay_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        VkRenderingInfo overlay_rendering = rendering;
+        overlay_rendering.pColorAttachments = &overlay_attachment;
+        overlay_rendering.pDepthAttachment = nullptr;
+        vkCmdBeginRendering(cmd, &overlay_rendering);
+        view.overlay->record({.cmd = cmd, .extent = extent, .format = swapchain->format()});
+        vkCmdEndRendering(cmd);
+    }
+
     transition_image(
         cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
 
+    profiler.end_frame(cmd);
     PLATO_VK_VERIFY(vkEndCommandBuffer(cmd));
 }
 
@@ -433,6 +475,14 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     }
     if (auto created = impl->create_depth_buffer(); !created) {
         return std::unexpected(created.error());
+    }
+    auto profiler = rhi::GpuProfiler::create(impl->device, desc.frames_in_flight);
+    if (!profiler) {
+        return std::unexpected(profiler.error());
+    }
+    impl->profiler = std::move(*profiler);
+    if (!impl->profiler.enabled()) {
+        PLATO_LOG_WARN("This GPU cannot time its graphics queue; GPU timings are off");
     }
 
     auto shaders = ShaderLibrary::create(
@@ -523,17 +573,25 @@ bool Renderer::has_mesh(MeshHandle mesh) const noexcept {
 }
 
 Result<FrameStatus> Renderer::draw(const FrameView& view) {
+    PLATO_PROFILE_ZONE("Renderer::draw");
     Impl& r = *impl_;
-    FrameSlot& frame = r.frames[r.frame_counter % r.frames.size()];
+    const auto slot = static_cast<u32>(r.frame_counter % r.frames.size());
+    FrameSlot& frame = r.frames[slot];
     ++r.frame_counter;
 
     // 1. Wait until the GPU has finished the last frame that used this slot. With two
     //    slots, that is the frame before last: the GPU keeps working on the previous one.
-    const Stopwatch wait_timer;
-    if (auto waited = r.timeline->wait(frame.submitted); !waited) {
-        return std::unexpected(waited.error());
+    //    That frame's GPU timings are now readable.
+    {
+        PLATO_PROFILE_ZONE("Wait for GPU");
+        const Stopwatch wait_timer;
+        if (auto waited = r.timeline->wait(frame.submitted); !waited) {
+            return std::unexpected(waited.error());
+        }
+        r.stats.gpu_wait_ms = wait_timer.elapsed_seconds() * 1000.0;
     }
-    r.stats.gpu_wait_ms = wait_timer.elapsed_seconds() * 1000.0;
+    r.collect_gpu_timings(slot);
+    r.device.set_frame_index(static_cast<u32>(r.frame_counter));
 
     // 2. Destroy whatever the GPU has finished with.
     auto completed = r.timeline->completed();
@@ -541,7 +599,10 @@ Result<FrameStatus> Renderer::draw(const FrameView& view) {
         return std::unexpected(completed.error());
     }
     r.deletions.collect(*completed);
-    r.reload_shaders();
+    {
+        PLATO_PROFILE_ZONE("Shader hot reload");
+        r.reload_shaders();
+    }
 
     // 3. A minimized window has no surface to draw to: draw nothing, rebuild nothing.
     const ivec2 pixels = r.window->size_in_pixels();
@@ -554,13 +615,17 @@ Result<FrameStatus> Renderer::draw(const FrameView& view) {
     const VkExtent2D extent = r.swapchain->extent();
     if (r.swapchain_stale || static_cast<u32>(pixels.x) != extent.width ||
         static_cast<u32>(pixels.y) != extent.height) {
+        PLATO_PROFILE_ZONE("Rebuild swapchain");
         if (auto rebuilt = r.rebuild_swapchain(pixels); !rebuilt) {
             return std::unexpected(rebuilt.error());
         }
     }
 
     // 5. Get an image. Out of date: rebuild next frame, draw nothing now.
-    auto acquired = r.swapchain->acquire(frame.image_acquired);
+    auto acquired = [&] {
+        PLATO_PROFILE_ZONE("Acquire image");
+        return r.swapchain->acquire(frame.image_acquired);
+    }();
     if (!acquired) {
         return std::unexpected(acquired.error());
     }
@@ -574,14 +639,17 @@ Result<FrameStatus> Renderer::draw(const FrameView& view) {
 
     // 6. Record into this slot's pool (the GPU is done with it) and submit.
     PLATO_VK_VERIFY(vkResetCommandPool(r.device.device(), frame.command_pool, 0));
-    r.record(frame, index, view);
+    r.record(frame, slot, index, view);
     if (auto submitted = r.submit(frame, index); !submitted) {
         return std::unexpected(submitted.error());
     }
 
     // 7. Present.
-    auto presented =
-        r.swapchain->present(r.device.present_queue().queue, r.render_finished[index], index);
+    auto presented = [&] {
+        PLATO_PROFILE_ZONE("Present");
+        return r.swapchain->present(r.device.present_queue().queue, r.render_finished[index],
+                                    index);
+    }();
     if (!presented) {
         return std::unexpected(presented.error());
     }
@@ -607,6 +675,10 @@ const rhi::Device& Renderer::device() const noexcept {
     return impl_->device;
 }
 
+VkFormat Renderer::color_format() const noexcept {
+    return impl_->swapchain->format();
+}
+
 RendererStats Renderer::stats() const noexcept {
     RendererStats stats = impl_->stats;
     stats.pending_deletions = impl_->deletions.size();
@@ -614,6 +686,8 @@ RendererStats Renderer::stats() const noexcept {
     stats.failed_shader_reloads += impl_->shaders->failed_reloads();
     stats.meshes = impl_->meshes.size();
     stats.uploaded_bytes = impl_->uploader.total_bytes();
+    stats.width = impl_->swapchain->extent().width;
+    stats.height = impl_->swapchain->extent().height;
     return stats;
 }
 

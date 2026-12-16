@@ -110,6 +110,59 @@ FetchContent_Declare(SPIRV-Reflect
 )
 FetchContent_MakeAvailable(SPIRV-Reflect)
 
+# --- Dear ImGui: debug UI and tools -----------------------------------------
+# The docking branch. ImGui ships no CMake build, so the target is defined here,
+# with the SDL3 and Vulkan backends compiled in. Always built from source: the
+# Vulkan backend must load its functions through volk (IMGUI_IMPL_VULKAN_USE_VOLK),
+# and packaged builds link the Vulkan loader directly instead.
+FetchContent_Declare(imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG        v1.93.1-docking
+    GIT_SHALLOW    TRUE
+    SYSTEM
+)
+FetchContent_MakeAvailable(imgui)
+add_library(plato_imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_demo.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
+)
+add_library(imgui::imgui ALIAS plato_imgui)
+target_include_directories(plato_imgui SYSTEM PUBLIC
+    ${imgui_SOURCE_DIR}
+    ${imgui_SOURCE_DIR}/backends
+)
+target_compile_definitions(plato_imgui PUBLIC
+    IMGUI_DISABLE_OBSOLETE_FUNCTIONS
+    IMGUI_IMPL_VULKAN_USE_VOLK
+)
+target_link_libraries(plato_imgui PUBLIC SDL3::SDL3 volk::volk)
+target_compile_features(plato_imgui PUBLIC cxx_std_17)
+
+# --- Tracy: CPU profiler (optional) -----------------------------------------
+# Off by default; the relwithdebinfo preset turns it on. On demand (nothing is
+# recorded until the Tracy profiler connects), listening on localhost only, and
+# never broadcasting its presence on the network. The profiler GUI must be the
+# same version: v0.15.0.
+if(PLATO_ENABLE_TRACY)
+    set(TRACY_ENABLE         ON  CACHE BOOL "" FORCE)
+    set(TRACY_ON_DEMAND      ON  CACHE BOOL "" FORCE)
+    set(TRACY_ONLY_LOCALHOST ON  CACHE BOOL "" FORCE)
+    set(TRACY_NO_BROADCAST   ON  CACHE BOOL "" FORCE)
+    set(TRACY_NO_CRASH_HANDLER ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(tracy
+        GIT_REPOSITORY https://github.com/wolfpld/tracy.git
+        GIT_TAG        v0.15.0
+        GIT_SHALLOW    TRUE
+        SYSTEM
+    )
+    FetchContent_MakeAvailable(tracy)
+endif()
+
 # --- doctest: unit tests ----------------------------------------------------
 if(PLATO_BUILD_TESTS)
     set(DOCTEST_WITH_TESTS  OFF CACHE BOOL "" FORCE)

@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 struct VmaAllocator_T; // NOLINT(readability-identifier-naming): VMA's own name
 
@@ -31,6 +32,19 @@ class Window;
 namespace plato::rhi {
 
 using VmaAllocatorHandle = VmaAllocator_T*;
+
+/// One memory heap: what the whole process uses of it, what the OS lets it use, and
+/// what this device's allocator holds. Usage and budget come from VK_EXT_memory_budget
+/// when the driver has it, otherwise they are estimates.
+struct MemoryHeapStats {
+    u64 size = 0;            ///< Physical size of the heap.
+    u64 budget = 0;          ///< How much this process can use before trouble.
+    u64 usage = 0;           ///< How much this process uses (all allocators).
+    u64 allocated_bytes = 0; ///< In this allocator's blocks.
+    u64 used_bytes = 0;      ///< In live allocations inside those blocks.
+    u32 allocations = 0;
+    bool device_local = false;
+};
 
 struct DeviceDesc {
     std::string app_name = "Plato";
@@ -94,6 +108,16 @@ public:
         set_debug_name(ObjectType<Handle>::value, reinterpret_cast<u64>(handle), name);
     }
     void set_debug_name(VkObjectType type, u64 handle, std::string_view name) const;
+
+    /// Open a labelled region of `cmd`, shown by RenderDoc, Nsight and validation
+    /// messages; regions nest. Close with end_label. No-ops without VK_EXT_debug_utils.
+    void begin_label(VkCommandBuffer cmd, std::string_view name) const;
+    void end_label(VkCommandBuffer cmd) const;
+
+    /// GPU memory, one entry per Vulkan memory heap.
+    [[nodiscard]] std::vector<MemoryHeapStats> memory_heaps() const;
+    /// Tell the allocator a new frame started; it refreshes its budget numbers then.
+    void set_frame_index(u32 frame) const noexcept;
 
     /// Block until the GPU has finished all submitted work.
     void wait_idle() const noexcept;

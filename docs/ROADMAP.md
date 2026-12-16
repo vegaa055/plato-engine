@@ -47,9 +47,9 @@ windowed and headless, and CI is green.
 | 1.2 ✅ | Frame architecture | N frames in flight, per-frame command pools, deferred-deletion queue, swapchain recreation on resize/minimize |
 | 1.3 ✅ | Shader pipeline | Slang → SPIR-V at build time, SPIRV-Reflect for layouts, shader hot reload. Procedural starfield background |
 | 1.4 ✅ | Geometry | Triangle → vertex/index buffers (staging uploads) → depth buffer (**reverse-Z, infinite far**) → free-fly camera. Sky at infinity, spinning cube |
-| 1.5 | Debug tooling | Dear ImGui overlay (frame time, GPU memory), Tracy zones, RenderDoc labels |
+| 1.5 ✅ | Debug tooling | Dear ImGui overlay (frame time, GPU memory), Tracy zones, RenderDoc labels. GPU timestamps per pass |
 
-**Milestone 1:** a spinning cube with a free-fly camera, an ImGui stats panel, and zero
+**Milestone 1 ✅:** a spinning cube with a free-fly camera, an ImGui stats panel, and zero
 validation errors through a resize stress test.
 
 ---

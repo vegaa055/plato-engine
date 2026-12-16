@@ -25,9 +25,9 @@
     },
     {
       "name": "relwithdebinfo",
-      "displayName": "RelWithDebInfo (profiling)",
+      "displayName": "RelWithDebInfo (profiling, with Tracy)",
       "inherits": "base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "PLATO_ENABLE_TRACY": "ON" }
     },
     {
       "name": "release",
