@@ -40,7 +40,7 @@ Result<rhi::GraphicsPipeline> ShaderPipeline::build(VkFormat color_format,
                    .depth_test = config_.depth_test,
                    .depth_write = config_.depth_write,
                    .depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL,
-                   .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                   .topology = config_.topology,
                    .cull_mode = config_.cull_mode,
                    .blend = config_.blend});
     if (!pipeline) {

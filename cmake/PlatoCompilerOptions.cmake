@@ -19,6 +19,7 @@ function(plato_set_compile_options target)
             /w14826   # sign-extended conversion
             /w14905   # wide string literal cast to LPSTR
             /w14928   # illegal copy-initialization
+            /bigobj   # ECS and reflection templates pass 2^16 sections in one file
         )
         if(PLATO_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE /WX)
@@ -49,6 +50,11 @@ function(plato_set_compile_options target)
                 -Wlogical-op
                 -Wuseless-cast
             )
+        endif()
+        if(MINGW)
+            # COFF holds 2^15 sections unless told otherwise, and one file of ECS
+            # systems with reflection (the sandbox's scene.cpp) passes that in Debug.
+            target_compile_options(${target} PRIVATE -Wa,-mbig-obj)
         endif()
         if(PLATO_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE -Werror)

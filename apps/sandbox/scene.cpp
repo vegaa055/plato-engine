@@ -7,6 +7,8 @@
 #include <plato/ecs/types.hpp>
 #include <plato/reflect/registry.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace sandbox {
@@ -171,7 +173,97 @@ void expire(ecs::World& world, const ecs::SystemContext& context) {
     }
 }
 
+// --- PostSim -------------------------------------------------------------------------
+
+/// Samples every Traced entity's world position into its trail; a ship reset clears
+/// every trail (the ship jumped: the old path would join the new one).
+void record_traces(ecs::World& world, const ecs::SystemContext& context) {
+    const ecs::Registry& registry = world.registry();
+    bool reset = false;
+    for (const ShipCommand command : ecs::read_events<ShipCommand>(world, context)) {
+        reset = reset || command == ShipCommand::Reset;
+    }
+    for (auto [entity, traced, transform] : registry.view<Traced, ecs::WorldTransform>().each()) {
+        auto* history = world.registry().try_get<TraceHistory>(entity);
+        if (history == nullptr) {
+            TraceHistory added{.trail = render::Trail(traced.points, traced.spacing)};
+            added.trail.add(transform.value.position);
+            context.commands().emplace<TraceHistory>(entity, std::move(added));
+            continue;
+        }
+        if (history->trail.capacity() != traced.points ||
+            history->trail.min_spacing() != traced.spacing) {
+            // Edited (in the inspector): start a trail with the new settings.
+            history->trail = render::Trail(traced.points, traced.spacing);
+        } else if (reset) {
+            history->trail.clear();
+        }
+        history->trail.add(transform.value.position);
+    }
+}
+
 // --- Extract and Render --------------------------------------------------------------
+
+/// Draws what DebugView asks for into the world's DebugDraw, at interpolated positions.
+void debug_shapes(ecs::World& world, const ecs::SystemContext& context) {
+    const DebugView& view = world.resources().get<DebugView>();
+    if (!view.enabled) {
+        return;
+    }
+    render::DebugDraw& draw = world.resources().get<render::DebugDraw>();
+    const RenderLibrary& library = world.resources().get<RenderLibrary>();
+    const ecs::Registry& registry = world.registry();
+    const auto shown = [&](ecs::Entity entity) {
+        return ecs::interpolated_world_transform(registry, entity, context.alpha);
+    };
+    namespace colors = render::debug_colors;
+
+    if (view.grid) {
+        // The ship flies in the plane z = 0: 1 m cells, 10 m majors, following the ship.
+        dvec3 center(0.0);
+        for (auto [entity, ship] : registry.view<Ship>().each()) {
+            const dvec3 at = shown(entity).position;
+            center = dvec3(std::round(at.x / 10.0) * 10.0, std::round(at.y / 10.0) * 10.0, 0.0);
+        }
+        draw.grid(center, {1, 0, 0}, {0, 1, 0}, 1.0, 40, colors::grid, 10);
+    }
+    if (view.vectors) {
+        for (auto [entity, ship, controls, velocity] :
+             registry.view<Ship, ShipControls, Velocity>().each()) {
+            const dvec3 at = shown(entity).position;
+            draw.vector(at, velocity.linear, 1.0, colors::velocity); // a second ahead
+            draw.vector(at, controls.thrust * (ship.max_thrust / ship.mass), 1.0,
+                        colors::acceleration); // the velocity it gains in a second
+        }
+    }
+    if (view.trails) {
+        for (auto [entity, traced, history] : registry.view<Traced, TraceHistory>().each()) {
+            const vec4 color(traced.color, 0.9F);
+            draw.trail(history.trail, color);
+            if (!history.trail.empty()) { // join the newest sample to where it is shown
+                draw.line(history.trail.newest(), shown(entity).position, color);
+            }
+        }
+    }
+    if (view.bounds || view.axes) {
+        for (auto [entity, model] : registry.view<Model>().each()) {
+            const auto mesh = library.meshes.find(model.mesh);
+            if (mesh == library.meshes.end()) {
+                continue;
+            }
+            const ecs::Transform at = shown(entity);
+            const dvec3 scale3 = glm::abs(at.scale);
+            const f64 scale = std::max({scale3.x, scale3.y, scale3.z});
+            const f64 radius = static_cast<f64>(mesh->second.radius) * scale;
+            if (view.bounds) {
+                draw.sphere(at.position, radius, colors::bounds, 24);
+            }
+            if (view.axes) {
+                draw.axes(at.position, at.rotation, radius * 1.5);
+            }
+        }
+    }
+}
 
 void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
     auto& instances = world.resources().get<RenderList>().instances;
@@ -203,10 +295,13 @@ void draw(ecs::World& world, const ecs::SystemContext& context) {
     const auto drawn =
         request.renderer->draw({.camera = request.camera,
                                 .meshes = world.resources().get<RenderList>().instances,
+                                .debug = &world.resources().get<render::DebugDraw>(),
                                 .time = context.time,
                                 .background_color = request.background_color,
                                 .nebula_tint = request.nebula_tint,
                                 .overlay = request.overlay});
+    // Immediate mode: what was drawn this frame is forgotten.
+    world.resources().get<render::DebugDraw>().clear();
     if (!drawn) {
         request.error = drawn.error();
     }
@@ -231,13 +326,16 @@ Result<> model_v1_to_v2(reflect::Json& document) {
     return {};
 }
 
-/// The shape's mesh, uploaded under the shape's name.
+/// The shape's mesh, uploaded under the shape's name; `radius` gets its bounding radius.
 Result<render::MeshHandle> make_mesh(render::Renderer& renderer,
-                                     const assets::AssetHandle<geometry::ShapeDef>& shape) {
+                                     const assets::AssetHandle<geometry::ShapeDef>& shape,
+                                     f32& radius, usize& triangles) {
     auto mesh = geometry::generate(*shape);
     if (!mesh) {
         return std::unexpected(std::move(mesh.error()));
     }
+    radius = geometry::bounds(*mesh).radius;
+    triangles = mesh->triangle_count();
     return renderer.create_mesh(*mesh, shape.name());
 }
 
@@ -282,16 +380,19 @@ RenderLibrary create_render_library(render::Renderer& renderer, assets::AssetReg
             PLATO_LOG_ERROR("Shape {}: {}", info->name, shape.error());
             continue;
         }
-        auto mesh = make_mesh(renderer, *shape);
+        f32 radius = 0.0F;
+        usize count = 0;
+        auto mesh = make_mesh(renderer, *shape, radius, count);
         if (!mesh) {
             PLATO_LOG_ERROR("Shape {}: {}", info->name, mesh.error());
             continue;
         }
-        triangles += geometry::generate(**shape).value().triangle_count();
+        triangles += count;
         const u32 version = shape->version();
-        library.meshes.emplace(
-            info->name,
-            RenderLibrary::Mesh{.shape = std::move(*shape), .mesh = *mesh, .version = version});
+        library.meshes.emplace(info->name, RenderLibrary::Mesh{.shape = std::move(*shape),
+                                                               .mesh = *mesh,
+                                                               .version = version,
+                                                               .radius = radius});
     }
     PLATO_LOG_INFO("{} meshes generated from shapes ({} triangles); {} materials",
                    library.meshes.size(), triangles, library.materials.size());
@@ -317,13 +418,16 @@ usize refresh_render_library(RenderLibrary& library, render::Renderer& renderer)
             continue;
         }
         entry.version = entry.shape.version();
-        auto mesh = make_mesh(renderer, entry.shape);
+        f32 radius = 0.0F;
+        usize triangles = 0;
+        auto mesh = make_mesh(renderer, entry.shape, radius, triangles);
         if (!mesh) {
             PLATO_LOG_ERROR("Shape {} changed, but its mesh was kept: {}", name, mesh.error());
             continue;
         }
         renderer.destroy_mesh(entry.mesh);
         entry.mesh = *mesh;
+        entry.radius = radius;
         ++replaced;
         PLATO_LOG_INFO("Mesh {} generated again", name);
     }
@@ -334,7 +438,8 @@ Result<> register_types(reflect::TypeRegistry& types) {
     for (auto added :
          {types.add<ShipDef>("sandbox.ShipDef", 2), types.add<Velocity>("sandbox.Velocity"),
           types.add<Spin>("sandbox.Spin"), types.add<Model>("sandbox.Model", 2),
-          types.add<ShipTuning>("sandbox.ShipTuning"), types.add<Lifetime>("sandbox.Lifetime")}) {
+          types.add<ShipTuning>("sandbox.ShipTuning"), types.add<Lifetime>("sandbox.Lifetime"),
+          types.add<Traced>("sandbox.Traced")}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }
@@ -348,10 +453,21 @@ Result<> register_types(reflect::TypeRegistry& types) {
 Result<> add_components(ecs::ComponentTypes& components) {
     for (auto added :
          {components.add<ecs::Transform>(), components.add<Velocity>(), components.add<Spin>(),
-          components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>()}) {
+          components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
+          components.add<Traced>()}) {
         if (!added) {
             return added;
         }
+    }
+    return {};
+}
+
+Result<> Traced::validate() const {
+    if (points < 2 || points > 100'000) {
+        return fail(ErrorCode::InvalidData, "points must be 2-100000, not {}", points);
+    }
+    if (!(spacing >= 0.0)) {
+        return fail(ErrorCode::InvalidData, "spacing must not be negative");
     }
     return {};
 }
@@ -376,6 +492,8 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
     world.resources().emplace<InputFocus>();
     world.resources().emplace<RenderList>();
     world.resources().emplace<DrawRequest>();
+    world.resources().emplace<DebugView>();
+    world.resources().emplace<render::DebugDraw>();
 }
 
 Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
@@ -475,6 +593,18 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
     schedule.add(Phase::Sim, "Spin", spin, Access().read<Spin>().write<ecs::Transform>());
     schedule.add(Phase::Sim, "Expire", expire, Access().write<Lifetime>());
     if (rendering) {
+        // Trails are for looking at: a headless run does not keep them.
+        schedule.add(Phase::PostSim, "Record traces", record_traces,
+                     Access()
+                         .read<Traced, ecs::WorldTransform>()
+                         .write<TraceHistory>()
+                         .read_events<ShipCommand>());
+        schedule.add(Phase::Extract, "Debug shapes", debug_shapes,
+                     Access()
+                         .read_resource<DebugView, RenderLibrary>()
+                         .write_resource<render::DebugDraw>()
+                         .read<Ship, ShipControls, Velocity, Traced, TraceHistory, Model,
+                               ecs::WorldTransform, ecs::PreviousWorldTransform>());
         // The renderer is not thread-safe: these two run alone (no Access).
         schedule.add(Phase::Extract, "Collect meshes", collect_meshes);
         schedule.add(Phase::Render, "Draw", draw);

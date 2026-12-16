@@ -48,6 +48,9 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 - **Stats panel:** the sandbox shows frame times, GPU time per pass, GPU memory per heap,
   the renderer's counters, and every system's time with a switch to turn it off (F1
   hides it).
+- **Debug drawing (F3):** a grid, the ship's velocity and acceleration, trails, bounding
+  spheres and axes, switched in the stats panel; the inspector's selection is outlined
+  over everything. Engine code draws with `render::DebugDraw` (ADR 0015).
 - **Inspector (F2):** every entity, as a tree, with its components' fields; every loaded
   definition, edited as a copy and applied or saved to its file. "Save over the scene
   file" in the stats panel writes the running world back to `scene.world.json`.
@@ -56,7 +59,7 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   versions must match). The client records only while a profiler is connected and listens
   on localhost only. Other presets compile the zones out.
 - **RenderDoc (GPU):** launch the sandbox from RenderDoc and capture a frame. Each pass
-  (`Uploads`, `Sky`, `Meshes`, `Overlay`) is a labelled region, and every buffer, image and
+  (`Uploads`, `Sky`, `Meshes`, `Debug lines`, `Overlay`) is a labelled region, and every buffer, image and
   pipeline has a debug name.
 
 ### Sandbox controls
@@ -70,6 +73,7 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 | F | Camera follows the ship |
 | F1 | Show or hide the stats panel |
 | F2 | Show or hide the inspector: edit any entity's components or any loaded definition |
+| F3 | Debug drawing on or off (what it shows: the stats panel) |
 | P, `.`, `[` `]` | Pause, single step, time scale |
 | V, Esc | Toggle vsync, quit |
 
@@ -112,7 +116,8 @@ engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, 
 engine/render/    renderer: frames in flight, swapchain rebuilds, shader library (hot reload),
                   meshes, materials (unlit, lambert, Blinn-Phong, PBR; a pipeline per
                   kind), reverse-Z depth, camera and free-fly controller, procedural sky,
-                  GPU pass timings, overlay pass
+                  debug drawing (lines, arrows, spheres, grids, trails), GPU pass
+                  timings, overlay pass
 engine/ui/        Dear ImGui on the platform layer and renderer: debug UI, stats panels,
                   the inspector (widgets generated from reflection)
 engine/render/shaders/  Slang shaders (compiled at build time; lib/ holds shared modules)

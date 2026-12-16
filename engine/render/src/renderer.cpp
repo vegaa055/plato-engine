@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "background_pass.hpp"
+#include "debug_pass.hpp"
 #include "mesh_pass.hpp"
 
 namespace plato::render {
@@ -80,6 +81,7 @@ struct FrameSlot {
     /// This frame's lights, materials and instances, read by the mesh shaders. Written
     /// only once the GPU is done with the slot's previous frame.
     rhi::Buffer mesh_data;
+    rhi::Buffer debug_data; ///< this frame's debug line vertices
 };
 
 } // namespace
@@ -96,6 +98,7 @@ struct Renderer::Impl {
     /// Empty when their shaders are missing: frames are then a plain clear.
     std::optional<BackgroundPass> background;
     std::optional<MeshPass> mesh_pass;
+    std::optional<DebugPass> debug_pass;
     MeshStore meshes;
     MaterialStore materials;
     MaterialHandle default_material;
@@ -134,9 +137,11 @@ struct Renderer::Impl {
         meshes.clear();
         for (FrameSlot& frame : frames) {
             frame.mesh_data = {};
+            frame.debug_data = {};
         }
         depth.reset();
         profiler = {};
+        debug_pass.reset();
         mesh_pass.reset();
         background.reset();
         shaders.reset();
@@ -273,6 +278,10 @@ void Renderer::Impl::reload_shaders() {
     if (mesh_pass) {
         std::ranges::copy(mesh_pass->pipelines(), std::back_inserter(pipelines));
     }
+    if (debug_pass) {
+        pipelines.push_back(&debug_pass->tested());
+        pipelines.push_back(&debug_pass->overlay());
+    }
     for (ShaderPipeline* pipeline : pipelines) {
         const bool shader_changed = std::ranges::contains(changed, pipeline->shader_name());
         const bool format_changed = pipeline->color_format() != swapchain->format();
@@ -392,6 +401,15 @@ void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const F
     stats.draws = drawn.draws;
     stats.triangles = drawn.triangles;
     stats.pipeline_binds = drawn.pipeline_binds;
+    stats.debug_lines = 0;
+    if (debug_pass && view.debug != nullptr) {
+        const rhi::GpuScope scope(device, &profiler, cmd, "Debug lines");
+        if (auto lines = debug_pass->record(cmd, extent, view, frame.debug_data)) {
+            stats.debug_lines = *lines;
+        } else {
+            PLATO_LOG_ERROR("Debug lines not drawn: {}", lines.error());
+        }
+    }
     vkCmdEndRendering(cmd);
 
     // The overlay draws over the finished scene in a pass of its own: colour only,
@@ -533,6 +551,12 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
         impl->mesh_pass.emplace(std::move(*mesh_pass));
     } else {
         PLATO_LOG_WARN("No mesh pipeline ({}); meshes will not be drawn", mesh_pass.error());
+    }
+    if (auto debug_pass =
+            DebugPass::create(impl->device, *impl->shaders, color_format, depth_format)) {
+        impl->debug_pass.emplace(std::move(*debug_pass));
+    } else {
+        PLATO_LOG_WARN("No debug line pipeline ({}); debug drawing is off", debug_pass.error());
     }
     // The default material: white lambert, the look of meshes before materials.
     auto fallback = make_material({.shading = "lambert"}, "Default");

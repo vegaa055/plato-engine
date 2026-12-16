@@ -205,6 +205,7 @@ void renderer_section(const render::RendererStats& stats) {
         row("CPU waited on GPU", std::format("{:.2f} ms", stats.gpu_wait_ms));
         row("draws", std::format("{}", stats.draws));
         row("triangles", std::format("{}", stats.triangles));
+        row("debug lines", std::format("{}", stats.debug_lines));
         row("meshes", std::format("{}", stats.meshes));
         row("materials", std::format("{} ({} pipelines, {} bound)", stats.materials,
                                      stats.material_pipelines, stats.pipeline_binds));

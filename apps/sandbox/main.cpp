@@ -10,7 +10,9 @@
 // ship's direction of travel. A stats panel (Dear ImGui; F1 hides it) shows frame and GPU times per
 // pass, GPU memory, the renderer's counters, the simulation and the camera. The inspector (F2)
 // edits any entity's components and any loaded definition, live; "save over the scene file" in the
-// stats panel writes the world back to assets/sandbox/scene.world.json. It demonstrates the
+// stats panel writes the world back to assets/sandbox/scene.world.json. F3 switches debug
+// drawing: a grid, the ship's velocity and acceleration, trails, bounds and axes, and an
+// outline around the inspector's selection. It demonstrates the
 // main-loop pattern, through the system phases:
 //   - Input: held inputs (thrust) are sampled once per frame into a component, and
 //     one-off presses (boost, reset) become events the next tick reads once;
@@ -214,6 +216,7 @@ constexpr ActionId slower_action = "sim.slower"_action;
 constexpr ActionId vsync_action = "render.vsync"_action;
 constexpr ActionId stats_action = "ui.stats"_action;
 constexpr ActionId inspector_action = "ui.inspector"_action;
+constexpr ActionId debug_draw_action = "ui.debug_draw"_action;
 constexpr ActionId save_action = "world.save"_action;
 constexpr ActionId load_action = "world.load"_action;
 constexpr ActionId fly_action = "camera.fly"_action;
@@ -239,6 +242,7 @@ ActionMap make_actions() {
     actions.bind("sim.slower", KeyBinding{.key = Key::LeftBracket});
     actions.bind("render.vsync", KeyBinding{.key = Key::V});
     actions.bind("ui.stats", KeyBinding{.key = Key::F1});
+    actions.bind("ui.debug_draw", KeyBinding{.key = Key::F3});
     actions.bind("ui.inspector", KeyBinding{.key = Key::F2});
     actions.bind("world.save", KeyBinding{.key = Key::F5});
     actions.bind("world.load", KeyBinding{.key = Key::F9});
@@ -380,6 +384,11 @@ public:
         if (actions().pressed(inspector_action)) {
             show_inspector_ = !show_inspector_;
         }
+        if (actions().pressed(debug_draw_action)) {
+            DebugView& view = world_.resources().get<DebugView>();
+            view.enabled = !view.enabled;
+            PLATO_LOG_INFO("Debug drawing {}", view.enabled ? "on" : "off");
+        }
         if (actions().pressed(save_action)) {
             quick_save();
         }
@@ -431,6 +440,7 @@ public:
         if (renderer_ != nullptr) {
             const ecs::SystemContext frame_context = context(frame);
             schedule_.run(ecs::Phase::Extract, world_, frame_context);
+            outline_selection(frame.alpha);
 
             render::Camera view_camera = camera_;
             if (follow_) {
@@ -666,8 +676,50 @@ private:
             }
             ImGui::TextDisabled("Hold the right mouse button to fly");
         }
+        if (ImGui::CollapsingHeader("Debug drawing (F3)")) {
+            DebugView& view = world_.resources().get<DebugView>();
+            ImGui::Checkbox("on", &view.enabled);
+            ImGui::BeginDisabled(!view.enabled);
+            ImGui::Checkbox("grid", &view.grid);
+            ImGui::SameLine();
+            ImGui::Checkbox("vectors", &view.vectors);
+            ImGui::SetItemTooltip("The ship's velocity (green: where it is in a second) and "
+                                  "acceleration (orange: what it gains in a second)");
+            ImGui::SameLine();
+            ImGui::Checkbox("trails", &view.trails);
+            ImGui::Checkbox("bounds", &view.bounds);
+            ImGui::SameLine();
+            ImGui::Checkbox("axes", &view.axes);
+            ImGui::EndDisabled();
+            ImGui::Text("%u lines last frame", stats.debug_lines);
+        }
         ImGui::Checkbox("ImGui demo window", &show_demo_);
         ImGui::End();
+    }
+
+    /// The inspector's selection, outlined over everything: its axes and bounding sphere.
+    void outline_selection(f64 alpha) {
+        const ecs::Entity selected = inspector_.selected();
+        if (!show_inspector_ || !world_.registry().valid(selected) ||
+            !world_.registry().all_of<ecs::WorldTransform>(selected) ||
+            !world_.resources().get<DebugView>().enabled) {
+            return;
+        }
+        const ecs::Transform at =
+            ecs::interpolated_world_transform(world_.registry(), selected, alpha);
+        f64 radius = 1.0;
+        if (const auto* model = world_.registry().try_get<Model>(selected)) {
+            const RenderLibrary& library = world_.resources().get<RenderLibrary>();
+            if (const auto mesh = library.meshes.find(model->mesh); mesh != library.meshes.end()) {
+                const dvec3 scale = glm::abs(at.scale);
+                radius =
+                    static_cast<f64>(mesh->second.radius) * std::max({scale.x, scale.y, scale.z});
+            }
+        }
+        auto& draw = world_.resources().get<render::DebugDraw>();
+        draw.sphere(at.position, radius, render::debug_colors::selection, 32,
+                    render::DepthTest::Off);
+        draw.axes(at.position, at.rotation, radius * 1.5, render::DepthTest::Off);
     }
 
     void set_follow(bool follow) {
@@ -877,7 +929,8 @@ int main(int argc, char** argv) {
         PLATO_LOG_INFO("          . single step, [ ] time scale, V vsync, Esc quit;");
         PLATO_LOG_INFO("          hold right mouse to fly: mouse look, WASD/QE move, Shift fast,");
         PLATO_LOG_INFO("          wheel speed; right stick looks; F follows the ship;");
-        PLATO_LOG_INFO("          F1 stats panel, F2 inspector; F5 quick-save, F9 quick-load");
+        PLATO_LOG_INFO("          F1 stats panel, F2 inspector, F3 debug drawing; F5 quick-save,");
+        PLATO_LOG_INFO("          F9 quick-load");
     }
 
     // Declared after the renderer, so destroyed before it.
@@ -957,6 +1010,7 @@ int main(int argc, char** argv) {
                        stats.draws, stats.triangles, stats.meshes, stats.uploaded_bytes);
         PLATO_LOG_INFO("Materials: {}, {} pipelines, {} pipeline binds in the last frame",
                        stats.materials, stats.material_pipelines, stats.pipeline_binds);
+        PLATO_LOG_INFO("Debug lines: {} in the last frame", stats.debug_lines);
         if (app.stress()) {
             app.stress()->report();
         }

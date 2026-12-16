@@ -21,14 +21,16 @@
           "components": {
             "plato.Transform": { "position": [2.6, 0, 0], "scale": [0.5, 0.5, 0.5] },
             "sandbox.Model": { "mesh": "sandbox.meshes.moon", "material": "sandbox.materials.chalk", "tint": [0.8, 0.85, 0.95] },
-            "sandbox.Spin": { "angular_velocity": [0, 2.5, 0] }
+            "sandbox.Spin": { "angular_velocity": [0, 2.5, 0] },
+            "sandbox.Traced": { "points": 300, "spacing": 0.03, "color": [0.75, 0.8, 1] }
           },
           "children": [
             {
               "name": "satellite",
               "components": {
                 "plato.Transform": { "position": [1.8, 0, 0], "scale": [0.35, 0.35, 0.35] },
-                "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.gold", "tint": [1, 0.85, 0.3] }
+                "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.gold", "tint": [1, 0.85, 0.3] },
+                "sandbox.Traced": { "points": 900, "spacing": 0.02, "color": [1, 0.8, 0.3] }
               }
             }
           ]

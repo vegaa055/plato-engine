@@ -7,7 +7,8 @@
       "plato.Transform": {},
       "sandbox.Model": { "mesh": "sandbox.meshes.ship", "material": "sandbox.materials.hull" },
       "sandbox.ShipTuning": { "def": "sandbox.ship" },
-      "sandbox.Velocity": {}
+      "sandbox.Velocity": {},
+      "sandbox.Traced": { "points": 2000, "spacing": 0.1 }
     },
     "children": [
       {

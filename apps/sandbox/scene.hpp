@@ -24,12 +24,18 @@
 //   - a field of static asteroids (eight generated variants), a big cratered one
 //     turning slowly, and a 2 km moon 20 km away.
 //
+// Debug drawing (F3, and the stats panel's "Debug drawing" section): a grid in the
+// ship's plane, the ship's velocity (where it will be in a second) and acceleration, the
+// trails of entities marked sandbox.Traced (the ship, a moon and its satellite: a
+// spirograph), and on request bounding spheres and axes. The inspector's selection is
+// outlined over everything.
+//
 // Systems, by phase (in brackets: the stages that run at once with a job system):
 //   Input    Ship controls | Scripted thrust (headless)
 //   Sim      [Store previous transforms, Ship tuning] [Ship commands]
 //            [Exhaust, Ship thrust] [Integrate velocity] [Spin, Expire]
-//   PostSim  Update world transforms
-//   Extract  Collect meshes
+//   PostSim  Update world transforms, Record traces
+//   Extract  Collect meshes, Debug shapes
 //   Render   Draw
 //
 // Systems talk only through components, world resources and events: ShipControls and
@@ -82,8 +88,8 @@ struct ShipDef {
 };
 
 /// Registers the sandbox's definitions and saved components: sandbox.ShipDef,
-/// sandbox.Velocity, sandbox.Spin, sandbox.Model, sandbox.ShipTuning, sandbox.Lifetime.
-/// Register plato.Shape (geometry::register_types) too, for the meshes.
+/// sandbox.Velocity, sandbox.Spin, sandbox.Model, sandbox.ShipTuning, sandbox.Lifetime,
+/// sandbox.Traced. Register plato.Shape and plato.Material too, for the render library.
 Result<> register_types(reflect::TypeRegistry& types);
 /// The components a world file may hold and a save writes: plato.Transform and the
 /// sandbox's. Register the types first.
@@ -91,8 +97,8 @@ Result<> add_components(ecs::ComponentTypes& components);
 
 // --- Components ----------------------------------------------------------------------
 //
-// Saved (in world files): Velocity, Spin, Model, ShipTuning, Lifetime.
-// Derived at run time: Ship, ShipControls.
+// Saved (in world files): Velocity, Spin, Model, ShipTuning, Lifetime, Traced.
+// Derived at run time: Ship, ShipControls, TraceHistory.
 
 /// What an entity looks like: a mesh, its material, and a tint.
 ///
@@ -107,6 +113,23 @@ struct Model {
 
 struct Velocity {
     dvec3 linear{0.0}; ///< m/s, in the parent's frame (the world's, for a root).
+};
+
+/// Leaves a trail: the last `points` world positions, `spacing` metres apart, drawn in
+/// `color` while debug drawing shows trails.
+struct Traced {
+    u32 points = 600;
+    f64 spacing = 0.05; ///< m
+    vec3 color{0.4F, 0.75F, 1.0F};
+
+    /// 2-100 000 points; spacing not negative.
+    [[nodiscard]] Result<> validate() const;
+};
+
+/// A Traced entity's trail so far (added by "Record traces"; never saved). Cleared when
+/// the ship resets.
+struct TraceHistory {
+    render::Trail trail;
 };
 
 /// A constant angular velocity, rad/s, in the parent's frame.
@@ -180,7 +203,8 @@ struct RenderLibrary {
     struct Mesh {
         assets::AssetHandle<geometry::ShapeDef> shape; ///< kept loaded: it reloads
         render::MeshHandle mesh;
-        u32 version = 0; ///< of the shape the mesh was made from
+        u32 version = 0;   ///< of the shape the mesh was made from
+        f32 radius = 0.0F; ///< of the smallest origin-centred sphere around it
     };
     struct Material {
         assets::AssetHandle<render::MaterialDef> def; ///< kept loaded: it reloads
@@ -193,6 +217,16 @@ struct RenderLibrary {
     [[nodiscard]] render::MeshHandle find_mesh(std::string_view name) const;
     /// Null for an empty or unknown name: the renderer's default material.
     [[nodiscard]] render::MaterialHandle find_material(std::string_view name) const;
+};
+
+/// What debug drawing shows (the stats panel's checkboxes; F3 toggles `enabled`).
+struct DebugView {
+    bool enabled = true;
+    bool grid = true;
+    bool vectors = true; ///< the ship's velocity and acceleration
+    bool trails = true;
+    bool bounds = false; ///< a bounding sphere around every model
+    bool axes = false;   ///< every model's local axes
 };
 
 /// Filled by the app each frame before the Render phase.

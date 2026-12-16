@@ -4,6 +4,8 @@
 add_library(plato_render
     src/background_pass.cpp
     src/camera.cpp
+    src/debug_draw.cpp
+    src/debug_pass.cpp
     src/material.cpp
     src/mesh_pass.cpp
     src/renderer.cpp
@@ -20,7 +22,7 @@ plato_set_compile_options(plato_render)
 # Engine shaders, compiled to <build>/bin/shaders/*.spv. Apps that render depend on
 # this target so the shaders are always up to date.
 plato_add_shaders(plato_render_shaders
-    SOURCES      shaders/background.slang shaders/mesh.slang
+    SOURCES      shaders/background.slang shaders/debug.slang shaders/mesh.slang
     INCLUDE_DIRS shaders/lib
 )
 add_dependencies(plato_render plato_render_shaders)

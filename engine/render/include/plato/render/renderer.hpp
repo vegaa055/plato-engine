@@ -35,6 +35,9 @@
 // shading model, sidedness and blend gets its own pipeline. Every frame writes its
 // lights, materials and instances into one buffer the shaders read through pointers.
 //
+// Debug drawing (Phase 3.3): a FrameView may carry a DebugDraw; its lines are drawn
+// after the meshes, against their depth (or over everything), as one-pixel lines.
+//
 // Debug tooling (Phase 1.5): an optional Overlay (the debug UI) is drawn last, in its
 // own colour-only pass. Every pass is a labelled region of the command buffer (seen in
 // RenderDoc) and is timed on the GPU with timestamp queries (RendererStats::gpu_zones).
@@ -48,6 +51,7 @@
 #include <plato/core/result.hpp>
 #include <plato/core/types.hpp>
 #include <plato/render/camera.hpp>
+#include <plato/render/debug_draw.hpp>
 #include <plato/render/material.hpp>
 #include <plato/render/mesh.hpp>
 #include <plato/render/overlay.hpp>
@@ -93,6 +97,8 @@ struct FrameView {
     /// What to draw. Instances of destroyed meshes are skipped.
     std::span<const MeshInstance> meshes{};
     Lighting lighting{};
+    /// Lines, arrows and trails to draw over the scene. Null: none.
+    const DebugDraw* debug = nullptr;
     /// Seconds; drives the stars' twinkle. Pass simulated time to freeze it on pause.
     f64 time = 0.0;
     /// Deep-space colour behind the stars (linear RGB; alpha ignored).
@@ -125,6 +131,7 @@ struct RendererStats {
     u32 draws = 0;
     u64 triangles = 0;
     u32 pipeline_binds = 0;
+    u32 debug_lines = 0;
     /// Meshes alive, and bytes uploaded to the GPU so far.
     usize meshes = 0;
     u64 uploaded_bytes = 0;

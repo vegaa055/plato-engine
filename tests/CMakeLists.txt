@@ -87,6 +87,7 @@ add_test(NAME plato_geometry_tests COMMAND plato_geometry_tests)
 add_executable(plato_render_tests
     main.cpp
     render/test_camera.cpp
+    render/test_debug_draw.cpp
     render/test_mesh.cpp
     render/test_shader_library.cpp
 )

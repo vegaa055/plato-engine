@@ -80,7 +80,7 @@ inspector, saves, reloads identically, and hot-reloads when its file changes on 
 |---|---|---|
 | 3.1 ✅ | Procedural primitives | Cube, UV/ico-sphere, cylinder, low-poly asteroid generator (noise-displaced icosphere), flat shading; shapes as `plato.Shape` assets, regenerated on reload (ADR 0013) |
 | 3.2 ✅ | Materials v1 | `MaterialDef` asset, Lambert/Blinn-Phong → simple PBR-lite, per-material pipelines; frame data through buffer device addresses (ADR 0014) |
-| 3.3 | Debug draw | Immediate-mode lines, arrows, spheres, grids, **orbit trails**, velocity/force vectors (you will use these constantly) |
+| 3.3 ✅ | Debug draw | Immediate-mode lines, arrows, spheres, grids, **orbit trails**, velocity/force vectors (you will use these constantly); camera-relative from doubles, depth-tested or over everything (ADR 0015) |
 | 3.4 | Voxels | Chunked grid (`ivec3 → 32³ chunk` hash map), palette compression, **greedy meshing** on worker threads, FastNoise2 generation, add/remove voxels |
 | 3.5 | Space look v1 | Directional "sun" light, shadow map, procedural starfield (point sprites), skybox |
 | 3.6 | Asset import | fastgltf import + meshoptimizer, offline **cooker** (`source → .pmesh` binary) |

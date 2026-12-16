@@ -28,6 +28,7 @@ struct ShaderPipelineConfig {
     bool depth_write = false;
     VkCullModeFlags cull_mode = VK_CULL_MODE_NONE;
     rhi::BlendMode blend = rhi::BlendMode::Opaque;
+    VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     std::string vertex_entry = "vs_main";
     std::string fragment_entry = "fs_main";
 };

@@ -273,6 +273,11 @@ generated again. Materials work the same way (ADR 0014): a `plato.Material` name
 shading model (unlit, lambert, Blinn-Phong, PBR) and its parameters, the renderer turns
 it into a material handle instances use, and a reload updates it in place.
 
+Debug drawing is the exception to keeping state: `render::DebugDraw` (ADR 0015) is
+immediate mode. Systems add lines, arrows, spheres, grids and trails in world-space
+doubles each frame; the renderer draws them camera-relative after the meshes and the
+list is cleared. Trails are the one thing kept, by whoever moves (`render::Trail`).
+
 ### 4.5 Core data structures
 
 | Structure | Used for | Phase |
