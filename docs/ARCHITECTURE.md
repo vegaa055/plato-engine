@@ -79,7 +79,8 @@ voxel  ──► ecs, assets      (voxel/render glue lives in render/)
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
 - `core` depends on nothing but the standard library and GLM.
-- `ecs` depends on `core` and EnTT only until `reflect` and `assets` exist (Phases 2.2–2.3).
+- `ecs` depends on `core` and EnTT, and privately on `reflect` to register its components.
+  `assets` joins in Phase 2.3.
 - If a module needs something from a module "above" it, add an event or interface in the lower
   module. Do not add an include upward.
 
@@ -199,6 +200,9 @@ Rules for definitions:
   load/save, the binary format, the ImGui inspector and diffing.
 - Every file carries `$type` with a schema version. Loading an old version runs a migration
   function, so asset files never silently break.
+- Reading is strict: an unknown key or a short vector is an error with the file's line and
+  column. A missing key keeps the member's default, so adding a defaulted member needs no
+  new version. Renaming, removing or re-meaning one does (ADR 0008).
 - Definitions reference each other by `AssetId` (a readable string, hashed to 64 bits at cook time).
   They never embed each other.
 - Render-only data (materials, meshes) is referenced *from* definitions but never read by `sim`.

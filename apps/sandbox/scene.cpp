@@ -1,7 +1,9 @@
 #include "scene.hpp"
 
+#include <plato/core/file.hpp>
 #include <plato/core/log.hpp>
 #include <plato/ecs/hierarchy.hpp>
+#include <plato/reflect/registry.hpp>
 
 #include <utility>
 
@@ -199,7 +201,36 @@ std::optional<SceneMeshes> create_scene_meshes(render::Renderer& renderer) {
     return SceneMeshes{.cube = *cube, .box = *box, .ship = *ship};
 }
 
-Scene build_scene(ecs::World& world, ActionMap actions, const std::optional<SceneMeshes>& meshes) {
+Result<> register_types(reflect::TypeRegistry& types) {
+    for (auto added : {types.add<ShipDef>("sandbox.ShipDef"), types.add<Ship>("sandbox.Ship"),
+                       types.add<Velocity>("sandbox.Velocity"), types.add<Spin>("sandbox.Spin")}) {
+        if (!added) {
+            return std::unexpected(std::move(added.error()));
+        }
+    }
+    return {};
+}
+
+Result<ShipDef> load_ship_def(const reflect::TypeRegistry& types,
+                              const std::filesystem::path& path) {
+    auto text = files::read_text(path);
+    if (!text) {
+        return std::unexpected(std::move(text.error()));
+    }
+    auto def = reflect::from_json<ShipDef>(types, *text);
+    if (!def) {
+        return fail(def.error().code, "{}: {}", path.string(), def.error().message);
+    }
+    if (!(def->mass > 0.0) || !(def->max_thrust >= 0.0) || !(def->boost_delta_v >= 0.0)) {
+        return fail(ErrorCode::InvalidData,
+                    "{}: mass must be positive, max_thrust and boost_delta_v not negative",
+                    path.string());
+    }
+    return def;
+}
+
+Scene build_scene(ecs::World& world, ActionMap actions, const std::optional<SceneMeshes>& meshes,
+                  const ShipDef& ship) {
     world.resources().emplace<ActionMap>(std::move(actions));
     world.resources().emplace<ShipCommands>();
     world.resources().emplace<InputFocus>();
@@ -207,11 +238,11 @@ Scene build_scene(ecs::World& world, ActionMap actions, const std::optional<Scen
     world.resources().emplace<DrawRequest>();
 
     Scene scene;
-    const ecs::Transform ship_start{.position = dvec3(0.0, -6.0, 0.0)};
+    const ecs::Transform ship_start{.position = ship.start_position};
     scene.ship = spawn(world, ship_start);
-    world.registry().emplace<Ship>(scene.ship, Ship{.mass = ship_mass,
-                                                    .max_thrust = max_thrust,
-                                                    .boost_delta_v = boost_delta_v,
+    world.registry().emplace<Ship>(scene.ship, Ship{.mass = ship.mass,
+                                                    .max_thrust = ship.max_thrust,
+                                                    .boost_delta_v = ship.boost_delta_v,
                                                     .start = ship_start});
     world.registry().emplace<ShipControls>(scene.ship);
     world.registry().emplace<Velocity>(scene.ship);

@@ -89,6 +89,15 @@ target_compile_definitions(plato_render_tests PRIVATE PLATO_SLANGC="${PLATO_SLAN
 plato_set_compile_options(plato_render_tests)
 add_test(NAME plato_render_tests COMMAND plato_render_tests)
 
+# --- reflect: type registry, JSON and binary files, migrations ----------------------
+add_executable(plato_reflect_tests
+    main.cpp
+    reflect/test_reflect.cpp
+)
+target_link_libraries(plato_reflect_tests PRIVATE plato::reflect doctest::doctest)
+plato_set_compile_options(plato_reflect_tests)
+add_test(NAME plato_reflect_tests COMMAND plato_reflect_tests)
+
 # --- ecs: world, hierarchy, transforms, schedule ---------------------------------
 add_executable(plato_ecs_tests
     main.cpp

@@ -1,5 +1,8 @@
 // The sandbox scene as entities, components and systems.
 //
+// The ship's tuning is data: assets/sandbox/ship.def.json, a sandbox.ShipDef. Edit it
+// and restart (hot reload comes with the asset system in Phase 2.3).
+//
 // Entities:
 //   - a ship (Newtonian: thrust, velocity, no friction) with two engine pods as
 //     children;
@@ -27,13 +30,37 @@
 #include <plato/platform/actions.hpp>
 #include <plato/render/renderer.hpp>
 
+#include <filesystem>
 #include <optional>
 #include <vector>
+
+namespace plato::reflect {
+class TypeRegistry;
+}
 
 namespace sandbox {
 
 using namespace plato;
 using namespace plato::literals;
+
+// --- Definitions ---------------------------------------------------------------------
+
+/// The ship's tuning, read from assets/sandbox/ship.def.json. The defaults are only
+/// what a file that leaves a value out gets.
+struct ShipDef {
+    f64 mass = 1.0_tonne;                 ///< kg
+    f64 max_thrust = 2000.0;              ///< N
+    f64 boost_delta_v = 10.0_mps;         ///< m/s per boost
+    dvec3 start_position{0.0, -6.0, 0.0}; ///< m
+};
+
+/// Registers the sandbox's definitions and components: sandbox.ShipDef, sandbox.Ship,
+/// sandbox.Velocity and sandbox.Spin.
+Result<> register_types(reflect::TypeRegistry& types);
+
+/// Reads and checks a ShipDef (positive mass, non-negative thrust and boost).
+[[nodiscard]] Result<ShipDef> load_ship_def(const reflect::TypeRegistry& types,
+                                            const std::filesystem::path& path);
 
 // --- Components ----------------------------------------------------------------------
 
@@ -95,10 +122,6 @@ struct DrawRequest {
 
 // --- The scene -----------------------------------------------------------------------
 
-constexpr f64 ship_mass = 1.0_tonne;
-constexpr f64 max_thrust = 2000.0; // newtons -> 2 m/s^2 at full thrust
-constexpr f64 boost_delta_v = 10.0_mps;
-
 constexpr ActionId reset_action = "ship.reset"_action;
 constexpr ActionId boost_action = "ship.boost"_action;
 constexpr ActionId thrust_x_action = "ship.thrust_x"_action;
@@ -120,7 +143,8 @@ struct Scene {
 
 /// Creates the entities and resources (ActionMap included). Without meshes (headless)
 /// only what the simulation needs is created.
-Scene build_scene(ecs::World& world, ActionMap actions, const std::optional<SceneMeshes>& meshes);
+Scene build_scene(ecs::World& world, ActionMap actions, const std::optional<SceneMeshes>& meshes,
+                  const ShipDef& ship);
 
 /// `scripted`: full thrust along +x instead of reading input (the headless check).
 /// `rendering`: add the Extract and Render systems.

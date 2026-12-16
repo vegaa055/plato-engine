@@ -12,7 +12,7 @@ physics at the core, with rendering as an observer of the simulation.
 ## Building
 
 Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 18+ or MSVC 17.10+).
-Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, SPIRV-Reflect, EnTT,
+Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, SPIRV-Reflect, EnTT, glaze,
 Dear ImGui, doctest, and Tracy for profiling builds) are downloaded
 automatically on first configure, which takes a few minutes because SDL3 is built from source.
 If `VCPKG_ROOT` is set, you can use the `vcpkg-*` presets instead.
@@ -89,6 +89,8 @@ engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O, file 
                allocators (arena, pool), containers (SlotMap, RingBuffer, TripleBuffer)
 engine/platform/  SDL3 layer: window, events, input state, input actions, running processes
 engine/runtime/   main loop: fixed-step simulation, interpolated render, headless mode
+engine/reflect/   type registry (glaze): JSON definition files with "$type": "name@version",
+                  schema migrations, a binary form (BEVE), field access by name
 engine/ecs/       entities and components (EnTT): transforms with parent-child hierarchy,
                   system phases (Input, Sim, PostSim, Extract, Render) and their schedule
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
@@ -106,6 +108,8 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
                `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--no-hot-reload`,
                `--no-ui`
+assets/        source assets, copied to <build>/bin/assets (sandbox/ship.def.json: the
+               sandbox ship's mass, thrust, boost and start position)
 tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions
 ```

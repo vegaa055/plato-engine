@@ -52,9 +52,12 @@
 #include <plato/core/version.hpp>
 #include <plato/ecs/schedule.hpp>
 #include <plato/ecs/transform.hpp>
+#include <plato/ecs/types.hpp>
 #include <plato/platform/actions.hpp>
+#include <plato/platform/os.hpp>
 #include <plato/platform/platform.hpp>
 #include <plato/platform/window.hpp>
+#include <plato/reflect/registry.hpp>
 #include <plato/render/renderer.hpp>
 #include <plato/runtime/main_loop.hpp>
 #include <plato/ui/debug_ui.hpp>
@@ -271,8 +274,8 @@ struct ShipState {
 class SandboxApp final : public Application {
 public:
     SandboxApp(Window* window, render::Renderer* renderer, ui::DebugUi* debug_ui,
-               std::optional<SceneMeshes> meshes, ActionMap actions, bool scripted,
-               std::optional<ResizeStress> stress)
+               std::optional<SceneMeshes> meshes, ActionMap actions, const ShipDef& ship,
+               bool scripted, std::optional<ResizeStress> stress)
         : window_(window)
         , renderer_(renderer)
         , ui_(debug_ui)
@@ -280,7 +283,7 @@ public:
         , stress_(stress) {
         camera_.position = dvec3(0.0, 2.0, 20.0);
         controller_.look_at(camera_, dvec3(0.0, -1.0, 0.0));
-        scene_ = build_scene(world_, std::move(actions), meshes);
+        scene_ = build_scene(world_, std::move(actions), meshes, ship);
         add_scene_systems(schedule_, scripted, renderer != nullptr);
     }
 
@@ -577,8 +580,9 @@ private:
 
 /// The headless run is constant acceleration from rest: x(t) = a t^2 / 2 exactly.
 /// Semi-implicit Euler overshoots by a * dt * t / 2, a known, first-order error.
-void report_headless_check(const ShipState& state, const RunSummary& summary, f64 dt) {
-    const f64 a = max_thrust / ship_mass;
+void report_headless_check(const ShipDef& ship, const ShipState& state, const RunSummary& summary,
+                           f64 dt) {
+    const f64 a = ship.max_thrust / ship.mass;
     const f64 t = summary.sim_seconds;
     const f64 exact = 0.5 * a * t * t;
     const f64 predicted_error = 0.5 * a * dt * t;
@@ -596,6 +600,24 @@ int main(int argc, char** argv) {
     const Options options = parse_options(std::span(argv, static_cast<std::size_t>(argc)));
     PLATO_LOG_INFO("Plato Engine {} sandbox ({})", version_string,
                    options.headless ? "headless" : "windowed");
+
+    // Types first: definitions are read through the registry.
+    reflect::TypeRegistry types;
+    if (auto registered =
+            ecs::register_types(types).and_then([&] { return register_types(types); });
+        !registered) {
+        PLATO_LOG_FATAL("Could not register types: {}", registered.error());
+        return EXIT_FAILURE;
+    }
+    const std::filesystem::path ship_path =
+        executable_directory() / "assets" / "sandbox" / "ship.def.json";
+    const auto ship = load_ship_def(types, ship_path);
+    if (!ship) {
+        PLATO_LOG_FATAL("Could not load the ship: {}", ship.error());
+        return EXIT_FAILURE;
+    }
+    PLATO_LOG_INFO("{} types registered; ship: {} kg, {} N, from {}", types.size(), ship->mass,
+                   ship->max_thrust, ship_path.string());
 
     auto platform = Platform::create(
         {.app_name = "Plato sandbox", .video = !options.headless, .gamepads = !options.headless});
@@ -665,7 +687,7 @@ int main(int argc, char** argv) {
     };
     MainLoop loop(*platform, config);
     SandboxApp app(window ? &*window : nullptr, renderer ? &*renderer : nullptr,
-                   debug_ui ? &*debug_ui : nullptr, meshes, make_actions(), options.headless,
+                   debug_ui ? &*debug_ui : nullptr, meshes, make_actions(), *ship, options.headless,
                    options.resize_stress && window ? std::optional<ResizeStress>(ResizeStress{})
                                                    : std::nullopt);
 
@@ -673,7 +695,7 @@ int main(int argc, char** argv) {
     PLATO_LOG_INFO("Ran {} frames and {} ticks: {:.2f} simulated s in {:.3f} real s",
                    summary.frames, summary.ticks, summary.sim_seconds, summary.real_seconds);
     if (options.headless) {
-        report_headless_check(app.state(), summary, loop.clock().tick_seconds());
+        report_headless_check(*ship, app.state(), summary, loop.clock().tick_seconds());
     }
 
     bool ok = !app.render_failed();

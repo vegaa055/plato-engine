@@ -110,6 +110,21 @@ FetchContent_Declare(SPIRV-Reflect
 )
 FetchContent_MakeAvailable(SPIRV-Reflect)
 
+# --- glaze: JSON and binary (BEVE) serialization -------------------------------
+# Header-only, C++23. Reflects aggregate structs at compile time; plato::reflect
+# builds its run-time type registry on top.
+set(glaze_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(glaze_INSTALL        OFF CACHE BOOL "" FORCE)
+set(glaze_ENABLE_SSL     OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(glaze
+    GIT_REPOSITORY https://github.com/stephenberry/glaze.git
+    GIT_TAG        v9.1.0
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    FIND_PACKAGE_ARGS 9.1 CONFIG
+)
+FetchContent_MakeAvailable(glaze)
+
 # --- EnTT: entity-component storage ----------------------------------------
 # Header-only. v4 needs C++20; the engine builds as C++23.
 FetchContent_Declare(EnTT

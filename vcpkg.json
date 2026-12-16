@@ -11,6 +11,7 @@
     "vk-bootstrap",
     "vulkan-memory-allocator",
     "doctest",
-    "entt"
+    "entt",
+    "glaze"
   ]
 }
