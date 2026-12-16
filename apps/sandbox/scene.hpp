@@ -9,13 +9,19 @@
 // The ship's tuning is data too: sandbox.ship (assets/sandbox/ship.def.json, a
 // sandbox.ShipDef), which the ship's ShipTuning names. Edits apply within a second.
 //
+// So are the meshes: every plato.Shape asset (assets/sandbox/meshes/*.shape.json) is
+// generated and uploaded at start-up, and Model names one ("sandbox.meshes.moon").
+// Edit a shape file, or a shape in the inspector's Definitions tab, and its mesh is
+// generated again.
+//
 // Entities (from the file):
 //   - a ship (Newtonian: thrust, velocity, no friction) with two engine pods as
 //     children; a boost leaves a puff of exhaust (the prefab sandbox.prefabs.puff) that drifts
 //     and expires;
-//   - a spinning cube carrying three "moons" (children, so they turn with it); one moon
+//   - a spinning cube carrying three moons (children, so they turn with it); one moon
 //     spins too and carries a tiny satellite of its own (a third level);
-//   - a field of static rocks, and a 2 km box 20 km away.
+//   - a field of static asteroids (eight generated variants), a big cratered one
+//     turning slowly, and a 2 km moon 20 km away.
 //
 // Systems, by phase (in brackets: the stages that run at once with a job system):
 //   Input    Ship controls | Scripted thrust (headless)
@@ -40,6 +46,7 @@
 #include <plato/ecs/schedule.hpp>
 #include <plato/ecs/transform.hpp>
 #include <plato/ecs/world_file.hpp>
+#include <plato/geometry/shape.hpp>
 #include <plato/platform/actions.hpp>
 #include <plato/render/renderer.hpp>
 
@@ -75,6 +82,7 @@ struct ShipDef {
 
 /// Registers the sandbox's definitions and saved components: sandbox.ShipDef,
 /// sandbox.Velocity, sandbox.Spin, sandbox.Model, sandbox.ShipTuning, sandbox.Lifetime.
+/// Register plato.Shape (geometry::register_types) too, for the meshes.
 Result<> register_types(reflect::TypeRegistry& types);
 /// The components a world file may hold and a save writes: plato.Transform and the
 /// sandbox's. Register the types first.
@@ -85,7 +93,10 @@ Result<> add_components(ecs::ComponentTypes& components);
 // Saved (in world files): Velocity, Spin, Model, ShipTuning, Lifetime.
 // Derived at run time: Ship, ShipControls.
 
-/// What an entity looks like: a mesh by name ("cube", "box" or "ship"), tinted.
+/// What an entity looks like: a mesh, tinted.
+///
+/// Version 2: `mesh` names a plato.Shape asset ("sandbox.meshes.box"); version 1 had
+/// short names ("box"), which load as "sandbox.meshes.box".
 struct Model {
     std::string mesh;
     vec3 tint{1.0F};
@@ -161,9 +172,16 @@ struct SceneServices {
     }
 };
 
-/// Meshes by the names Model uses. Empty when headless.
+/// The meshes Model names, by shape asset name. Empty when headless.
 struct MeshLibrary {
-    std::map<std::string, render::MeshHandle, std::less<>> meshes;
+    struct Entry {
+        assets::AssetHandle<geometry::ShapeDef> shape; ///< kept loaded: it reloads
+        render::MeshHandle mesh;
+        u32 version = 0; ///< of the shape the mesh was made from
+    };
+    std::map<std::string, Entry, std::less<>> meshes;
+
+    [[nodiscard]] render::MeshHandle find(std::string_view name) const;
 };
 
 /// Filled by the app each frame before the Render phase.
@@ -183,9 +201,14 @@ constexpr ActionId boost_action = "ship.boost"_action;
 constexpr ActionId thrust_x_action = "ship.thrust_x"_action;
 constexpr ActionId thrust_y_action = "ship.thrust_y"_action;
 
-/// The meshes Model names, uploaded once at start-up: "cube" (a different colour on
-/// each face), "box" (a white unit cube, tinted per instance) and "ship".
-[[nodiscard]] std::optional<MeshLibrary> create_meshes(render::Renderer& renderer);
+/// Generates and uploads a mesh for every plato.Shape asset. A shape that fails to load
+/// or generate is logged and left out (Model names it in vain: nothing is drawn).
+[[nodiscard]] MeshLibrary create_meshes(render::Renderer& renderer, assets::AssetRegistry& assets);
+
+/// Generates the meshes whose shapes were reloaded (call after AssetRegistry::update).
+/// The old mesh is destroyed once the new one is up; if generating fails, it stays.
+/// Returns how many meshes were replaced.
+usize refresh_meshes(MeshLibrary& library, render::Renderer& renderer);
 
 /// Adds the scene's resources to an empty world. Load a scene next.
 void init_world(ecs::World& world, ActionMap actions, SceneServices services, MeshLibrary meshes);

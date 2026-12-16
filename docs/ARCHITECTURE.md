@@ -50,6 +50,7 @@ plato-engine/
 │  ├─ reflect/    type registry, serialization (JSON text + binary cooked)
 │  ├─ assets/     asset registry, handles, loaders, cooking, hot reload
 │  ├─ ecs/        EnTT wrapper, scheduling, scene/world serialization
+│  ├─ geometry/   CPU meshes: primitives, asteroids, shapes as definitions
 │  ├─ sim/        units, frames, integrators, N-body, orbital mechanics, time control
 │  ├─ physics/    Jolt bridge (rigid bodies, collision), gravity coupling
 │  ├─ voxel/      chunk storage, meshing, generation, voxel collision
@@ -71,6 +72,7 @@ plato-engine/
 ```
 ui ──► render ──► rhi ──► platform ──► core
  │       │
+ │       ├──► geometry ──► reflect, core   (MeshData is geometry's)
  │       └──(reads snapshots only)──► sim
  └──► ecs (world and schedule panels)
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
@@ -262,6 +264,12 @@ runs, with widgets generated from each type's reflected fields: components in pl
 published like a hot reload and can be saved back to its file. A newly registered type
 needs no UI code to be inspected.
 
+Meshes follow the same split (ADR 0013): a `plato.Shape` definition names a generator
+and its parameters (`"kind": "asteroid"`, a seed, roughness, craters), and the mesh is
+built from it on the CPU (`geometry::generate`) and uploaded. The mesh is runtime state,
+the shape is the data: edit the file or the shape in the inspector and the mesh is
+generated again.
+
 ### 4.5 Core data structures
 
 | Structure | Used for | Phase |
@@ -323,9 +331,9 @@ FetchContent. See [decision 0001](decisions/0001-build-and-dependencies.md).
 | Jobs | **enkiTS**, behind `plato::JobSystem` (Jolt gets an adapter) | Parallel systems, asset loads, later meshing and N-body (ADR 0011) |
 | Meshes | **fastgltf**, **meshoptimizer** | glTF import, index/vertex optimization, meshlets |
 | Textures | **stb_image**, **KTX-Software** (BasisU) | Load source images, ship compressed GPU textures |
-| Noise | **FastNoise2** | Voxel terrain, asteroids, planet surfaces |
+| Noise | Plato's own gradient noise and fBm (`core/noise.hpp`, deterministic, double); **FastNoise2** from Phase 3.4 | Asteroids and shapes now (ADR 0013); voxel terrain and planet surfaces, where speed counts |
 | Hot reload | Plato's own polling `FileWatcher` (core); **efsw** if polling stops scaling | Watch files, reload assets and shaders |
-| Random | **PCG** | Small, fast, seedable, reproducible |
+| Random | **PCG** (PCG32, written out in `core/random.hpp`) | Small, fast, seedable, reproducible on every platform |
 | Audio | **miniaudio** (or SDL3 audio) | Simple, embeddable |
 | Astronomy data | **CSPICE** (JPL ephemerides), **ERFA** (time scales) | Real solar-system positions; TDB/UTC/TAI conversions |
 | Scripting (later) | **Lua + sol2** | Gameplay scripts that only read and write components |

@@ -1,0 +1,9 @@
+{
+  "$type": "plato.Shape@1",
+  "$id": "sandbox.meshes.planet",
+  "kind": "uv_sphere",
+  "size": [1, 1, 1],
+  "detail": 64,
+  "flat": false,
+  "color": [1, 1, 1]
+}

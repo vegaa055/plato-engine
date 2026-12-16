@@ -9,6 +9,7 @@ add_library(plato_core
     src/fixed_step.cpp
     src/id.cpp
     src/jobs.cpp
+    src/noise.cpp
     src/log.cpp
     src/memory/arena.cpp
     src/memory/pool.cpp

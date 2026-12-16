@@ -1,5 +1,6 @@
-// Mesh data and the mesh pass's per-instance maths (no GPU needed).
+// The mesh pass's per-instance maths (no GPU needed).
 #include <plato/core/units.hpp>
+#include <plato/geometry/primitives.hpp>
 #include <plato/render/camera.hpp>
 #include <plato/render/mesh.hpp>
 
@@ -32,50 +33,11 @@ f32 vulkan_signed_area(const std::array<vec2, 3>& p) {
 
 } // namespace
 
-TEST_CASE("boxes: 24 flat vertices, triangles wound counter-clockwise from outside") {
-    const vec3 half(1.0F, 2.0F, 0.5F);
-    const MeshData box = make_box(half, vec3(0.5F));
-    REQUIRE(box.vertices.size() == 24);
-    REQUIRE(box.indices.size() == 36);
-    CHECK(std::ranges::all_of(box.indices, [](u32 i) { return i < 24; }));
-
-    for (const Vertex& v : box.vertices) {
-        CHECK(glm::length(v.normal) == doctest::Approx(1.0F));
-        CHECK(std::abs(v.position.x) == doctest::Approx(half.x));
-        CHECK(std::abs(v.position.y) == doctest::Approx(half.y));
-        CHECK(std::abs(v.position.z) == doctest::Approx(half.z));
-        // On the face its normal says it is on.
-        CHECK(glm::dot(v.position, v.normal) > 0.0F);
-        CHECK(v.color == vec3(0.5F));
-    }
-    for (usize t = 0; t < box.indices.size(); t += 3) {
-        const Vertex& a = box.vertices[box.indices[t]];
-        const Vertex& b = box.vertices[box.indices[t + 1]];
-        const Vertex& c = box.vertices[box.indices[t + 2]];
-        // Counter-clockwise seen from outside: (b - a) x (c - a) points outward.
-        const vec3 geometric =
-            glm::normalize(glm::cross(b.position - a.position, c.position - a.position));
-        CHECK(glm::dot(geometric, a.normal) == doctest::Approx(1.0F));
-        CHECK(a.normal == b.normal);
-        CHECK(a.normal == c.normal);
-    }
-}
-
-TEST_CASE("boxes take a colour per face") {
-    const vec3 colors[6] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 0}, {0, 1, 1}, {1, 0, 1}};
-    const MeshData box = make_box(vec3(1.0F), colors);
-    // +x, -x, +y, -y, +z, -z, four vertices each.
-    CHECK(box.vertices[0].normal == vec3(1, 0, 0));
-    CHECK(box.vertices[0].color == colors[0]);
-    CHECK(box.vertices[20].normal == vec3(0, 0, -1));
-    CHECK(box.vertices[20].color == colors[5]);
-}
-
 TEST_CASE("faces toward the camera are front faces after projection") {
     // The whole chain the GPU sees: object -> camera-relative world -> view -> clip,
     // with the projection's y flip. Faces the camera can see must have positive
     // Vulkan area (kept by back-face culling); faces turned away, negative.
-    const MeshData box = make_box(vec3(1.0F), vec3(1.0F));
+    const MeshData box = geometry::make_box(vec3(2.0F), vec3(1.0F));
     Camera camera;
     FreeFlyController controller;
     const MeshInstance instance{.position = dvec3(29.0, 20.0, 50.0),

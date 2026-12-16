@@ -185,7 +185,7 @@ void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
         }
         const ecs::Transform shown =
             ecs::interpolated_world_transform(registry, entity, context.alpha);
-        instances.push_back({.mesh = mesh->second,
+        instances.push_back({.mesh = mesh->second.mesh,
                              .position = shown.position,
                              .orientation = shown.rotation,
                              .scale = shown.scale,
@@ -216,39 +216,98 @@ Result<> ship_def_v1_to_v2(reflect::Json& document) {
     return {};
 }
 
-} // namespace
-
-std::optional<MeshLibrary> create_meshes(render::Renderer& renderer) {
-    const vec3 face_colors[6] = {{0.9F, 0.2F, 0.15F},  {0.25F, 0.9F, 0.9F}, // +x red, -x cyan
-                                 {0.25F, 0.85F, 0.2F}, {0.9F, 0.3F, 0.85F}, // +y green, -y magenta
-                                 {0.2F, 0.35F, 0.95F}, {0.95F, 0.85F, 0.2F}}; // +z blue, -z yellow
-    auto cube = renderer.create_mesh(render::make_box(vec3(1.0F), face_colors), "Cube");
-    auto box = renderer.create_mesh(render::make_box(vec3(0.5F), vec3(1.0F)), "Box");
-    auto ship = renderer.create_mesh(
-        render::make_box(vec3(0.35F, 0.8F, 0.2F), vec3(0.85F, 0.8F, 0.7F)), "Ship");
-    for (const auto* created : {&cube, &box, &ship}) {
-        if (!*created) {
-            PLATO_LOG_FATAL("Could not create the scene's meshes: {}", created->error());
-            return std::nullopt;
+/// Version 1 named the sandbox's built-in meshes ("box"); they are shape assets now.
+Result<> model_v1_to_v2(reflect::Json& document) {
+    if (reflect::Json* mesh = reflect::find_field(document, "mesh"); mesh != nullptr) {
+        if (!mesh->is_string()) {
+            return fail(ErrorCode::InvalidData, "mesh must be a string");
+        }
+        const std::string name = mesh->get<std::string>();
+        if (name.find('.') == std::string::npos) {
+            reflect::set_field(document, "mesh", reflect::Json("sandbox.meshes." + name));
         }
     }
+    return {};
+}
+
+/// The shape's mesh, uploaded under the shape's name.
+Result<render::MeshHandle> make_mesh(render::Renderer& renderer,
+                                     const assets::AssetHandle<geometry::ShapeDef>& shape) {
+    auto mesh = geometry::generate(*shape);
+    if (!mesh) {
+        return std::unexpected(std::move(mesh.error()));
+    }
+    return renderer.create_mesh(*mesh, shape.name());
+}
+
+} // namespace
+
+render::MeshHandle MeshLibrary::find(std::string_view name) const {
+    const auto entry = meshes.find(name);
+    return entry != meshes.end() ? entry->second.mesh : render::MeshHandle{};
+}
+
+MeshLibrary create_meshes(render::Renderer& renderer, assets::AssetRegistry& assets) {
     MeshLibrary library;
-    library.meshes.emplace("cube", *cube);
-    library.meshes.emplace("box", *box);
-    library.meshes.emplace("ship", *ship);
+    usize triangles = 0;
+    for (const assets::AssetInfo* info : assets.assets()) {
+        if (info->type != "plato.Shape") {
+            continue;
+        }
+        auto shape = assets.load_now<geometry::ShapeDef>(info->id);
+        if (!shape) {
+            PLATO_LOG_ERROR("Shape {}: {}", info->name, shape.error());
+            continue;
+        }
+        auto mesh = make_mesh(renderer, *shape);
+        if (!mesh) {
+            PLATO_LOG_ERROR("Shape {}: {}", info->name, mesh.error());
+            continue;
+        }
+        triangles += geometry::generate(**shape).value().triangle_count();
+        const u32 version = shape->version();
+        library.meshes.emplace(
+            info->name,
+            MeshLibrary::Entry{.shape = std::move(*shape), .mesh = *mesh, .version = version});
+    }
+    PLATO_LOG_INFO("{} meshes generated from shapes ({} triangles)", library.meshes.size(),
+                   triangles);
     return library;
+}
+
+usize refresh_meshes(MeshLibrary& library, render::Renderer& renderer) {
+    usize replaced = 0;
+    for (auto& [name, entry] : library.meshes) {
+        if (entry.shape.version() == entry.version || !entry.shape.ready()) {
+            continue;
+        }
+        entry.version = entry.shape.version();
+        auto mesh = make_mesh(renderer, entry.shape);
+        if (!mesh) {
+            PLATO_LOG_ERROR("Shape {} changed, but its mesh was kept: {}", name, mesh.error());
+            continue;
+        }
+        renderer.destroy_mesh(entry.mesh);
+        entry.mesh = *mesh;
+        ++replaced;
+        PLATO_LOG_INFO("Mesh {} generated again", name);
+    }
+    return replaced;
 }
 
 Result<> register_types(reflect::TypeRegistry& types) {
     for (auto added :
          {types.add<ShipDef>("sandbox.ShipDef", 2), types.add<Velocity>("sandbox.Velocity"),
-          types.add<Spin>("sandbox.Spin"), types.add<Model>("sandbox.Model"),
+          types.add<Spin>("sandbox.Spin"), types.add<Model>("sandbox.Model", 2),
           types.add<ShipTuning>("sandbox.ShipTuning"), types.add<Lifetime>("sandbox.Lifetime")}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }
     }
-    return types.add_migration<ShipDef>(1, ship_def_v1_to_v2);
+    if (auto added = types.add_migration<ShipDef>(1, ship_def_v1_to_v2); !added) {
+        return added;
+    }
+    return types.add_migration<Model>(1, model_v1_to_v2);
 }
 
 Result<> add_components(ecs::ComponentTypes& components) {
@@ -334,7 +393,8 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
     if (!meshes.empty()) {
         for (auto [entity, model] : world.registry().view<Model>().each()) {
             if (!meshes.contains(model.mesh)) {
-                PLATO_LOG_WARN("Scene: no mesh named '{}' (there are cube, box and ship)",
+                PLATO_LOG_WARN("Scene: no mesh named '{}' (the shapes are in "
+                               "assets/sandbox/meshes)",
                                model.mesh);
             }
         }

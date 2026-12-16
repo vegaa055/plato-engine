@@ -2,14 +2,15 @@
 //
 // A small scene simulated at a fixed 60 Hz, loaded from a world file as entities,
 // components and systems (scene.hpp): a cube spinning at the origin carrying three moons (a
-// transform hierarchy), a field of boxes for reference, a big box 20 km away (reverse-Z keeps depth
-// precise out there), and a tiny Newtonian "ship" (no friction: it keeps drifting) steered by input
-// actions. A free-fly camera looks at it all over a procedural sky; the deep-space colour leans
-// toward the ship's direction of travel. A stats panel (Dear ImGui; F1 hides it) shows frame and
-// GPU times per pass, GPU memory, the renderer's counters, the simulation and the camera. The
-// inspector (F2) edits any entity's components and any loaded definition, live; "save over the
-// scene file" in the stats panel writes the world back to assets/sandbox/scene.world.json. It
-// demonstrates the main-loop pattern, through the system phases:
+// transform hierarchy), a field of generated low-poly asteroids, a 2 km moon 20 km away (reverse-Z
+// keeps depth precise out there), and a tiny Newtonian "ship" (no friction: it keeps drifting)
+// steered by input actions. Every mesh is generated from a shape asset (assets/sandbox/meshes). A
+// free-fly camera looks at it all over a procedural sky; the deep-space colour leans toward the
+// ship's direction of travel. A stats panel (Dear ImGui; F1 hides it) shows frame and GPU times per
+// pass, GPU memory, the renderer's counters, the simulation and the camera. The inspector (F2)
+// edits any entity's components and any loaded definition, live; "save over the scene file" in the
+// stats panel writes the world back to assets/sandbox/scene.world.json. It demonstrates the
+// main-loop pattern, through the system phases:
 //   - Input: held inputs (thrust) are sampled once per frame into a component, and
 //     one-off presses (boost, reset) become events the next tick reads once;
 //   - Sim and PostSim run once per tick; Extract interpolates between the last two
@@ -72,6 +73,7 @@
 #include <plato/ecs/transform.hpp>
 #include <plato/ecs/types.hpp>
 #include <plato/ecs/world_file.hpp>
+#include <plato/geometry/shape.hpp>
 #include <plato/platform/actions.hpp>
 #include <plato/platform/os.hpp>
 #include <plato/platform/platform.hpp>
@@ -344,6 +346,9 @@ public:
     void update(const Frame& frame) override {
         // Finished loads and hot reloads land here, between frames.
         static_cast<void>(services().assets->update());
+        if (renderer_ != nullptr) {
+            refresh_meshes(world_.resources().get<MeshLibrary>(), *renderer_);
+        }
         if (scene_.version() != scene_version_) {
             scene_version_ = scene_.version();
             replace_scene(*scene_, std::format("Scene {} reloaded", scene_.name()), frame);
@@ -778,8 +783,9 @@ int main(int argc, char** argv) {
 
     // Types first: definitions are read through the registry.
     reflect::TypeRegistry types;
-    if (auto registered =
-            ecs::register_types(types).and_then([&] { return register_types(types); });
+    if (auto registered = ecs::register_types(types)
+                              .and_then([&] { return geometry::register_types(types); })
+                              .and_then([&] { return register_types(types); });
         !registered) {
         PLATO_LOG_FATAL("Could not register types: {}", registered.error());
         return EXIT_FAILURE;
@@ -885,11 +891,7 @@ int main(int argc, char** argv) {
 
     MeshLibrary meshes;
     if (renderer) {
-        auto created = create_meshes(*renderer);
-        if (!created) {
-            return EXIT_FAILURE;
-        }
-        meshes = std::move(*created);
+        meshes = create_meshes(*renderer, *asset_registry);
     }
 
     ecs::World world;

@@ -1,0 +1,9 @@
+{
+  "$type": "plato.Shape@1",
+  "$id": "sandbox.meshes.big_rock",
+  "kind": "asteroid",
+  "size": [14, 9, 11],
+  "detail": 4,
+  "color": [0.8, 0.74, 0.68],
+  "asteroid": {"seed": 2026, "roughness": 0.22, "frequency": 1.6, "octaves": 6, "craters": 30, "crater_size": 0.3, "crater_depth": 0.1, "color_variation": 0.25}
+}

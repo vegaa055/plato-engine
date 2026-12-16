@@ -103,6 +103,8 @@ engine/ecs/       entities and components (EnTT): transforms with parent-child h
                   which runs non-conflicting systems in parallel by declared access,
                   typed event queues, per-system command buffers for structural changes,
                   world files and prefabs (spawn, save, load)
+engine/geometry/  meshes as CPU data: box, UV sphere, icosphere, cylinder, noise-displaced
+                  asteroids, flat or smooth shading; plato.Shape definitions generate them
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
                   GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
                   pipelines whose layouts come from reflection, buffers and images (VMA),
@@ -125,7 +127,8 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
 assets/        source assets, copied to <build>/bin/assets; with hot reload, apps read and
                watch this folder itself. sandbox/scene.world.json is the sandbox's scene
                (with prefabs in sandbox/prefabs/), sandbox/ship.def.json the ship's mass,
-               thrust and boost; edit either while the sandbox runs
+               thrust and boost, sandbox/meshes/*.shape.json its meshes (asteroids and
+               all); edit any of them while the sandbox runs
 tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions
 ```

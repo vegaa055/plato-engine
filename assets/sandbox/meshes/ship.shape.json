@@ -1,0 +1,7 @@
+{
+  "$type": "plato.Shape@1",
+  "$id": "sandbox.meshes.ship",
+  "kind": "box",
+  "size": [0.7, 1.6, 0.4],
+  "color": [0.85, 0.8, 0.7]
+}

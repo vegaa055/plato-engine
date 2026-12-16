@@ -74,6 +74,15 @@ plato_add_shaders(plato_test_shaders
 add_dependencies(plato_rhi_tests plato_test_shaders)
 target_compile_definitions(plato_rhi_tests PRIVATE PLATO_TEST_SHADER_DIR="${PLATO_TEST_SHADER_DIR}")
 
+# --- plato::geometry: primitives, asteroids, shapes, noise ---------------------------
+add_executable(plato_geometry_tests
+    main.cpp
+    geometry/test_geometry.cpp
+)
+target_link_libraries(plato_geometry_tests PRIVATE plato::geometry doctest::doctest)
+plato_set_compile_options(plato_geometry_tests)
+add_test(NAME plato_geometry_tests COMMAND plato_geometry_tests)
+
 # --- plato::render ------------------------------------------------------------
 add_executable(plato_render_tests
     main.cpp
