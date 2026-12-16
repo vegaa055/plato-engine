@@ -89,12 +89,35 @@ void store_previous_transforms(World& world) {
     }
 }
 
-void teleport(World& world, Entity entity, const Transform& local) {
+namespace {
+
+void settle_from(Registry& registry, Entity entity, const Transform& world) {
+    if (auto* latest = registry.try_get<WorldTransform>(entity)) {
+        latest->value = world;
+    }
+    if (auto* previous = registry.try_get<PreviousWorldTransform>(entity)) {
+        previous->value = world;
+    }
+    const auto* node = registry.try_get<Hierarchy>(entity);
+    for (Entity child = node != nullptr ? node->first_child : null_entity; child != null_entity;
+         child = registry.get<Hierarchy>(child).next_sibling) {
+        const auto* local = registry.try_get<Transform>(child);
+        settle_from(registry, child, local != nullptr ? compose(world, *local) : world);
+    }
+}
+
+} // namespace
+
+void settle(World& world, Entity root) {
     Registry& registry = world.registry();
-    registry.emplace_or_replace<Transform>(entity, local);
-    const Transform placed = compute_world_transform(registry, entity);
-    registry.get<WorldTransform>(entity).value = placed;
-    registry.get<PreviousWorldTransform>(entity).value = placed;
+    if (registry.valid(root)) {
+        settle_from(registry, root, compute_world_transform(registry, root));
+    }
+}
+
+void teleport(World& world, Entity entity, const Transform& local) {
+    world.registry().emplace_or_replace<Transform>(entity, local);
+    settle(world, entity); // children too: they would streak for a frame otherwise
 }
 
 } // namespace plato::ecs

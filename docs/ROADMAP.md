@@ -63,7 +63,7 @@ validation errors through a resize stress test.
 | 2.1 ✅ | ECS | EnTT integration, `Transform` (all double: see ADR 0007), hierarchy, system phases (`Input → Sim → PostSim → Extract → Render`) |
 | 2.2 ✅ | Reflection | Type registry, glaze JSON read/write, binary format, `$type@version` + migration hooks (ADR 0008) |
 | 2.3 ✅ | Asset system | `AssetId`, registry, `AssetHandle<T>`, async load (own worker threads until the 2.5 job system), ref counting, **hot reload** of `*.def.json` (ADR 0009) |
-| 2.4 | Worlds and prefabs | Save/load a whole world; spawn entities from definition "archetypes"; deferred command buffer for structural changes |
+| 2.4 ✅ | Worlds and prefabs | Save/load a whole world; spawn entities from definition "archetypes" (prefabs); deferred command buffer for structural changes (ADR 0010) |
 | 2.5 | Events and jobs | Typed event queues (frame-scoped), enkiTS/Taskflow job system, parallel system execution where dependencies allow |
 | 2.6 | Inspector | ImGui inspector **generated from reflection**: edit any component or definition live |
 

@@ -1,3 +1,4 @@
+#include <plato/core/assert.hpp>
 #include <plato/reflect/json.hpp>
 #include <plato/reflect/registry.hpp>
 
@@ -272,9 +273,18 @@ void set_field(Json& object, std::string_view key, Json value) {
 
 namespace detail {
 
-Result<std::string> finish_json(const TypeInfo& info, std::string_view compact) {
+Result<std::string> finish_json(const TypeInfo& info, std::string_view compact,
+                                const HeaderStrings& header) {
     // Type names hold only letters, digits, '_' and '.', so the tag needs no escaping.
     std::string tagged = std::format("{{\"{}\":\"{}\"", type_key_name, info.type_tag());
+    for (const auto& [key, text] : header) {
+        PLATO_ASSERT(key.starts_with('$'), "header keys start with '$'");
+        std::string quoted;
+        if (glz::write_json(text, quoted)) {
+            return fail(ErrorCode::InvalidData, "{}: could not write the header", info.name);
+        }
+        tagged += std::format(",\"{}\":{}", key, quoted);
+    }
     if (compact.size() > 2) {
         tagged += ',';
         tagged += compact.substr(1);
@@ -356,6 +366,30 @@ Result<std::string> prepare_json(const TypeInfo& info, std::string_view text) {
         return fail(ErrorCode::InvalidData, "{}: {}", info.name, glz::format_error(error));
     }
     return body;
+}
+
+Result<std::optional<std::string>> upgrade_value(const TypeInfo& info, std::string_view text,
+                                                 u32 version) {
+    if (version == 0 || version > info.version) {
+        return fail(ErrorCode::Unsupported, "{}: version {} (this build reads 1 to {})", info.name,
+                    version, info.version);
+    }
+    if (version == info.version) {
+        return std::optional<std::string>{};
+    }
+    Json document;
+    if (const auto error = glz::read_json(document, text)) {
+        return fail(ErrorCode::InvalidData, "{}: not valid JSON: {}", info.name,
+                    glz::format_error(error, text));
+    }
+    if (auto migrated = migrate(info, document, version); !migrated) {
+        return std::unexpected(std::move(migrated.error()));
+    }
+    std::string body;
+    if (const auto error = glz::write_json(document, body)) {
+        return fail(ErrorCode::InvalidData, "{}: {}", info.name, glz::format_error(error));
+    }
+    return std::optional<std::string>(std::move(body));
 }
 
 Error read_error(const TypeInfo& info, const glz::error_ctx& error, std::string_view buffer) {

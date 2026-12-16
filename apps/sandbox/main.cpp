@@ -1,14 +1,13 @@
 // Sandbox: the interactive test-bed.
 //
-// A small scene simulated at a fixed 60 Hz, built as entities, components and systems
-// (scene.hpp): a cube spinning at the origin carrying three moons (a transform
-// hierarchy), a field of boxes for reference, a big box 20 km away (reverse-Z keeps
-// depth precise out there), and a tiny Newtonian "ship" (no friction: it keeps
-// drifting) steered by input actions. A free-fly camera looks at it all over a
-// procedural sky; the deep-space colour leans toward the ship's direction of travel. A stats panel
-// (Dear ImGui; F1 hides it) shows frame and GPU times per pass, GPU memory, the renderer's
-// counters, the simulation and the camera. It demonstrates the main-loop pattern, through the
-// system phases:
+// A small scene simulated at a fixed 60 Hz, loaded from a world file as entities,
+// components and systems (scene.hpp): a cube spinning at the origin carrying three moons (a
+// transform hierarchy), a field of boxes for reference, a big box 20 km away (reverse-Z keeps depth
+// precise out there), and a tiny Newtonian "ship" (no friction: it keeps drifting) steered by input
+// actions. A free-fly camera looks at it all over a procedural sky; the deep-space colour leans
+// toward the ship's direction of travel. A stats panel (Dear ImGui; F1 hides it) shows frame and
+// GPU times per pass, GPU memory, the renderer's counters, the simulation and the camera. It
+// demonstrates the main-loop pattern, through the system phases:
 //   - Input: held inputs (thrust) are sampled once per frame into a component, and
 //     one-off presses (boost, reset) become commands the next tick consumes once;
 //   - Sim and PostSim run once per tick; Extract interpolates between the last two
@@ -17,13 +16,17 @@
 //
 // Camera: hold the right mouse button to fly (mouse looks, WASD moves, Q/E down/up,
 // Shift faster, wheel changes speed); gamepad right stick looks. F follows the ship.
-// Otherwise WASD / left stick thrust the ship.
+// Otherwise WASD / left stick thrust the ship. F5 saves the world (a snapshot, to
+// saves/quicksave.world.json beside the executable); F9 loads that save.
 //
 //   sandbox                        windowed
 //   sandbox --headless             no window: 10 simulated seconds of full thrust,
 //                                  as fast as possible, checked against the exact answer
 //   sandbox --headless --realtime  same, paced to real time
 //   sandbox --ticks N | --frames N stop after N ticks / frames
+//   sandbox --world FILE           start from a world file (a save) instead of the
+//                                  asset sandbox.scene
+//   sandbox --save-world FILE      save the world to FILE on the way out
 //
 // Rendering options (windowed):
 //   --gpu N | --gpu NAME | --gpu integrated   choose a GPU (default: the fastest)
@@ -43,7 +46,8 @@
 //
 // Asset hot reload: the same for assets/ (the source folder, found through
 // <bin>/assets.source). Edit assets/sandbox/ship.def.json, say max_thrust, and the ship
-// flies differently; an error is logged and the previous values kept.
+// flies differently; edit assets/sandbox/scene.world.json and the scene is rebuilt from
+// it. An error is logged and the previous values, or scene, kept.
 //
 // Profiling: build with the relwithdebinfo preset (Tracy) and connect the Tracy
 // profiler; capture a frame in RenderDoc to see each pass as a labelled region.
@@ -51,6 +55,7 @@
 // A windowed run exits with a failure code if the validation layer reported errors.
 
 #include <plato/assets/asset_registry.hpp>
+#include <plato/core/file.hpp>
 #include <plato/core/log.hpp>
 #include <plato/core/math.hpp>
 #include <plato/core/units.hpp>
@@ -58,6 +63,7 @@
 #include <plato/ecs/schedule.hpp>
 #include <plato/ecs/transform.hpp>
 #include <plato/ecs/types.hpp>
+#include <plato/ecs/world_file.hpp>
 #include <plato/platform/actions.hpp>
 #include <plato/platform/os.hpp>
 #include <plato/platform/platform.hpp>
@@ -111,6 +117,8 @@ struct Options {
     bool hot_reload = true;
     bool ui = true;
     std::string gpu;
+    std::string world;      ///< a world file to start from, instead of sandbox.scene
+    std::string save_world; ///< where to save the world at exit
 };
 
 std::optional<u64> parse_count(std::string_view text) {
@@ -139,6 +147,10 @@ Options parse_options(std::span<char*> args) {
             options.vsync = false;
         } else if (arg == "--gpu" && has_value) {
             options.gpu = args[++i];
+        } else if (arg == "--world" && has_value) {
+            options.world = args[++i];
+        } else if (arg == "--save-world" && has_value) {
+            options.save_world = args[++i];
         } else if (arg == "--resize-stress") {
             options.resize_stress = true;
         } else if (arg == "--no-hot-reload") {
@@ -175,6 +187,8 @@ constexpr ActionId faster_action = "sim.faster"_action;
 constexpr ActionId slower_action = "sim.slower"_action;
 constexpr ActionId vsync_action = "render.vsync"_action;
 constexpr ActionId stats_action = "ui.stats"_action;
+constexpr ActionId save_action = "world.save"_action;
+constexpr ActionId load_action = "world.load"_action;
 constexpr ActionId fly_action = "camera.fly"_action;
 constexpr ActionId follow_action = "camera.follow"_action;
 constexpr ActionId move_x_action = "camera.move_x"_action;
@@ -198,6 +212,8 @@ ActionMap make_actions() {
     actions.bind("sim.slower", KeyBinding{.key = Key::LeftBracket});
     actions.bind("render.vsync", KeyBinding{.key = Key::V});
     actions.bind("ui.stats", KeyBinding{.key = Key::F1});
+    actions.bind("world.save", KeyBinding{.key = Key::F5});
+    actions.bind("world.load", KeyBinding{.key = Key::F9});
     actions.bind("ship.reset", KeyBinding{.key = Key::R});
     actions.bind("ship.boost", KeyBinding{.key = Key::Space});
     actions.bind("ship.boost", GamepadButtonBinding{.button = GamepadButton::South});
@@ -278,25 +294,34 @@ struct ShipState {
 
 class SandboxApp final : public Application {
 public:
+    /// `world`: set up by init_world() and loaded from `scene`, its ship `ship`.
     SandboxApp(Window* window, render::Renderer* renderer, ui::DebugUi* debug_ui,
-               assets::AssetRegistry* asset_registry, std::optional<SceneMeshes> meshes,
-               ActionMap actions, const assets::AssetHandle<ShipDef>& ship, bool scripted,
+               const reflect::TypeRegistry* types, ecs::World world, ecs::Entity ship,
+               assets::AssetHandle<ecs::WorldDef> scene, bool scripted,
                std::optional<ResizeStress> stress)
         : window_(window)
         , renderer_(renderer)
         , ui_(debug_ui)
-        , assets_(asset_registry)
+        , types_(types)
         , scripted_(scripted)
-        , stress_(stress) {
+        , stress_(stress)
+        , world_(std::move(world))
+        , ship_(ship)
+        , scene_(std::move(scene))
+        , scene_version_(scene_.version())
+        , save_path_(executable_directory() / "saves" / "quicksave.world.json") {
         camera_.position = dvec3(0.0, 2.0, 20.0);
         controller_.look_at(camera_, dvec3(0.0, -1.0, 0.0));
-        scene_ = build_scene(world_, std::move(actions), meshes, ship);
         add_scene_systems(schedule_, scripted, renderer != nullptr);
     }
 
     void update(const Frame& frame) override {
         // Finished loads and hot reloads land here, between frames.
-        static_cast<void>(assets_->update());
+        static_cast<void>(services().assets->update());
+        if (scene_.version() != scene_version_) {
+            scene_version_ = scene_.version();
+            replace_scene(*scene_, std::format("Scene {} reloaded", scene_.name()), frame);
+        }
         if (scripted_) {
             schedule_.run(ecs::Phase::Input, world_, context(frame));
             return;
@@ -319,6 +344,12 @@ public:
         FixedStepClock& clock = frame.loop.clock();
         if (actions().pressed(stats_action)) {
             show_stats_ = !show_stats_;
+        }
+        if (actions().pressed(save_action)) {
+            quick_save();
+        }
+        if (actions().pressed(load_action)) {
+            quick_load(frame);
         }
 
         if (actions().pressed(quit_action)) {
@@ -359,7 +390,7 @@ public:
         // Interpolated between the last two ticks for smooth display at any frame rate.
         const ShipState ship = state();
         const dvec3 shown =
-            ecs::interpolated_world_transform(world_.registry(), scene_.ship, frame.alpha).position;
+            ecs::interpolated_world_transform(world_.registry(), ship_, frame.alpha).position;
         ship_shown_ = shown;
 
         if (renderer_ != nullptr) {
@@ -415,14 +446,69 @@ public:
     /// The ship at the latest tick.
     [[nodiscard]] ShipState state() const {
         const ecs::Registry& registry = world_.registry();
-        return {.position = registry.get<ecs::Transform>(scene_.ship).position,
-                .velocity = registry.get<Velocity>(scene_.ship).linear};
+        return {.position = registry.get<ecs::Transform>(ship_).position,
+                .velocity = registry.get<Velocity>(ship_).linear};
+    }
+    /// The whole world, as a world file.
+    Result<> save_world_to(const std::filesystem::path& path) {
+        auto saved = ecs::save_world(world_, *services().components).and_then([&](const auto& def) {
+            return reflect::to_json(*types_, def, {{"$id", "sandbox.quicksave"}});
+        });
+        if (!saved) {
+            return std::unexpected(std::move(saved.error()));
+        }
+        if (path.has_parent_path()) {
+            std::error_code ignored;
+            std::filesystem::create_directories(path.parent_path(), ignored);
+        }
+        if (auto written = files::write_text(path, *saved); !written) {
+            return written;
+        }
+        PLATO_LOG_INFO("Saved {} entities to {} ({} bytes)", world_.size(), path.string(),
+                       saved->size());
+        return {};
     }
     [[nodiscard]] bool render_failed() const noexcept { return render_failed_; }
     [[nodiscard]] const std::optional<ResizeStress>& stress() const noexcept { return stress_; }
 
 private:
     [[nodiscard]] ActionMap& actions() { return world_.resources().get<ActionMap>(); }
+    [[nodiscard]] SceneServices& services() { return world_.resources().get<SceneServices>(); }
+
+    /// Swaps in a scene; if it fails, the running one stays.
+    void replace_scene(const ecs::WorldDef& scene, const std::string& what, const Frame& frame) {
+        auto ship = load_scene(world_, scene);
+        if (!ship) {
+            if (world_.alive(ship_)) {
+                PLATO_LOG_ERROR("{}, but not loaded: {}; the running scene stays", what,
+                                ship.error());
+                return;
+            }
+            // Failed after clearing the world (a prefab changed mid-load): nothing to run.
+            PLATO_LOG_FATAL("{}, and the world lost: {}", what, ship.error());
+            frame.loop.request_quit();
+            return;
+        }
+        ship_ = *ship;
+        PLATO_LOG_INFO("{}: {} entities", what, world_.size());
+    }
+
+    void quick_save() {
+        if (auto saved = save_world_to(save_path_); !saved) {
+            PLATO_LOG_ERROR("Quick save failed: {}", saved.error());
+        }
+    }
+
+    void quick_load(const Frame& frame) {
+        auto scene = files::read_text(save_path_).and_then([&](const std::string& text) {
+            return reflect::from_json<ecs::WorldDef>(*types_, text);
+        });
+        if (!scene) {
+            PLATO_LOG_ERROR("Quick load failed: {}", scene.error());
+            return;
+        }
+        replace_scene(*scene, std::format("Loaded {}", save_path_.string()), frame);
+    }
 
     static ecs::SystemContext context(const Frame& frame) {
         const FixedStepClock& clock = frame.loop.clock();
@@ -478,11 +564,20 @@ private:
             ImGui::EndDisabled();
             ImGui::Text("t = %.2f s, time scale x%g, %.0f ticks/s", clock.sim_time(),
                         clock.time_scale(), loop.ticks_per_second);
-            const dvec3 velocity = world_.registry().get<Velocity>(scene_.ship).linear;
+            const dvec3 velocity = world_.registry().get<Velocity>(ship_).linear;
             ImGui::Text("ship  (%+.2f, %+.2f) m  (%+.2f, %+.2f) m/s", ship.x, ship.y, velocity.x,
                         velocity.y);
             if (ImGui::Button("reset ship (R)")) {
                 world_.resources().get<ShipCommands>().pending.push_back(ShipCommand::Reset);
+            }
+            ImGui::Text("world: %zu entities", world_.size());
+            ImGui::SameLine();
+            if (ImGui::Button("save (F5)")) {
+                quick_save();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("load (F9)")) {
+                quick_load(frame);
             }
         }
         if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -569,7 +664,7 @@ private:
     Window* window_;
     render::Renderer* renderer_;
     ui::DebugUi* ui_;
-    assets::AssetRegistry* assets_;
+    const reflect::TypeRegistry* types_;
     bool show_stats_ = true;
     bool show_demo_ = false;
     ui::FrameHistory frame_history_;
@@ -579,7 +674,10 @@ private:
     std::optional<ResizeStress> stress_;
     ecs::World world_;
     ecs::Schedule schedule_;
-    Scene scene_;
+    ecs::Entity ship_;
+    assets::AssetHandle<ecs::WorldDef> scene_; ///< rebuilt from when it is reloaded
+    u32 scene_version_;
+    std::filesystem::path save_path_;
 
     render::Camera camera_;
     render::FreeFlyController controller_;
@@ -628,13 +726,39 @@ int main(int argc, char** argv) {
         PLATO_LOG_FATAL("Could not start the asset registry: {}", asset_registry.error());
         return EXIT_FAILURE;
     }
-    const auto ship = asset_registry->load_now<ShipDef>("sandbox.ship");
-    if (!ship) {
-        PLATO_LOG_FATAL("Could not load the ship: {}", ship.error());
+    ecs::ComponentTypes components(types);
+    if (auto added = add_components(components); !added) {
+        PLATO_LOG_FATAL("Could not list the saved components: {}", added.error());
         return EXIT_FAILURE;
     }
-    PLATO_LOG_INFO("{} types registered; ship: {} kg, {} N", types.size(), (*ship)->mass,
-                   (*ship)->max_thrust);
+    // The scene: the asset (rebuilt when its file changes), or a world file named on
+    // the command line.
+    assets::AssetHandle<ecs::WorldDef> scene_asset;
+    std::optional<ecs::WorldDef> scene_file;
+    if (options.world.empty()) {
+        auto loaded = asset_registry->load_now<ecs::WorldDef>("sandbox.scene");
+        if (!loaded) {
+            PLATO_LOG_FATAL("Could not load the scene: {}", loaded.error());
+            return EXIT_FAILURE;
+        }
+        scene_asset = std::move(*loaded);
+    } else {
+        auto read = files::read_text(options.world).and_then([&](const std::string& text) {
+            return reflect::from_json<ecs::WorldDef>(types, text);
+        });
+        if (!read) {
+            PLATO_LOG_FATAL("Could not read the world {}: {}", options.world, read.error());
+            return EXIT_FAILURE;
+        }
+        scene_file = std::move(*read);
+    }
+    const ecs::WorldDef& scene = scene_file ? *scene_file : *scene_asset;
+    const std::string scene_name = scene_file ? options.world : std::string(scene_asset.name());
+    // Optional: without it, a boost leaves no puff.
+    auto puff = asset_registry->load_now<ecs::PrefabDef>("sandbox.prefabs.puff");
+    if (!puff) {
+        PLATO_LOG_WARN("No exhaust puffs: {}", puff.error());
+    }
 
     auto platform = Platform::create(
         {.app_name = "Plato sandbox", .video = !options.headless, .gamepads = !options.headless});
@@ -673,7 +797,7 @@ int main(int argc, char** argv) {
         PLATO_LOG_INFO("          . single step, [ ] time scale, V vsync, Esc quit;");
         PLATO_LOG_INFO("          hold right mouse to fly: mouse look, WASD/QE move, Shift fast,");
         PLATO_LOG_INFO("          wheel speed; right stick looks; F follows the ship;");
-        PLATO_LOG_INFO("          F1 stats panel");
+        PLATO_LOG_INFO("          F1 stats panel; F5 quick-save, F9 quick-load");
     }
 
     // Declared after the renderer, so destroyed before it.
@@ -687,13 +811,30 @@ int main(int argc, char** argv) {
         debug_ui.emplace(std::move(*created));
     }
 
-    std::optional<SceneMeshes> meshes;
+    MeshLibrary meshes;
     if (renderer) {
-        meshes = create_scene_meshes(*renderer);
-        if (!meshes) {
+        auto created = create_meshes(*renderer);
+        if (!created) {
             return EXIT_FAILURE;
         }
+        meshes = std::move(*created);
     }
+
+    ecs::World world;
+    init_world(world, make_actions(),
+               {.assets = &*asset_registry,
+                .components = &components,
+                .puff = puff ? std::move(*puff) : assets::AssetHandle<ecs::PrefabDef>{}},
+               std::move(meshes));
+    const auto ship = load_scene(world, scene);
+    if (!ship) {
+        PLATO_LOG_FATAL("Could not load the scene {}: {}", scene_name, ship.error());
+        return EXIT_FAILURE;
+    }
+    // The ship's definition, kept for the headless check.
+    const ShipDef ship_def = *world.registry().get<ShipTuning>(*ship).def;
+    PLATO_LOG_INFO("{} types registered; scene {}: {} entities; ship {} kg, {} N", types.size(),
+                   scene_name, world.size(), ship_def.mass, ship_def.max_thrust);
 
     const MainLoopConfig config{
         .mode = options.headless ? LoopMode::Headless : LoopMode::Windowed,
@@ -704,8 +845,8 @@ int main(int argc, char** argv) {
     };
     MainLoop loop(*platform, config);
     SandboxApp app(window ? &*window : nullptr, renderer ? &*renderer : nullptr,
-                   debug_ui ? &*debug_ui : nullptr, &*asset_registry, meshes, make_actions(), *ship,
-                   options.headless,
+                   debug_ui ? &*debug_ui : nullptr, &types, std::move(world), *ship,
+                   std::move(scene_asset), options.headless,
                    options.resize_stress && window ? std::optional<ResizeStress>(ResizeStress{})
                                                    : std::nullopt);
 
@@ -713,10 +854,16 @@ int main(int argc, char** argv) {
     PLATO_LOG_INFO("Ran {} frames and {} ticks: {:.2f} simulated s in {:.3f} real s",
                    summary.frames, summary.ticks, summary.sim_seconds, summary.real_seconds);
     if (options.headless) {
-        report_headless_check(**ship, app.state(), summary, loop.clock().tick_seconds());
+        report_headless_check(ship_def, app.state(), summary, loop.clock().tick_seconds());
+    }
+    bool ok = !app.render_failed();
+    if (!options.save_world.empty()) {
+        if (auto saved = app.save_world_to(options.save_world); !saved) {
+            PLATO_LOG_ERROR("Could not save the world: {}", saved.error());
+            ok = false;
+        }
     }
 
-    bool ok = !app.render_failed();
     if (renderer) {
         const rhi::ValidationCounts counts = renderer->device().validation_counts();
         const render::RendererStats stats = renderer->stats();

@@ -79,7 +79,8 @@ voxel  ──► ecs, assets      (voxel/render glue lives in render/)
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
 - `core` depends on nothing but the standard library and GLM.
-- `ecs` depends on `core` and EnTT, and privately on `reflect` to register its components.
+- `ecs` depends on `core`, EnTT, `reflect` (to register and save components) and `assets`
+  (world files and prefabs are assets; ADR 0010).
 - `assets` depends on `reflect` and `core`. Apps hold the registry and give systems handles
   (ADR 0009).
 - If a module needs something from a module "above" it, add an event or interface in the lower
@@ -112,8 +113,10 @@ Systems run in five phases (ADR 0007), mapped onto this loop:
 | `Extract` | once per frame | the last two ticks, interpolated by α, become render data |
 | `Render` | once per frame | render data goes to the GPU |
 
-Within a phase, systems run in the order they were added. A headless run uses only the
-first three phases.
+Within a phase, systems run in the order they were added. After each system, the
+structural changes it queued (`world.commands()`: destroy, add, remove, re-parent, spawn)
+are applied, so the next system sees them (ADR 0010). A headless run uses only the first
+three phases.
 
 This starts on a single thread with the same structure: an accumulator loop
 ("Fix Your Timestep"). Because the boundary is already in place, moving the simulation onto its
@@ -212,7 +215,39 @@ Rules for definitions:
   They never embed each other.
 - Render-only data (materials, meshes) is referenced *from* definitions but never read by `sim`.
 
-### 4.4 Core data structures
+### 4.4 Worlds and prefabs
+
+A world file is the entities of a world, with components by type name and children nested
+inside their parents. A prefab is one entity and its children, spawned many times. Both
+are assets (ADR 0010):
+
+`assets/sandbox/scene.world.json`
+```json
+{
+  "$type": "plato.World@1",
+  "$id": "sandbox.scene",
+  "types": { "sandbox.Spin": 1 },
+  "entities": [
+    { "prefab": "sandbox.prefabs.ship",
+      "components": { "plato.Transform": { "position": [0, -6, 0] } } },
+    { "name": "cube",
+      "components": { "plato.Transform": {}, "sandbox.Spin": { "angular_velocity": [0.3, 0.8, 0.15] } },
+      "children": [ { "name": "moon", "components": { "plato.Transform": { "position": [2.6, 0, 0] } } } ] }
+  ]
+}
+```
+
+- `types` gives the schema version each component was written at; a type left out is
+  current. Old values are migrated on load.
+- An entity with a `prefab` starts as the prefab, then its own components replace the
+  prefab's whole, and its own children follow the prefab's.
+- Only components listed in `ecs::ComponentTypes` are saved. Derived state (world
+  transforms, the hierarchy links) is rebuilt, never written.
+- Spawning is all or nothing, and an error names the entity's path in the file.
+- Saving is a snapshot that loads back exactly: save → load → save gives the same file,
+  and a resumed simulation matches one that never stopped.
+
+### 4.5 Core data structures
 
 | Structure | Used for | Phase |
 |---|---|---|

@@ -26,6 +26,9 @@
 #include <plato/reflect/type_info.hpp>
 
 #include <map>
+#include <optional>
+#include <utility>
+#include <vector>
 
 #include <glaze/json.hpp>
 
@@ -43,6 +46,9 @@ struct TypeTag {
 [[nodiscard]] Result<TypeTag> parse_type_tag(std::string_view tag);
 /// The "$type" of a JSON document, without reading the rest into a type.
 [[nodiscard]] Result<TypeTag> peek_json_type(std::string_view text);
+
+/// Header members to write after "$type": {{"$id", "sandbox.scene"}}. Keys start with '$'.
+using HeaderStrings = std::vector<std::pair<std::string, std::string>>;
 
 /// A document's header: its "$type", and its other "$" members that are strings.
 struct JsonHeader {
@@ -71,8 +77,10 @@ struct StrictOpts : glz::opts {
 };
 inline constexpr StrictOpts strict{};
 
-/// Pretty-prints a compact JSON object with "$type" added as its first member.
-Result<std::string> finish_json(const TypeInfo& info, std::string_view compact);
+/// Pretty-prints a compact JSON object with "$type" added as its first member, then
+/// `header`'s members ("$id"), in order.
+Result<std::string> finish_json(const TypeInfo& info, std::string_view compact,
+                                const HeaderStrings& header = {});
 /// Parses a document, checks its "$type" against `info`, removes its header, and runs
 /// any migrations it needs. Returns the type's members as JSON: for a document at the
 /// current version, the text itself with the "$" members blanked out (so read errors
@@ -80,6 +88,10 @@ Result<std::string> finish_json(const TypeInfo& info, std::string_view compact);
 Result<std::string> prepare_json(const TypeInfo& info, std::string_view text);
 /// Runs migrations from `from_version` up to the current version.
 Result<> migrate(const TypeInfo& info, Json& document, u32 from_version);
+/// For read_value(): nothing if the value is at the current version (read the text as
+/// it is), or the value migrated from `version`, as compact JSON.
+Result<std::optional<std::string>> upgrade_value(const TypeInfo& info, std::string_view text,
+                                                 u32 version);
 /// A read error, with the position and a snippet of `buffer`.
 Error read_error(const TypeInfo& info, const glz::error_ctx& error, std::string_view buffer);
 
@@ -101,14 +113,16 @@ template <class T>
 
 } // namespace detail
 
+/// The value as a document: pretty JSON with "$type" first, then `header` ("$id").
 template <class T>
-[[nodiscard]] Result<std::string> to_json(const TypeInfo& info, const T& value) {
+[[nodiscard]] Result<std::string> to_json(const TypeInfo& info, const T& value,
+                                          const HeaderStrings& header = {}) {
     std::string compact;
     if (const auto error = glz::write_json(value, compact)) {
         return fail(ErrorCode::InvalidData, "{}: could not write JSON: {}", info.name,
                     glz::format_error(error));
     }
-    return detail::finish_json(info, compact);
+    return detail::finish_json(info, compact, header);
 }
 
 /// Reads into `value`; members the file leaves out keep their current values. On
@@ -121,6 +135,38 @@ template <class T>
     }
     if (const auto error = glz::read<detail::strict>(value, *body)) {
         return std::unexpected(detail::read_error(info, error, *body));
+    }
+    return detail::validate(info, value);
+}
+
+// --- Values inside other documents ---------------------------------------------------
+//
+// A world file holds many components, each a JSON value with no header of its own; the
+// file records each type's schema version once. These read and write such values.
+
+/// The value as compact JSON, with no header.
+template <class T>
+[[nodiscard]] Result<std::string> write_value(const TypeInfo& info, const T& value) {
+    std::string out;
+    if (const auto error = glz::write_json(value, out)) {
+        return fail(ErrorCode::InvalidData, "{}: could not write JSON: {}", info.name,
+                    glz::format_error(error));
+    }
+    return out;
+}
+
+/// Reads a value written at schema `version` of the type (older versions are migrated
+/// first). As strict as from_json(), and validated.
+template <class T>
+[[nodiscard]] Result<> read_value(const TypeInfo& info, T& value, std::string_view text,
+                                  u32 version) {
+    auto upgraded = detail::upgrade_value(info, text, version);
+    if (!upgraded) {
+        return std::unexpected(std::move(upgraded.error()));
+    }
+    const std::string_view body = *upgraded ? std::string_view(**upgraded) : text;
+    if (const auto error = glz::read<detail::strict>(value, body)) {
+        return std::unexpected(detail::read_error(info, error, body));
     }
     return detail::validate(info, value);
 }

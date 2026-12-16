@@ -20,9 +20,10 @@
 //   Extract  once per frame    the latest state, interpolated, becomes render data
 //   Render   once per frame    render data goes to the GPU
 //
-// Within a phase, systems run in the order they were added. A headless run uses only
-// Input, Sim and PostSim. add_transform_systems() adds the engine's own systems; add
-// it first, so "Store previous transforms" opens each tick.
+// Within a phase, systems run in the order they were added. After each system, the
+// commands it queued (world.commands()) are applied, so the next system sees them. A headless run
+// uses only Input, Sim and PostSim. add_transform_systems() adds the engine's own systems; add it
+// first, so "Store previous transforms" opens each tick.
 #pragma once
 
 #include <plato/core/types.hpp>

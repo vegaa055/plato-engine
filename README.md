@@ -94,7 +94,9 @@ engine/reflect/   type registry (glaze): JSON definition files with "$type": "na
 engine/assets/    asset registry: definitions found by "$id", loaded in the background,
                   shared through counted handles, hot reloaded when their files change
 engine/ecs/       entities and components (EnTT): transforms with parent-child hierarchy,
-                  system phases (Input, Sim, PostSim, Extract, Render) and their schedule
+                  system phases (Input, Sim, PostSim, Extract, Render) and their schedule,
+                  a command buffer for structural changes, world files and prefabs (spawn,
+                  save, load)
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
                   GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
                   pipelines whose layouts come from reflection, buffers and images (VMA),
@@ -109,11 +111,12 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--ticks N` / `--frames N` stop after N ticks / frames,
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
                `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--no-hot-reload`,
-               `--no-ui`
+               `--no-ui`, `--world FILE` (start from a save), `--save-world FILE`;
+               F5 / F9 quick-save and quick-load
 assets/        source assets, copied to <build>/bin/assets; with hot reload, apps read and
-               watch this folder itself (sandbox/ship.def.json: the asset sandbox.ship,
-               the sandbox ship's mass, thrust, boost and start position; edit it while
-               the sandbox runs)
+               watch this folder itself. sandbox/scene.world.json is the sandbox's scene
+               (with prefabs in sandbox/prefabs/), sandbox/ship.def.json the ship's mass,
+               thrust and boost; edit either while the sandbox runs
 tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions
 ```

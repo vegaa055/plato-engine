@@ -1,18 +1,20 @@
-# plato::ecs: entities and components (EnTT), the transform hierarchy, and the system
-# schedule. Depends on plato::core (and, privately, plato::reflect to register its
-# components): no platform, GPU or renderer code.
+# plato::ecs: entities and components (EnTT), the transform hierarchy, the system
+# schedule and its command buffer, and worlds and prefabs as data. Depends on
+# plato::core, plato::reflect and plato::assets: no platform, GPU or renderer code.
 
 add_library(plato_ecs
+    src/commands.cpp
     src/hierarchy.cpp
     src/schedule.cpp
     src/transform.cpp
     src/types.cpp
     src/world.cpp
+    src/world_file.cpp
 )
 add_library(plato::ecs ALIAS plato_ecs)
 
 target_include_directories(plato_ecs PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(plato_ecs PUBLIC plato::core EnTT::EnTT PRIVATE plato::reflect)
+target_link_libraries(plato_ecs PUBLIC plato::core plato::reflect plato::assets EnTT::EnTT)
 
 plato_set_compile_options(plato_ecs)
 

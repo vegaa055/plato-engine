@@ -1,3 +1,4 @@
+#include <plato/ecs/commands.hpp>
 #include <plato/ecs/hierarchy.hpp>
 #include <plato/ecs/transform.hpp>
 #include <plato/ecs/world.hpp>
@@ -52,6 +53,11 @@ void on_hierarchy_removed(Registry& registry, Entity entity) {
 
 World::World() {
     connect_signals();
+    registry_.ctx().emplace<Commands>();
+}
+
+Commands& World::commands() {
+    return registry_.ctx().get<Commands>();
 }
 
 World::~World() = default;

@@ -1,7 +1,9 @@
 #include "scene.hpp"
 
 #include <plato/core/log.hpp>
+#include <plato/ecs/commands.hpp>
 #include <plato/ecs/hierarchy.hpp>
+#include <plato/ecs/types.hpp>
 #include <plato/reflect/registry.hpp>
 
 #include <utility>
@@ -44,25 +46,56 @@ void scripted_thrust(ecs::World& world, const ecs::SystemContext&) {
 
 // --- Sim -----------------------------------------------------------------------------
 
-/// Copies a ship's definition into its Ship component when the definition changes. The
-/// ship keeps its position and velocity: a new start position is used at the next reset.
+/// Copies a ship's definition into its Ship when the definition is new: first loaded
+/// (the ship gets Ship and ShipControls, its start where it stands now) or reloaded
+/// (the ship keeps its start, position and velocity).
 void ship_tuning(ecs::World& world, const ecs::SystemContext&) {
-    for (auto [entity, tuning, ship] : world.registry().view<ShipTuning, Ship>().each()) {
-        if (!tuning.def.ready() || tuning.def.version() == tuning.applied) {
+    ecs::Registry& registry = world.registry();
+    for (auto [entity, tuning] : registry.view<ShipTuning>().each()) {
+        const bool reloaded = tuning.def.seen != 0;
+        if (!tuning.def.take_update()) {
             continue;
         }
         const ShipDef& def = *tuning.def;
-        ship.mass = def.mass;
-        ship.max_thrust = def.max_thrust;
-        ship.boost_delta_v = def.boost_delta_v;
-        ship.start.position = def.start_position;
-        if (tuning.applied != 0) {
+        if (Ship* ship = registry.try_get<Ship>(entity)) {
+            ship->mass = def.mass;
+            ship->max_thrust = def.max_thrust;
+            ship->boost_delta_v = def.boost_delta_v;
+        } else {
+            // Adding components to entities being iterated waits for the system's end.
+            const auto* placed = registry.try_get<ecs::Transform>(entity);
+            world.commands().emplace(entity, Ship{.mass = def.mass,
+                                                  .max_thrust = def.max_thrust,
+                                                  .boost_delta_v = def.boost_delta_v,
+                                                  .start = placed ? *placed : ecs::Transform{}});
+            world.commands().emplace(entity, ShipControls{});
+        }
+        if (reloaded) {
             PLATO_LOG_INFO("Ship tuning: {} version {}: {} kg, {} N ({} m/s^2), boost {} m/s",
-                           tuning.def.name(), tuning.def.version(), def.mass, def.max_thrust,
+                           tuning.def.name, tuning.def.handle.version(), def.mass, def.max_thrust,
                            def.max_thrust / def.mass, def.boost_delta_v);
         }
-        tuning.applied = tuning.def.version();
     }
+}
+
+/// Queues a puff of exhaust: the prefab sandbox.puff, placed and moving as given.
+void leave_puff(ecs::World& world, const dvec3& position, const dvec3& velocity) {
+    world.commands().push([position, velocity](ecs::World& w) {
+        const SceneServices& services = w.resources().get<SceneServices>();
+        if (!services.puff.ready()) {
+            return;
+        }
+        auto puff = ecs::spawn_prefab(w, *services.puff, services.spawn_context());
+        if (!puff) {
+            PLATO_LOG_ERROR("Could not spawn a puff: {}", puff.error());
+            return;
+        }
+        ecs::Registry& registry = w.registry();
+        ecs::Transform placed = registry.get_or_emplace<ecs::Transform>(*puff);
+        placed.position = position;
+        ecs::teleport(w, *puff, placed);
+        registry.emplace_or_replace<Velocity>(*puff, Velocity{.linear = velocity});
+    });
 }
 
 void ship_commands(ecs::World& world, const ecs::SystemContext&) {
@@ -75,6 +108,11 @@ void ship_commands(ecs::World& world, const ecs::SystemContext&) {
                 const dvec3 direction = glm::length(controls.thrust) > 0.0
                                             ? glm::normalize(controls.thrust)
                                             : dvec3(0.0, 1.0, 0.0);
+                // The exhaust keeps the ship's old velocity, less a little kick backwards.
+                const dvec3 behind =
+                    world.registry().get<ecs::WorldTransform>(entity).value.position -
+                    direction * 0.9;
+                leave_puff(world, behind, velocity.linear - direction * 2.0);
                 velocity.linear += direction * ship.boost_delta_v;
                 break;
             }
@@ -116,20 +154,34 @@ void spin(ecs::World& world, const ecs::SystemContext& context) {
     }
 }
 
+void expire(ecs::World& world, const ecs::SystemContext& context) {
+    for (auto [entity, lifetime] : world.registry().view<Lifetime>().each()) {
+        lifetime.seconds -= context.dt;
+        if (lifetime.seconds <= 0.0) {
+            world.commands().destroy(entity);
+        }
+    }
+}
+
 // --- Extract and Render --------------------------------------------------------------
 
 void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
     auto& instances = world.resources().get<RenderList>().instances;
     instances.clear();
+    const auto& meshes = world.resources().get<MeshLibrary>().meshes;
     const ecs::Registry& registry = world.registry();
-    for (auto [entity, mesh, latest] : registry.view<RenderMesh, ecs::WorldTransform>().each()) {
+    for (auto [entity, model, latest] : registry.view<Model, ecs::WorldTransform>().each()) {
+        const auto mesh = meshes.find(model.mesh);
+        if (mesh == meshes.end()) {
+            continue; // an unknown mesh name draws nothing (load_scene warns about it)
+        }
         const ecs::Transform shown =
             ecs::interpolated_world_transform(registry, entity, context.alpha);
-        instances.push_back({.mesh = mesh.mesh,
+        instances.push_back({.mesh = mesh->second,
                              .position = shown.position,
                              .orientation = shown.rotation,
                              .scale = shown.scale,
-                             .tint = mesh.tint});
+                             .tint = model.tint});
     }
 }
 
@@ -151,60 +203,14 @@ void draw(ecs::World& world, const ecs::SystemContext& context) {
     }
 }
 
-// --- Building ------------------------------------------------------------------------
-
-ecs::Entity spawn(ecs::World& world, const ecs::Transform& transform,
-                  ecs::Entity parent = ecs::null_entity) {
-    const ecs::Entity entity = world.create();
-    world.registry().emplace<ecs::Transform>(entity, transform);
-    if (parent != ecs::null_entity) {
-        static_cast<void>(ecs::set_parent(world, entity, parent));
-    }
-    return entity;
-}
-
-void add_mesh(ecs::World& world, ecs::Entity entity, const std::optional<SceneMeshes>& meshes,
-              render::MeshHandle SceneMeshes::*which, vec3 tint = vec3(1.0F)) {
-    if (meshes) {
-        world.registry().emplace<RenderMesh>(entity,
-                                             RenderMesh{.mesh = (*meshes).*which, .tint = tint});
-    }
-}
-
-/// Boxes scattered around the origin, for a sense of depth and motion. Deterministic.
-void spawn_box_field(ecs::World& world, const std::optional<SceneMeshes>& meshes) {
-    u64 seed = 0x9E3779B97F4A7C15ULL;
-    const auto random = [&seed] { // splitmix64, mapped to [0, 1)
-        seed += 0x9E3779B97F4A7C15ULL;
-        u64 z = seed;
-        z = (z ^ (z >> 30U)) * 0xBF58476D1CE4E5B9ULL;
-        z = (z ^ (z >> 27U)) * 0x94D049BB133111EBULL;
-        return static_cast<f64>((z ^ (z >> 31U)) >> 11U) * 0x1.0p-53;
-    };
-    for (int i = 0; i < 400; ++i) {
-        const dvec3 position(random() * 2.0 - 1.0, random() * 2.0 - 1.0, random() * 2.0 - 1.0);
-        if (glm::length(position) > 1.0 || glm::length(position) < 0.1) {
-            continue; // a ball, with room left around the spinning cube
-        }
-        const dvec3 axis = glm::normalize(dvec3(random() - 0.5, random() - 0.5, random() - 0.5));
-        const f64 size = 0.4 + 2.0 * random() * random();
-        const auto shade = static_cast<f32>(0.35 + 0.5 * random());
-        const ecs::Entity box = spawn(world, {.position = position * 120.0,
-                                              .rotation = glm::angleAxis(random() * 6.28, axis),
-                                              .scale = dvec3(size, size * (0.5 + random()), size)});
-        add_mesh(world, box, meshes, &SceneMeshes::box, vec3(shade, shade * 0.95F, shade * 0.9F));
-    }
-    // Something big and far away: 2 km across, 20 km out.
-    const ecs::Entity far_box =
-        spawn(world, {.position = dvec3(-8000.0, 3000.0, -18000.0),
-                      .rotation = glm::angleAxis(0.6, glm::normalize(dvec3(1.0, 2.0, 0.5))),
-                      .scale = dvec3(2000.0)});
-    add_mesh(world, far_box, meshes, &SceneMeshes::box, vec3(0.55F, 0.5F, 0.6F));
+Result<> ship_def_v1_to_v2(reflect::Json& document) {
+    reflect::remove_field(document, "start_position");
+    return {};
 }
 
 } // namespace
 
-std::optional<SceneMeshes> create_scene_meshes(render::Renderer& renderer) {
+std::optional<MeshLibrary> create_meshes(render::Renderer& renderer) {
     const vec3 face_colors[6] = {{0.9F, 0.2F, 0.15F},  {0.25F, 0.9F, 0.9F}, // +x red, -x cyan
                                  {0.25F, 0.85F, 0.2F}, {0.9F, 0.3F, 0.85F}, // +y green, -y magenta
                                  {0.2F, 0.35F, 0.95F}, {0.95F, 0.85F, 0.2F}}; // +z blue, -z yellow
@@ -218,14 +224,31 @@ std::optional<SceneMeshes> create_scene_meshes(render::Renderer& renderer) {
             return std::nullopt;
         }
     }
-    return SceneMeshes{.cube = *cube, .box = *box, .ship = *ship};
+    MeshLibrary library;
+    library.meshes.emplace("cube", *cube);
+    library.meshes.emplace("box", *box);
+    library.meshes.emplace("ship", *ship);
+    return library;
 }
 
 Result<> register_types(reflect::TypeRegistry& types) {
-    for (auto added : {types.add<ShipDef>("sandbox.ShipDef"), types.add<Ship>("sandbox.Ship"),
-                       types.add<Velocity>("sandbox.Velocity"), types.add<Spin>("sandbox.Spin")}) {
+    for (auto added :
+         {types.add<ShipDef>("sandbox.ShipDef", 2), types.add<Velocity>("sandbox.Velocity"),
+          types.add<Spin>("sandbox.Spin"), types.add<Model>("sandbox.Model"),
+          types.add<ShipTuning>("sandbox.ShipTuning"), types.add<Lifetime>("sandbox.Lifetime")}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
+        }
+    }
+    return types.add_migration<ShipDef>(1, ship_def_v1_to_v2);
+}
+
+Result<> add_components(ecs::ComponentTypes& components) {
+    for (auto added :
+         {components.add<ecs::Transform>(), components.add<Velocity>(), components.add<Spin>(),
+          components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>()}) {
+        if (!added) {
+            return added;
         }
     }
     return {};
@@ -241,60 +264,72 @@ Result<> ShipDef::validate() const {
     return {};
 }
 
-Scene build_scene(ecs::World& world, ActionMap actions, const std::optional<SceneMeshes>& meshes,
-                  const assets::AssetHandle<ShipDef>& ship_def) {
-    PLATO_ASSERT(ship_def.ready(), "build_scene needs the ship's definition loaded");
-    const ShipDef& ship = *ship_def;
+void init_world(ecs::World& world, ActionMap actions, SceneServices services, MeshLibrary meshes) {
     world.resources().emplace<ActionMap>(std::move(actions));
+    world.resources().emplace<SceneServices>(std::move(services));
+    world.resources().emplace<MeshLibrary>(std::move(meshes));
     world.resources().emplace<ShipCommands>();
     world.resources().emplace<InputFocus>();
     world.resources().emplace<RenderList>();
     world.resources().emplace<DrawRequest>();
+}
 
-    Scene scene;
-    const ecs::Transform ship_start{.position = ship.start_position};
-    scene.ship = spawn(world, ship_start);
-    world.registry().emplace<Ship>(scene.ship, Ship{.mass = ship.mass,
-                                                    .max_thrust = ship.max_thrust,
-                                                    .boost_delta_v = ship.boost_delta_v,
-                                                    .start = ship_start});
-    world.registry().emplace<ShipTuning>(
-        scene.ship, ShipTuning{.def = ship_def, .applied = ship_def.version()});
-    world.registry().emplace<ShipControls>(scene.ship);
-    world.registry().emplace<Velocity>(scene.ship);
-    add_mesh(world, scene.ship, meshes, &SceneMeshes::ship);
-    for (const f64 side : {-1.0, 1.0}) {
-        const ecs::Entity pod = spawn(
-            world, {.position = dvec3(side * 0.47, -0.5, 0.0), .scale = dvec3(0.12, 0.45, 0.12)},
-            scene.ship);
-        add_mesh(world, pod, meshes, &SceneMeshes::box, vec3(0.95F, 0.55F, 0.2F));
-    }
+Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
+    SceneServices& services = world.resources().get<SceneServices>();
+    const ecs::SpawnContext context = services.spawn_context();
 
-    scene.cube = spawn(world, {});
-    world.registry().emplace<Spin>(scene.cube, Spin{.angular_velocity = dvec3(0.3, 0.8, 0.15)});
-    add_mesh(world, scene.cube, meshes, &SceneMeshes::cube);
-    const dvec3 moon_offsets[] = {{2.6, 0.0, 0.0}, {0.0, 2.6, 0.0}, {0.0, 0.0, -2.6}};
-    for (usize i = 0; i < std::size(moon_offsets); ++i) {
-        const ecs::Entity moon =
-            spawn(world, {.position = moon_offsets[i], .scale = dvec3(0.5)}, scene.cube);
-        add_mesh(world, moon, meshes, &SceneMeshes::box, vec3(0.8F, 0.85F, 0.95F));
-        if (i == 0) {
-            // It spins about its own y, swinging its satellite around it.
-            world.registry().emplace<Spin>(moon, Spin{.angular_velocity = dvec3(0.0, 2.5, 0.0)});
-            const ecs::Entity satellite =
-                spawn(world, {.position = dvec3(1.8, 0.0, 0.0), .scale = dvec3(0.35)}, moon);
-            add_mesh(world, satellite, meshes, &SceneMeshes::box, vec3(1.0F, 0.85F, 0.3F));
+    // A trial run first, so a scene that fails leaves the running one alone. Spawning is
+    // cheap next to reading the file, and this keeps the real one in file order: into an
+    // emptied world, entities come back in creation order, which saving relies on.
+    std::vector<assets::AssetHandle<ShipDef>> defs; // kept loaded for the real run
+    {
+        ecs::World trial;
+        auto spawned = ecs::spawn_world(trial, scene, context);
+        if (!spawned) {
+            return std::unexpected(std::move(spawned.error()));
+        }
+        const auto ships = trial.registry().view<ShipTuning>();
+        if (ships.size() != 1) {
+            return fail(ErrorCode::InvalidData, "the scene needs exactly one ship, not {}",
+                        ships.size());
+        }
+        for (auto [entity, tuning] : ships.each()) {
+            if (auto resolved = tuning.def.resolve_now(*services.assets); !resolved) {
+                return fail(resolved.error().code, "the ship's tuning: {}",
+                            resolved.error().message);
+            }
+            defs.push_back(tuning.def.handle);
         }
     }
 
-    if (meshes) {
-        spawn_box_field(world, meshes);
+    world.commands().clear();
+    world.resources().get<ShipCommands>().pending.clear();
+    world.clear();
+    auto spawned = ecs::spawn_world(world, scene, context);
+    if (!spawned) {
+        return std::unexpected(std::move(spawned.error())); // a prefab changed in between
     }
-    // Children were attached after their transforms: place everything now, so the first
-    // frame needs no tick.
-    ecs::update_world_transforms(world);
-    ecs::store_previous_transforms(world);
-    return scene;
+    ecs::Entity ship = ecs::null_entity;
+    for (auto [entity, tuning] : world.registry().view<ShipTuning>().each()) {
+        ship = entity;
+        if (auto resolved = tuning.def.resolve_now(*services.assets); !resolved) {
+            return std::unexpected(std::move(resolved.error()));
+        }
+    }
+    // Tune the ship now, so the first frame's input already has its controls to set.
+    ship_tuning(world, {});
+    world.commands().apply(world);
+
+    const auto& meshes = world.resources().get<MeshLibrary>().meshes;
+    if (!meshes.empty()) {
+        for (auto [entity, model] : world.registry().view<Model>().each()) {
+            if (!meshes.contains(model.mesh)) {
+                PLATO_LOG_WARN("Scene: no mesh named '{}' (there are cube, box and ship)",
+                               model.mesh);
+            }
+        }
+    }
+    return ship;
 }
 
 void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
@@ -309,6 +344,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
     schedule.add(ecs::Phase::Sim, "Ship thrust", ship_thrust);
     schedule.add(ecs::Phase::Sim, "Integrate velocity", integrate_velocity);
     schedule.add(ecs::Phase::Sim, "Spin", spin);
+    schedule.add(ecs::Phase::Sim, "Expire", expire);
     if (rendering) {
         schedule.add(ecs::Phase::Extract, "Collect meshes", collect_meshes);
         schedule.add(ecs::Phase::Render, "Draw", draw);

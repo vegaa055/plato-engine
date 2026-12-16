@@ -9,11 +9,14 @@ class TypeRegistry;
 
 namespace plato::ecs {
 
-/// Registers plato.Transform (version 1: {position, rotation [w, x, y, z], scale}).
+/// Registers, all at version 1:
+///   plato.Transform  {position, rotation [w, x, y, z], scale}
+///   plato.World      a world file (world_file.hpp)
+///   plato.Prefab     a prefab (world_file.hpp)
 ///
-/// Hierarchy is not registered: its entity links mean nothing outside this World and
-/// need remapping on load, which comes with world files (Phase 2.4). WorldTransform and
-/// PreviousWorldTransform are derived, never saved.
+/// Hierarchy is not registered: its entity links mean nothing outside this World, so
+/// world files express it by nesting. WorldTransform and PreviousWorldTransform are
+/// derived, never saved.
 Result<> register_types(reflect::TypeRegistry& types);
 
 } // namespace plato::ecs

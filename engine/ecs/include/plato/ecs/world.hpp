@@ -16,6 +16,8 @@
 //   world.resources().emplace<ShipCommands>();
 //   world.resources().get<ShipCommands>().pending.push_back(...);
 //
+// Structural changes during iteration go through world.commands() (commands.hpp).
+//
 // What World adds to the bare registry:
 //   - destroy() removes an entity together with its children (hierarchy.hpp);
 //   - removing an entity from a hierarchy in any way (destroying it through the
@@ -29,6 +31,8 @@
 #include <entt/entity/registry.hpp>
 
 namespace plato::ecs {
+
+class Commands;
 
 using Entity = entt::entity;
 using Registry = entt::registry;
@@ -57,6 +61,9 @@ public:
 
     [[nodiscard]] Registry& registry() noexcept { return registry_; }
     [[nodiscard]] const Registry& registry() const noexcept { return registry_; }
+
+    /// Changes queued for after the running system (commands.hpp).
+    [[nodiscard]] Commands& commands();
 
     /// World-wide state, one value per type (the registry's context).
     [[nodiscard]] auto& resources() noexcept { return registry_.ctx(); }

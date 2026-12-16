@@ -155,12 +155,13 @@ Error unregistered(std::string_view cpp_type);
 } // namespace detail
 
 template <class T>
-[[nodiscard]] Result<std::string> to_json(const TypeRegistry& registry, const T& value) {
+[[nodiscard]] Result<std::string> to_json(const TypeRegistry& registry, const T& value,
+                                          const HeaderStrings& header = {}) {
     const TypeInfo* info = registry.find<T>();
     if (info == nullptr) {
         return std::unexpected(detail::unregistered(glz::name_v<T>));
     }
-    return to_json(*info, value);
+    return to_json(*info, value, header);
 }
 
 /// A value of T read from a file of T's type (at any version up to the current one).

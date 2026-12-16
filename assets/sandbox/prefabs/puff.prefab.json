@@ -1,0 +1,13 @@
+{
+  "$type": "plato.Prefab@1",
+  "$id": "sandbox.prefabs.puff",
+  "root": {
+    "name": "puff",
+    "components": {
+      "plato.Transform": { "scale": [0.3, 0.3, 0.3] },
+      "sandbox.Model": { "mesh": "box", "tint": [1, 0.75, 0.35] },
+      "sandbox.Velocity": {},
+      "sandbox.Lifetime": { "seconds": 1.5 }
+    }
+  }
+}

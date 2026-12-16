@@ -107,11 +107,13 @@ target_link_libraries(plato_assets_tests PRIVATE plato::assets doctest::doctest)
 plato_set_compile_options(plato_assets_tests)
 add_test(NAME plato_assets_tests COMMAND plato_assets_tests)
 
-# --- ecs: world, hierarchy, transforms, schedule ---------------------------------
+# --- ecs: world, hierarchy, transforms, schedule, commands, world files -----------
 add_executable(plato_ecs_tests
     main.cpp
+    ecs/test_commands.cpp
     ecs/test_hierarchy.cpp
     ecs/test_transform.cpp
+    ecs/test_world_file.cpp
 )
 target_link_libraries(plato_ecs_tests PRIVATE plato::ecs doctest::doctest)
 plato_set_compile_options(plato_ecs_tests)

@@ -1,5 +1,6 @@
 #include <plato/core/profile.hpp>
 #include <plato/core/time.hpp>
+#include <plato/ecs/commands.hpp>
 #include <plato/ecs/schedule.hpp>
 #include <plato/ecs/transform.hpp>
 
@@ -60,6 +61,7 @@ void Schedule::run(Phase phase, World& world, const SystemContext& context) {
         {
             PLATO_PROFILE_ZONE_DYNAMIC(systems[i].name.c_str());
             systems[i].function(world, context);
+            world.commands().apply(world); // the system's queued changes, counted as its time
         }
         if (i >= systems.size()) {
             break;

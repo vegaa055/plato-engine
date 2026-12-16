@@ -66,9 +66,12 @@ void update_world_transforms(World& world);
 /// Copies every WorldTransform to PreviousWorldTransform. The first Sim system,
 /// "Store previous transforms", calls it.
 void store_previous_transforms(World& world);
-/// Moves an entity without interpolating: sets its local transform and makes its
-/// world and previous world transforms match (its descendants follow on the next
-/// update). For resets and spawns at a distance.
+/// Places an entity and its descendants where their local transforms put them now:
+/// computes their world transforms and makes the previous ones equal, so they appear
+/// there with no interpolated streak. For entities just spawned or moved instantly.
+void settle(World& world, Entity root);
+/// Moves an entity without interpolating: sets its local transform and settles it and
+/// its descendants. For resets and spawns at a distance.
 void teleport(World& world, Entity entity, const Transform& local);
 
 } // namespace plato::ecs
