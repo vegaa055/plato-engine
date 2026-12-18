@@ -13,7 +13,8 @@ physics at the core, with rendering as an observer of the simulation.
 
 Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 18+ or MSVC 17.10+).
 Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, SPIRV-Reflect, EnTT, glaze,
-Dear ImGui, doctest, and Tracy for profiling builds) are downloaded
+FastNoise2, meshoptimizer, fastgltf with simdjson and simdutf, Dear ImGui, doctest, and Tracy
+for profiling builds) are downloaded
 automatically on first configure, which takes a few minutes because SDL3 is built from source.
 If `VCPKG_ROOT` is set, you can use the `vcpkg-*` presets instead.
 
@@ -34,6 +35,21 @@ ctest --preset debug
 ```
 
 Executables are written to `build/<preset>/bin/`, compiled shaders to `build/<preset>/bin/shaders/`.
+
+### Imported meshes and the cooker
+
+Models made in other tools come in as glTF 2.0 (`.gltf` or `.glb`). Each has a
+`plato.ImportedMesh` definition beside it (`assets/sandbox/models/station.mesh.json`)
+that names the file and how to bring it in: `scale`, `up` (`"y"` or `"z"`), `center`,
+`flat`, `color`, `simplify`. The build runs `plato-cook`, which imports, welds, optimises
+and compresses each into `build/<preset>/bin/cooked/<asset>.pmesh`, skipping those whose
+settings and source bytes have not changed (ADR 0018). Run it yourself with
+`plato-cook [--root DIR] [--out DIR] [--force] [--check]`; `--check` writes nothing and
+exits 1 if anything is stale.
+
+The sandbox cooks a missing or stale mesh before loading it, and with hot reload
+re-exporting the `.glb` (or editing its definition) cooks it and swaps it in while it
+runs. `--cooked-only` loads the cooked files as they are, as a shipped program would.
 
 ### Shader hot reload
 
@@ -117,7 +133,10 @@ engine/ecs/       entities and components (EnTT): transforms with parent-child h
                   typed event queues, per-system command buffers for structural changes,
                   world files and prefabs (spawn, save, load)
 engine/geometry/  meshes as CPU data: box, UV sphere, icosphere, cylinder, noise-displaced
-                  asteroids, flat or smooth shading; plato.Shape definitions generate them
+                  asteroids, flat or smooth shading; plato.Shape definitions generate them;
+                  optimising and simplifying (meshoptimizer); the cooked .pmesh file
+engine/cook/      asset import and cooking: glTF files (fastgltf) into meshes, cook keys,
+                  plato.ImportedMesh definitions cooked into .pmesh files
 engine/voxel/     voxel bodies: palette-compressed 32^3 chunks in a hash map, edits and ray
                   casts, greedy meshing on worker threads, FastNoise2 generation from
                   plato.VoxelBody definitions
@@ -138,7 +157,7 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--ticks N` / `--frames N` stop after N ticks / frames,
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
                `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--voxel-stress`,
-               `--screenshot FILE`, `--no-hot-reload`,
+               `--screenshot FILE`, `--no-hot-reload`, `--cooked-only`,
                `--no-ui`, `--world FILE` (start from a save), `--save-world FILE`,
                `--no-parallel` (every system on the main thread), `--threads N`,
                `--inspector` (open the inspector on the ship);
@@ -149,8 +168,12 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
                thrust and boost, sandbox/meshes/*.shape.json its meshes (asteroids and
                all), sandbox/materials/*.material.json their materials,
                sandbox/voxels/*.voxels.json the voxel asteroid,
+               sandbox/models/ the station (station.glb, from tools/models/make_station.py,
+               and its station.mesh.json),
                sandbox/environment.env.json the sun, shadows and sky; edit any of them while
                the sandbox runs
+apps/cook/      plato-cook: cooks every imported mesh that needs it (run by the build)
+tools/         scripts that make source assets
 tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions
 ```

@@ -52,7 +52,7 @@ struct ShapeDef {
 /// Builds the shape's mesh. Fails, saying why, for a definition validate() refuses.
 [[nodiscard]] Result<MeshData> generate(const ShapeDef& shape);
 
-/// Registers plato.Shape and plato.AsteroidShape with reflect.
+/// Registers plato.Shape, plato.AsteroidShape and plato.ImportedMesh with reflect.
 Result<> register_types(reflect::TypeRegistry& types);
 
 } // namespace plato::geometry

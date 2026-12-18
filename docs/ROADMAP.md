@@ -83,7 +83,7 @@ inspector, saves, reloads identically, and hot-reloads when its file changes on 
 | 3.3 ✅ | Debug draw | Immediate-mode lines, arrows, spheres, grids, **orbit trails**, velocity/force vectors (you will use these constantly); camera-relative from doubles, depth-tested or over everything (ADR 0015) |
 | 3.4 ✅ | Voxels | Chunked grid (`ivec3 → 32³ chunk` hash map), palette compression, **greedy meshing** on worker threads, FastNoise2 generation, add/remove voxels; bodies as `plato.VoxelBody` assets, ray-cast carving and building (ADR 0016) |
 | 3.5 ✅ | Space look v1 | Directional "sun" light, **cascaded shadow maps**, procedural starfield (point sprites), skybox (a baked nebula cube and an analytic sun disc); the look as a `plato.Environment` asset (ADR 0017) |
-| 3.6 | Asset import | fastgltf import + meshoptimizer, offline **cooker** (`source → .pmesh` binary) |
+| 3.6 ✅ | Asset import | fastgltf import + meshoptimizer, offline **cooker** (`source → .pmesh` binary); imported meshes as `plato.ImportedMesh` assets, cooked at build time and when stale, swapped in when their sources change (ADR 0018) |
 
 **Milestone 3:** a low-poly asteroid field around a carvable voxel asteroid, lit by a sun,
 against a starfield.

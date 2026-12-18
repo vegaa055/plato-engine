@@ -1,3 +1,4 @@
+#include <plato/geometry/imported_mesh.hpp>
 #include <plato/geometry/primitives.hpp>
 #include <plato/geometry/shape.hpp>
 #include <plato/reflect/registry.hpp>
@@ -76,6 +77,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
         return std::unexpected(std::move(added.error()));
     }
     if (auto added = types.add<ShapeDef>("plato.Shape"); !added) {
+        return std::unexpected(std::move(added.error()));
+    }
+    if (auto added = types.add<ImportedMeshDef>("plato.ImportedMesh"); !added) {
         return std::unexpected(std::move(added.error()));
     }
     return {};

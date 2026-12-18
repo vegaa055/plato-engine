@@ -1,5 +1,6 @@
 #include "scene.hpp"
 
+#include <plato/cook/cook.hpp>
 #include <plato/core/log.hpp>
 #include <plato/ecs/commands.hpp>
 #include <plato/ecs/events.hpp>
@@ -368,6 +369,49 @@ Result<render::MeshHandle> make_mesh(render::Renderer& renderer,
     return renderer.create_mesh(*mesh, shape.name());
 }
 
+/// The cooked mesh of an imported one: cooked first if stale (with cooking.cook), and
+/// its source files watched (with cooking.watch).
+Result<render::MeshHandle> make_imported_mesh(render::Renderer& renderer, RenderLibrary& library,
+                                              const std::string& name,
+                                              const geometry::ImportedMeshDef& def,
+                                              const std::filesystem::path& definition, f32& radius,
+                                              usize& triangles) {
+    const std::filesystem::path cooked = cook::cooked_path(library.cooking.cooked_dir, name);
+    geometry::MeshFile file;
+    if (library.cooking.cook) {
+        const Stopwatch timer;
+        auto loaded = cook::load_or_cook(def, definition, cooked);
+        if (!loaded) {
+            return std::unexpected(std::move(loaded.error()));
+        }
+        if (loaded->cooked) {
+            ++library.cooked;
+            PLATO_LOG_INFO("Mesh {} was stale: cooked from {} in {:.1f} ms", name, def.source,
+                           timer.elapsed_seconds() * 1000.0);
+        }
+        file = std::move(loaded->file);
+        if (library.cooking.watch) {
+            if (auto sources = cook::source_files(cook::source_path(def, definition))) {
+                for (const std::filesystem::path& source : *sources) {
+                    if (library.source_owner.emplace(source, name).second) {
+                        library.sources.watch_file(source);
+                    }
+                }
+            }
+        }
+    } else {
+        auto read = geometry::read_mesh_file(cooked);
+        if (!read) {
+            return fail(read.error().code, "{} (run plato-cook, or drop --cooked-only)",
+                        read.error().message);
+        }
+        file = std::move(*read);
+    }
+    radius = file.info.bounds.radius;
+    triangles = file.mesh.triangle_count();
+    return renderer.create_mesh(file.mesh, name);
+}
+
 } // namespace
 
 render::MeshHandle RenderLibrary::find_mesh(std::string_view name) const {
@@ -380,9 +424,12 @@ render::MaterialHandle RenderLibrary::find_material(std::string_view name) const
     return entry != materials.end() ? entry->second.material : render::MaterialHandle{};
 }
 
-RenderLibrary create_render_library(render::Renderer& renderer, assets::AssetRegistry& assets) {
+RenderLibrary create_render_library(render::Renderer& renderer, assets::AssetRegistry& assets,
+                                    MeshCooking cooking) {
     RenderLibrary library;
+    library.cooking = std::move(cooking);
     usize triangles = 0;
+    usize imported_triangles = 0;
     for (const assets::AssetInfo* info : assets.assets()) {
         if (info->type == "plato.Material") {
             auto def = assets.load_now<render::MaterialDef>(info->id);
@@ -399,6 +446,31 @@ RenderLibrary create_render_library(render::Renderer& renderer, assets::AssetReg
             library.materials.emplace(info->name, RenderLibrary::Material{.def = std::move(*def),
                                                                           .material = *material,
                                                                           .version = version});
+            continue;
+        }
+        if (info->type == "plato.ImportedMesh") {
+            auto def = assets.load_now<geometry::ImportedMeshDef>(info->id);
+            if (!def) {
+                PLATO_LOG_ERROR("Imported mesh {}: {}", info->name, def.error());
+                continue;
+            }
+            f32 radius = 0.0F;
+            usize count = 0;
+            auto mesh =
+                make_imported_mesh(renderer, library, info->name, **def, info->path, radius, count);
+            if (!mesh) {
+                PLATO_LOG_ERROR("Imported mesh {}: {}", info->name, mesh.error());
+                continue;
+            }
+            imported_triangles += count;
+            ++library.imported;
+            const u32 version = def->version();
+            library.meshes.emplace(info->name, RenderLibrary::Mesh{.shape = {},
+                                                                   .imported = std::move(*def),
+                                                                   .definition = info->path,
+                                                                   .mesh = *mesh,
+                                                                   .version = version,
+                                                                   .radius = radius});
             continue;
         }
         if (info->type != "plato.Shape") {
@@ -419,12 +491,16 @@ RenderLibrary create_render_library(render::Renderer& renderer, assets::AssetReg
         triangles += count;
         const u32 version = shape->version();
         library.meshes.emplace(info->name, RenderLibrary::Mesh{.shape = std::move(*shape),
+                                                               .imported = {},
+                                                               .definition = {},
                                                                .mesh = *mesh,
                                                                .version = version,
                                                                .radius = radius});
     }
-    PLATO_LOG_INFO("{} meshes generated from shapes ({} triangles); {} materials",
-                   library.meshes.size(), triangles, library.materials.size());
+    PLATO_LOG_INFO("{} meshes generated from shapes ({} triangles), {} cooked ({} triangles, {} "
+                   "cooked now); {} materials",
+                   library.meshes.size() - library.imported, triangles, library.imported,
+                   imported_triangles, library.cooked, library.materials.size());
     return library;
 }
 
@@ -442,7 +518,42 @@ usize refresh_render_library(RenderLibrary& library, render::Renderer& renderer)
         ++replaced;
         PLATO_LOG_INFO("Material {} updated", name);
     }
+    // Imported meshes' sources, as often as the registry checks its files.
+    if (library.cooking.watch && library.since_poll.elapsed_seconds() >= 0.25) {
+        library.since_poll.reset();
+        for (const std::filesystem::path& changed : library.sources.poll()) {
+            if (const auto owner = library.source_owner.find(changed);
+                owner != library.source_owner.end()) {
+                if (const auto entry = library.meshes.find(owner->second);
+                    entry != library.meshes.end()) {
+                    entry->second.sources_changed = true;
+                }
+            }
+        }
+    }
     for (auto& [name, entry] : library.meshes) {
+        if (entry.imported.valid()) {
+            if ((entry.imported.version() == entry.version && !entry.sources_changed) ||
+                !entry.imported.ready()) {
+                continue;
+            }
+            entry.version = entry.imported.version();
+            entry.sources_changed = false;
+            f32 radius = 0.0F;
+            usize triangles = 0;
+            auto mesh = make_imported_mesh(renderer, library, name, *entry.imported,
+                                           entry.definition, radius, triangles);
+            if (!mesh) {
+                PLATO_LOG_ERROR("Imported mesh {} changed, but was kept: {}", name, mesh.error());
+                continue;
+            }
+            renderer.destroy_mesh(entry.mesh);
+            entry.mesh = *mesh;
+            entry.radius = radius;
+            ++replaced;
+            PLATO_LOG_INFO("Mesh {} imported again ({} triangles)", name, triangles);
+            continue;
+        }
         if (entry.shape.version() == entry.version || !entry.shape.ready()) {
             continue;
         }

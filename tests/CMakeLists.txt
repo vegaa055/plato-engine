@@ -74,14 +74,25 @@ plato_add_shaders(plato_test_shaders
 add_dependencies(plato_rhi_tests plato_test_shaders)
 target_compile_definitions(plato_rhi_tests PRIVATE PLATO_TEST_SHADER_DIR="${PLATO_TEST_SHADER_DIR}")
 
-# --- plato::geometry: primitives, asteroids, shapes, noise ---------------------------
+# --- plato::geometry: primitives, asteroids, shapes, noise, optimising, .pmesh files ---
 add_executable(plato_geometry_tests
     main.cpp
     geometry/test_geometry.cpp
+    geometry/test_mesh_files.cpp
 )
 target_link_libraries(plato_geometry_tests PRIVATE plato::geometry doctest::doctest)
 plato_set_compile_options(plato_geometry_tests)
 add_test(NAME plato_geometry_tests COMMAND plato_geometry_tests)
+
+# --- plato::cook: glTF import, cook keys, the cooker -------------------------------
+add_executable(plato_cook_tests
+    main.cpp
+    cook/test_cook.cpp
+)
+target_link_libraries(plato_cook_tests PRIVATE plato::cook doctest::doctest)
+target_compile_definitions(plato_cook_tests PRIVATE PLATO_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets")
+plato_set_compile_options(plato_cook_tests)
+add_test(NAME plato_cook_tests COMMAND plato_cook_tests)
 
 # --- plato::voxel: chunks, volumes, greedy meshing, generation ---------------------
 add_executable(plato_voxel_tests

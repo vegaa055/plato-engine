@@ -1,0 +1,6 @@
+{
+  "$type": "plato.ImportedMesh@1",
+  "$id": "sandbox.meshes.station",
+  "source": "station.glb",
+  "flat": true
+}

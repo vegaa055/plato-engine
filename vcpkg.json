@@ -13,6 +13,8 @@
     "doctest",
     "entt",
     "glaze",
-    "fastnoise2"
+    "fastnoise2",
+    "meshoptimizer",
+    "fastgltf"
   ]
 }

@@ -1,5 +1,5 @@
 add_executable(plato_sandbox main.cpp scene.cpp screenshot.cpp voxels.cpp)
 set_target_properties(plato_sandbox PROPERTIES OUTPUT_NAME sandbox)
-target_link_libraries(plato_sandbox PRIVATE plato::core plato::platform plato::runtime plato::ecs plato::reflect plato::assets plato::render plato::ui plato::voxel)
+target_link_libraries(plato_sandbox PRIVATE plato::core plato::platform plato::runtime plato::ecs plato::reflect plato::assets plato::render plato::ui plato::voxel plato::cook)
 plato_set_compile_options(plato_sandbox)
-add_dependencies(plato_sandbox plato_copy_assets)
+add_dependencies(plato_sandbox plato_copy_assets plato_cook_assets)

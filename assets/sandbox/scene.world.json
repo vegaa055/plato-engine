@@ -84,6 +84,14 @@
       }
     },
     {
+      "name": "station",
+      "components": {
+        "plato.Transform": { "position": [10, 15, -62], "rotation": [0.887011, 0.461749, 0.0, 0.0] },
+        "sandbox.Model": { "mesh": "sandbox.meshes.station", "material": "sandbox.materials.station" },
+        "sandbox.Spin": { "angular_velocity": [0, 0.08, 0] }
+      }
+    },
+    {
       "name": "rock field",
       "components": { "plato.Transform": {} },
       "children": [

@@ -13,7 +13,11 @@
 // generated and uploaded at start-up, every plato.Material (assets/sandbox/materials)
 // becomes a renderer material, and Model names one of each ("sandbox.meshes.moon",
 // "sandbox.materials.chalk"). Edit a file, or the definition in the inspector's
-// Definitions tab, and the mesh is generated again or the material updated.
+// Definitions tab, and the mesh is generated again or the material updated. Meshes can
+// be imported too: a plato.ImportedMesh (assets/sandbox/models/station.mesh.json) names
+// a glTF file, and its cooked .pmesh (bin/cooked, made by plato-cook at build time) is
+// loaded; a stale one is cooked again first, and an edit to the glTF file or the
+// definition cooks and swaps it while the sandbox runs.
 //
 // Entities (from the file):
 //   - a ship (Newtonian: thrust, velocity, no friction) with two engine pods as
@@ -51,16 +55,20 @@
 #pragma once
 
 #include <plato/assets/asset_ref.hpp>
+#include <plato/core/file_watcher.hpp>
 #include <plato/core/result.hpp>
+#include <plato/core/time.hpp>
 #include <plato/core/units.hpp>
 #include <plato/ecs/component_types.hpp>
 #include <plato/ecs/schedule.hpp>
 #include <plato/ecs/transform.hpp>
 #include <plato/ecs/world_file.hpp>
+#include <plato/geometry/imported_mesh.hpp>
 #include <plato/geometry/shape.hpp>
 #include <plato/platform/actions.hpp>
 #include <plato/render/renderer.hpp>
 
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
@@ -210,13 +218,28 @@ struct SceneServices {
     }
 };
 
+/// How imported meshes (plato.ImportedMesh) reach the renderer: from their cooked files
+/// in `cooked_dir`.
+struct MeshCooking {
+    std::filesystem::path cooked_dir;
+    /// Cook a missing or stale file first (plato::cook). Off: load the cooked file as it
+    /// is, as a shipped program would (--cooked-only).
+    bool cook = true;
+    bool watch = false; ///< cook again when a source file changes (hot reload)
+};
+
 /// The meshes and materials Model names, by asset name. Empty when headless.
 struct RenderLibrary {
     struct Mesh {
-        assets::AssetHandle<geometry::ShapeDef> shape; ///< kept loaded: it reloads
+        /// What the mesh is made from, kept loaded (it reloads): a shape, generated...
+        assets::AssetHandle<geometry::ShapeDef> shape;
+        /// ...or an imported mesh, cooked.
+        assets::AssetHandle<geometry::ImportedMeshDef> imported;
+        std::filesystem::path definition; ///< the imported mesh's definition file
         render::MeshHandle mesh;
-        u32 version = 0;   ///< of the shape the mesh was made from
-        f32 radius = 0.0F; ///< of the smallest origin-centred sphere around it
+        u32 version = 0;              ///< of the definition the mesh was made from
+        f32 radius = 0.0F;            ///< of the smallest origin-centred sphere around it
+        bool sources_changed = false; ///< an imported mesh's source file was edited
     };
     struct Material {
         assets::AssetHandle<render::MaterialDef> def; ///< kept loaded: it reloads
@@ -225,6 +248,12 @@ struct RenderLibrary {
     };
     std::map<std::string, Mesh, std::less<>> meshes;
     std::map<std::string, Material, std::less<>> materials;
+    MeshCooking cooking;
+    FileWatcher sources;                                       ///< imported meshes' sources
+    std::map<std::filesystem::path, std::string> source_owner; ///< source file -> mesh
+    Stopwatch since_poll;
+    usize imported = 0; ///< meshes loaded from cooked files
+    usize cooked = 0;   ///< of those, cooked by the sandbox (stale or missing)
 
     [[nodiscard]] render::MeshHandle find_mesh(std::string_view name) const;
     /// Null for an empty or unknown name: the renderer's default material.
@@ -262,16 +291,19 @@ constexpr ActionId boost_action = "ship.boost"_action;
 constexpr ActionId thrust_x_action = "ship.thrust_x"_action;
 constexpr ActionId thrust_y_action = "ship.thrust_y"_action;
 
-/// Generates and uploads a mesh for every plato.Shape asset, and creates a material for
-/// every plato.Material. One that fails to load or build is logged and left out: a
-/// Model naming a missing mesh draws nothing, one naming a missing material draws with
-/// the default.
+/// Generates and uploads a mesh for every plato.Shape asset, loads (and if need be
+/// cooks) one for every plato.ImportedMesh, and creates a material for every
+/// plato.Material. One that fails to load or build is logged and left out: a Model
+/// naming a missing mesh draws nothing, one naming a missing material draws with the
+/// default.
 [[nodiscard]] RenderLibrary create_render_library(render::Renderer& renderer,
-                                                  assets::AssetRegistry& assets);
+                                                  assets::AssetRegistry& assets,
+                                                  MeshCooking cooking);
 
 /// Rebuilds the meshes and materials whose definitions were reloaded (call after
-/// AssetRegistry::update). An old mesh is destroyed once the new one is up; a mesh or
-/// material whose new definition fails stays as it was. Returns how many changed.
+/// AssetRegistry::update), and the imported meshes whose source files changed. An old
+/// mesh is destroyed once the new one is up; a mesh or material whose new definition
+/// fails stays as it was. Returns how many changed.
 usize refresh_render_library(RenderLibrary& library, render::Renderer& renderer);
 
 /// Adds the scene's resources to an empty world. Load a scene next.

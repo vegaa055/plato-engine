@@ -57,6 +57,9 @@
 //                                            --frames N run, else at frame 120 (F12
 //                                            saves one any time, to screenshots/)
 //   --no-hot-reload                          don't watch shader sources or assets
+//   --cooked-only                            load imported meshes from bin/cooked as
+//                                            they are, as a shipped program would:
+//                                            never cook a stale or missing one
 //   --no-ui                                  no debug UI
 //   --inspector                              open the inspector (F2) at start, on the ship
 //
@@ -67,7 +70,9 @@
 // Asset hot reload: the same for assets/ (the source folder, found through
 // <bin>/assets.source). Edit assets/sandbox/ship.def.json, say max_thrust, and the ship
 // flies differently; edit assets/sandbox/scene.world.json and the scene is rebuilt from
-// it. An error is logged and the previous values, or scene, kept.
+// it. An error is logged and the previous values, or scene, kept. Imported meshes too:
+// edit assets/sandbox/models/station.glb (or its .mesh.json) and it is cooked again and
+// swapped in.
 //
 // Profiling: build with the relwithdebinfo preset (Tracy) and connect the Tracy
 // profiler; capture a frame in RenderDoc to see each pass as a labelled region.
@@ -143,6 +148,7 @@ struct Options {
     bool voxel_stress = false;
     std::string screenshot; ///< save a frame there (with --frames N, near the end)
     bool hot_reload = true;
+    bool cooked_only = false; ///< load cooked meshes as they are; never cook
     bool ui = true;
     bool inspector = false; ///< open the inspector at start
     std::string gpu;
@@ -190,6 +196,8 @@ Options parse_options(std::span<char*> args) {
             options.screenshot = args[++i];
         } else if (arg == "--no-hot-reload") {
             options.hot_reload = false;
+        } else if (arg == "--cooked-only") {
+            options.cooked_only = true;
         } else if (arg == "--no-ui") {
             options.ui = false;
         } else if (arg == "--inspector") {
@@ -722,6 +730,11 @@ private:
             if (ImGui::Button("reset ship (R)")) {
                 ecs::send_event(world_, ShipCommand::Reset);
             }
+            if (const auto* library = world_.resources().find<RenderLibrary>();
+                library != nullptr && library->imported > 0) {
+                ImGui::Text("meshes: %zu, %zu of them cooked (%zu cooked this run)",
+                            library->meshes.size(), library->imported, library->cooked);
+            }
             ImGui::Text("world: %zu entities", world_.size());
             ImGui::SameLine();
             if (ImGui::Button("save (F5)")) {
@@ -1089,7 +1102,11 @@ int main(int argc, char** argv) {
 
     RenderLibrary render_library;
     if (renderer) {
-        render_library = create_render_library(*renderer, *asset_registry);
+        render_library =
+            create_render_library(*renderer, *asset_registry,
+                                  {.cooked_dir = executable_directory() / "cooked",
+                                   .cook = !options.cooked_only,
+                                   .watch = options.hot_reload && !options.cooked_only});
     }
 
     ecs::World world;

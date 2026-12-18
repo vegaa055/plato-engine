@@ -172,6 +172,94 @@ if(NOT TARGET FastNoise2::FastNoise)
     add_library(FastNoise2::FastNoise ALIAS FastNoise)
 endif()
 
+# --- meshoptimizer: vertex cache, overdraw and fetch order; simplification; codecs --
+# Small and dependency-free. plato::geometry links it privately: optimising meshes and
+# decoding cooked .pmesh files (its vertex and index codecs). See ADR 0018.
+set(MESHOPT_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(MESHOPT_BUILD_DEMO        OFF CACHE BOOL "" FORCE)
+set(MESHOPT_BUILD_GLTFPACK    OFF CACHE BOOL "" FORCE)
+set(MESHOPT_INSTALL           OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(meshoptimizer
+    GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git
+    GIT_TAG        v1.3
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    FIND_PACKAGE_ARGS CONFIG
+)
+FetchContent_MakeAvailable(meshoptimizer)
+if(NOT TARGET meshoptimizer::meshoptimizer)
+    add_library(meshoptimizer::meshoptimizer ALIAS meshoptimizer)
+endif()
+
+# --- fastgltf: glTF 2.0 import ---------------------------------------------------
+# Reads .gltf and .glb. Only plato::cook links it: shipped programs read cooked
+# meshes. See ADR 0018.
+#
+# fastgltf needs simdjson (parsing) and simdutf (base64). Left alone it downloads them
+# with CMake's file(DOWNLOAD), whose TLS check fails on machines where git's succeeds,
+# so they are fetched here with git like everything else, at the versions fastgltf
+# 1.0.2 pins, and handed to it as targets.
+FetchContent_Declare(simdjson
+    GIT_REPOSITORY https://github.com/simdjson/simdjson.git
+    GIT_TAG        v5.3.0
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    SOURCE_SUBDIR  no-cmake # only the single-header amalgamation is built, below
+    FIND_PACKAGE_ARGS 5.0 CONFIG
+)
+FetchContent_MakeAvailable(simdjson)
+if(NOT TARGET simdjson::simdjson)
+    add_library(plato_simdjson STATIC ${simdjson_SOURCE_DIR}/singleheader/simdjson.cpp)
+    target_include_directories(plato_simdjson SYSTEM PUBLIC ${simdjson_SOURCE_DIR}/singleheader)
+    target_compile_features(plato_simdjson PUBLIC cxx_std_17)
+    add_library(simdjson::simdjson ALIAS plato_simdjson)
+endif()
+
+set(SIMDUTF_TESTS      OFF CACHE BOOL "" FORCE)
+set(SIMDUTF_BENCHMARKS OFF CACHE BOOL "" FORCE)
+set(SIMDUTF_TOOLS      OFF CACHE BOOL "" FORCE)
+set(SIMDUTF_ICONV      OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(simdutf
+    GIT_REPOSITORY https://github.com/simdutf/simdutf.git
+    GIT_TAG        v9.3.3
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    FIND_PACKAGE_ARGS 9.0 CONFIG
+)
+FetchContent_MakeAvailable(simdutf)
+if(NOT TARGET simdutf::simdutf)
+    add_library(simdutf::simdutf ALIAS simdutf)
+endif()
+
+# MinGW GCC assumes 32-byte stack alignment for AVX values it spills, which Windows does
+# not give (GCC bug 54412): the AVX2 and AVX-512 kernels these two pick at run time crash
+# there. On MinGW they use their SSE4.2 kernels instead, still several GB/s.
+if(MINGW)
+    if(TARGET plato_simdjson)
+        target_compile_definitions(plato_simdjson PUBLIC
+            SIMDJSON_IMPLEMENTATION_HASWELL=0 SIMDJSON_IMPLEMENTATION_ICELAKE=0)
+    endif()
+    if(TARGET simdutf)
+        target_compile_definitions(simdutf PUBLIC
+            SIMDUTF_IMPLEMENTATION_HASWELL=0 SIMDUTF_IMPLEMENTATION_ICELAKE=0)
+    endif()
+endif()
+
+set(FASTGLTF_DOWNLOAD_SIMDJSON   OFF CACHE BOOL "" FORCE)
+set(FASTGLTF_DOWNLOAD_SIMDUTF    OFF CACHE BOOL "" FORCE)
+set(FASTGLTF_ENABLE_TESTS        OFF CACHE BOOL "" FORCE)
+set(FASTGLTF_ENABLE_EXAMPLES     OFF CACHE BOOL "" FORCE)
+set(FASTGLTF_ENABLE_DOCS         OFF CACHE BOOL "" FORCE)
+set(FASTGLTF_ENABLE_INSTALL      OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(fastgltf
+    GIT_REPOSITORY https://github.com/spnda/fastgltf.git
+    GIT_TAG        v1.0.2
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    FIND_PACKAGE_ARGS CONFIG
+)
+FetchContent_MakeAvailable(fastgltf)
+
 # --- Dear ImGui: debug UI and tools -----------------------------------------
 # The docking branch. ImGui ships no CMake build, so the target is defined here,
 # with the SDL3 and Vulkan backends compiled in. Always built from source: the

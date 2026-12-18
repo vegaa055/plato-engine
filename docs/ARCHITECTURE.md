@@ -50,7 +50,9 @@ plato-engine/
 │  ├─ reflect/    type registry, serialization (JSON text + binary cooked)
 │  ├─ assets/     asset registry, handles, loaders, cooking, hot reload
 │  ├─ ecs/        EnTT wrapper, scheduling, scene/world serialization
-│  ├─ geometry/   CPU meshes: primitives, asteroids, shapes as definitions
+│  ├─ geometry/   CPU meshes: primitives, asteroids, shapes as definitions, optimising,
+│  │              cooked .pmesh files
+│  ├─ cook/       asset import (glTF) and the cooker: source files into cooked files
 │  ├─ sim/        units, frames, integrators, N-body, orbital mechanics, time control
 │  ├─ physics/    Jolt bridge (rigid bodies, collision), gravity coupling
 │  ├─ voxel/      chunk storage, meshing, generation, voxel collision
@@ -59,10 +61,12 @@ plato-engine/
 │  │  └─ shaders/ Slang sources (lib/ for shared modules), compiled at build time
 │  └─ ui/         Dear ImGui integration, inspectors
 ├─ apps/
+│  ├─ cook/       plato-cook: cooks every asset that needs it (run by the build)
 │  ├─ sandbox/    the interactive test-bed
 │  ├─ simrun/     headless CLI: runs a ScenarioDef, writes CSV/binary output
 │  └─ editor/     (later) the full editor
 ├─ assets/        source assets (JSON defs, glTF, textures)
+├─ tools/         scripts that make source assets (tools/models/make_station.py)
 ├─ tests/
 └─ docs/
 ```
@@ -78,6 +82,7 @@ ui ──► render ──► rhi ──► platform ──► core
  └──► ecs (world and schedule panels)
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
+cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
@@ -87,6 +92,9 @@ voxel  ──► geometry, reflect, core   (apps own volumes and upload the mesh
   (world files and prefabs are assets; ADR 0010).
 - `assets` depends on `reflect` and `core`. Apps hold the registry and give systems handles
   (ADR 0009).
+- `cook` (fastgltf, privately) is for tools and development builds. What reads cooked
+  files at run time, the `.pmesh` codec, is `geometry`'s, so a shipped program needs no
+  importer (ADR 0018).
 - If a module needs something from a module "above" it, add an event or interface in the lower
   module. Do not add an include upward.
 
@@ -273,6 +281,13 @@ generated again. Materials work the same way (ADR 0014): a `plato.Material` name
 shading model (unlit, lambert, Blinn-Phong, PBR) and its parameters, the renderer turns
 it into a material handle instances use, and a reload updates it in place.
 
+Meshes made in other tools are definitions as well (ADR 0018): a `plato.ImportedMesh`
+names a glTF file and how to bring it in (scale, up axis, flat shading, simplification).
+The cooker (`plato-cook`, run by the build) imports it, welds, simplifies and optimises
+it with meshoptimizer, and writes a compressed `.pmesh` keyed by a hash of the settings
+and the source bytes; programs load the cooked file, cook it first if it is stale, and
+cook and swap it again when a source file changes.
+
 A scene's look is a definition too (ADR 0017): a `plato.Environment` holds the sun,
 fill and ambient light, the shadow settings and the sky (nebula, galactic band, the
 stars' seed and count, the sun's disc). The renderer keeps what is expensive to make
@@ -343,7 +358,7 @@ FetchContent. See [decision 0001](decisions/0001-build-and-dependencies.md).
 | Profiling | **Tracy**, **RenderDoc**, Vulkan validation layers | CPU and GPU profiling, frame capture |
 | Testing | **doctest** | Unit tests and physics truth tests; header-only, fast to compile |
 | Jobs | **enkiTS**, behind `plato::JobSystem` (Jolt gets an adapter) | Parallel systems, asset loads, later meshing and N-body (ADR 0011) |
-| Meshes | **fastgltf**, **meshoptimizer** | glTF import, index/vertex optimization, meshlets |
+| Meshes | **fastgltf** (in `cook`), **meshoptimizer** (in `geometry`) | glTF import; welding, cache and fetch order, simplification, the `.pmesh` codecs (ADR 0018); later meshlets |
 | Textures | **stb_image**, **KTX-Software** (BasisU) | Load source images, ship compressed GPU textures |
 | Noise | Plato's own gradient noise and fBm (`core/noise.hpp`, deterministic, double); **FastNoise2** (SIMD, in `voxel`) | Shapes, where determinism counts (ADR 0013); voxel bodies and later planet surfaces, where speed counts (ADR 0016) |
 | Hot reload | Plato's own polling `FileWatcher` (core); **efsw** if polling stops scaling | Watch files, reload assets and shaders |
