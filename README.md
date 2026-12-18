@@ -71,6 +71,10 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 - **Reference frames:** the stats panel's Camera section shows the camera's frame and
   jumps it to any other (the far moon, its turning surface, a station a light-year out);
   flying within a frame's extent moves the camera into it (ADR 0019).
+- **Orbit lab:** five bodies fly one eccentric orbit, each with another integrator, at one
+  coarse step, drawn over the exact ellipse; the stats panel's Orbit lab section changes
+  the step and eccentricity and compares steps, evaluations and energy error (ADR 0020).
+  `--camera-frame "orbit lab"` starts there.
 - **Screenshots:** F12 saves the frame as a PNG in `bin/screenshots/`;
   `--screenshot FILE` saves one near the end of a `--frames N` run (frame 120 otherwise).
 - **Debug drawing (F3):** a grid, the ship's velocity and acceleration, trails, bounding
@@ -132,7 +136,9 @@ engine/assets/    asset registry: definitions found by "$id", loaded as backgrou
                   shared through counted handles, hot reloaded when their files change
 engine/sim/       the simulation's model of space: reference frames (a tree of frames, each
                   moving and turning in its parent; conversions through their nearest
-                  common ancestor; plato.ReferenceFrame entities, moved each tick)
+                  common ancestor; plato.ReferenceFrame entities, moved each tick) and
+                  integrators (semi-implicit Euler, leapfrog, Yoshida4, RK4, adaptive
+                  Dormand-Prince, chosen by a plato.IntegratorDef)
 engine/ecs/       entities and components (EnTT): transforms with parent-child hierarchy,
                   system phases (Input, Sim, PostSim, Extract, Render) and their schedule,
                   which runs non-conflicting systems in parallel by declared access,
@@ -177,7 +183,8 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
                sandbox/voxels/*.voxels.json the voxel asteroid,
                sandbox/models/ the station (station.glb, from tools/models/make_station.py,
                and its station.mesh.json); the scene's reference frames are the far moon,
-               its turning surface with an outpost, and a station a light-year out,
+               its turning surface with an outpost, a station a light-year out, and the
+               orbit lab (its integrators in sandbox/integrators/*.integrator.json),
                sandbox/environment.env.json the sun, shadows and sky; edit any of them while
                the sandbox runs
 apps/cook/      plato-cook: cooks every imported mesh that needs it (run by the build)

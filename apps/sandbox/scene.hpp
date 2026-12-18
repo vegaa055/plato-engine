@@ -102,7 +102,8 @@ struct ShipDef {
 
 /// Registers the sandbox's definitions and saved components: sandbox.ShipDef,
 /// sandbox.Velocity, sandbox.Spin, sandbox.Model, sandbox.ShipTuning, sandbox.Lifetime,
-/// sandbox.Traced and sandbox.Voxels (with plato.VoxelBody). Register plato.Shape and
+/// sandbox.Traced, sandbox.Voxels (with plato.VoxelBody), sandbox.OrbitLab and
+/// sandbox.OrbitLane, and plato.ReferenceFrame and plato.IntegratorDef. Register plato.Shape and
 /// plato.Material too, for the render library.
 Result<> register_types(reflect::TypeRegistry& types);
 /// The components a world file may hold and a save writes: plato.Transform and the

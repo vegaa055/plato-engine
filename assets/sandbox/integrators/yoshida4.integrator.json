@@ -1,0 +1,5 @@
+{
+  "$type": "plato.IntegratorDef@1",
+  "$id": "sandbox.integrators.yoshida4",
+  "method": "yoshida4"
+}

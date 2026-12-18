@@ -119,6 +119,7 @@
 #include <utility>
 #include <vector>
 
+#include "orbit_lab.hpp"
 #include "scene.hpp"
 #include "screenshot.hpp"
 #include "voxels.hpp"
@@ -825,6 +826,7 @@ private:
             ImGui::TextDisabled("Edit assets/sandbox/environment.env.json to change them");
         }
         voxel_stats_ui(world_);
+        orbit_lab_ui(world_);
         ImGui::Checkbox("ImGui demo window", &show_demo_);
         ImGui::End();
     }
@@ -927,8 +929,8 @@ private:
     void jump_camera_to(const sim::Frames& frames, ecs::Entity frame) {
         set_follow(false);
         camera_frame_ = frame;
-        // Far enough back to see what the frame holds (its models, and the frame's own),
-        // and still inside its extent.
+        // Far enough back to see what the frame holds (its models, and the frame's own;
+        // an orbit lab's orbit), and still inside its extent.
         const ecs::Registry& registry = world_.registry();
         const auto* library = world_.resources().find<RenderLibrary>();
         f64 radius = 0.0;
@@ -948,6 +950,9 @@ private:
             const dvec3 scale = glm::abs(at.scale);
             radius = std::max(radius, (own ? 0.0 : glm::length(at.position)) +
                                           size * std::max({scale.x, scale.y, scale.z}));
+        }
+        if (const auto* lab = registry.try_get<OrbitLab>(frame)) {
+            radius = std::max(radius, lab->semi_major_axis);
         }
         const f64 extent = frames.tree().extent(frames.id(frame));
         f64 distance = radius > 0.0 ? radius * 2.5 : 40.0;

@@ -82,8 +82,7 @@ public:
     [[nodiscard]] ecs::Transform transform(const ecs::Transform& transform, ecs::Entity from,
                                            ecs::Entity to) const;
     [[nodiscard]] dvec3 point(const dvec3& position, ecs::Entity from, ecs::Entity to) const;
-    [[nodiscard]] dvec3 direction(const dvec3& direction, ecs::Entity from,
-                                  ecs::Entity to) const;
+    [[nodiscard]] dvec3 direction(const dvec3& direction, ecs::Entity from, ecs::Entity to) const;
     /// With the frames' motion: a velocity measured in `from`, measured in `to`.
     [[nodiscard]] StateVector state(const StateVector& state, ecs::Entity from,
                                     ecs::Entity to) const;
@@ -98,11 +97,11 @@ public:
 
 private:
     FrameTree tree_;
-    std::vector<ecs::Entity> entities_;                       ///< by FrameId - 1
+    std::vector<ecs::Entity> entities_; ///< by FrameId - 1
     std::unordered_map<ecs::Entity, FrameId> ids_;
 };
 
-/// Registers plato.ReferenceFrame.
+/// Registers plato.ReferenceFrame and plato.IntegratorDef.
 [[nodiscard]] Result<> register_types(reflect::TypeRegistry& types);
 /// Lets world files hold plato.ReferenceFrame (register_types first).
 [[nodiscard]] Result<> add_components(ecs::ComponentTypes& components);

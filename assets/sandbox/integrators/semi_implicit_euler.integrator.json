@@ -1,0 +1,5 @@
+{
+  "$type": "plato.IntegratorDef@1",
+  "$id": "sandbox.integrators.semi_implicit_euler",
+  "method": "semi_implicit_euler"
+}

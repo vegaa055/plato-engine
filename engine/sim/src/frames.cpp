@@ -4,6 +4,7 @@
 #include <plato/ecs/world_file.hpp>
 #include <plato/reflect/registry.hpp>
 #include <plato/sim/frames.hpp>
+#include <plato/sim/integrators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -75,16 +76,16 @@ Frames Frames::build(const ecs::Registry& registry, f64 alpha) {
                                           ? shown(registry, parent, alpha).rotation
                                           : dquat(1.0, 0.0, 0.0, 0.0);
         const auto* name = registry.try_get<ecs::Name>(entity);
-        const FrameId id = frames.tree_.add(
-            name != nullptr && !name->value.empty()
-                ? name->value
-                : std::format("frame {}", entt::to_integral(entity)),
-            frames.id(enclosing),
-            {.position = at.position,
-             .velocity = parent_rotation * frame.velocity,
-             .orientation = at.rotation,
-             .angular_velocity = parent_rotation * frame.angular_velocity},
-            frame.extent);
+        const FrameId id =
+            frames.tree_.add(name != nullptr && !name->value.empty()
+                                 ? name->value
+                                 : std::format("frame {}", entt::to_integral(entity)),
+                             frames.id(enclosing),
+                             {.position = at.position,
+                              .velocity = parent_rotation * frame.velocity,
+                              .orientation = at.rotation,
+                              .angular_velocity = parent_rotation * frame.angular_velocity},
+                             frame.extent);
         frames.entities_.push_back(entity);
         frames.ids_.emplace(entity, id);
     }
@@ -101,7 +102,9 @@ ecs::Entity Frames::entity(FrameId frame) const {
                                                       : entities_[frame.index - 1];
 }
 
-std::string Frames::name(ecs::Entity frame) const { return tree_.name(id(frame)); }
+std::string Frames::name(ecs::Entity frame) const {
+    return tree_.name(id(frame));
+}
 
 ecs::Transform Frames::pose(ecs::Entity from, ecs::Entity to) const {
     const Motion m = tree_.relative(id(from), id(to));
@@ -142,7 +145,7 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto added = types.add<ReferenceFrame>("plato.ReferenceFrame"); !added) {
         return std::unexpected(std::move(added.error()));
     }
-    return {};
+    return register_integrator_types(types);
 }
 
 Result<> add_components(ecs::ComponentTypes& components) {

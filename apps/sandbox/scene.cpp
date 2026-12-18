@@ -12,6 +12,7 @@
 #include <cmath>
 #include <utility>
 
+#include "orbit_lab.hpp"
 #include "voxels.hpp"
 
 namespace sandbox {
@@ -616,6 +617,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto registered = sim::register_types(types); !registered) {
         return registered;
     }
+    if (auto registered = register_orbit_lab_types(types); !registered) {
+        return registered;
+    }
     return register_voxel_types(types);
 }
 
@@ -624,7 +628,7 @@ Result<> add_components(ecs::ComponentTypes& components) {
          {components.add<ecs::Transform>(), components.add<Velocity>(), components.add<Spin>(),
           components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
           components.add<Traced>(), components.add<Environment>(), add_voxel_components(components),
-          sim::add_components(components)}) {
+          sim::add_components(components), add_orbit_lab_components(components)}) {
         if (!added) {
             return added;
         }
@@ -766,6 +770,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
                  Access().read<Velocity>().write<ecs::Transform>());
     schedule.add(Phase::Sim, "Spin", spin, Access().read<Spin>().write<ecs::Transform>());
     schedule.add(Phase::Sim, "Expire", expire, Access().write<Lifetime>());
+    add_orbit_lab_systems(schedule, rendering);
     if (rendering) {
         // Trails are for looking at: a headless run does not keep them.
         schedule.add(Phase::PostSim, "Record traces", record_traces,

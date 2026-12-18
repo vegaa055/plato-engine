@@ -1,0 +1,8 @@
+{
+  "$type": "plato.IntegratorDef@1",
+  "$id": "sandbox.integrators.dormand_prince45",
+  "method": "dormand_prince45",
+  "relative_tolerance": 1e-8,
+  "position_tolerance": 1e-6,
+  "velocity_tolerance": 1e-6
+}
