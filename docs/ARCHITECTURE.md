@@ -53,8 +53,8 @@ plato-engine/
 │  ├─ geometry/   CPU meshes: primitives, asteroids, shapes as definitions, optimising,
 │  │              cooked .pmesh files
 │  ├─ cook/       asset import (glTF) and the cooker: source files into cooked files
-│  ├─ sim/        reference frames, integrators (so far); N-body, orbital mechanics,
-│  │              time control to come
+│  ├─ sim/        reference frames, integrators, N-body gravity (so far); orbital
+│  │              mechanics, time control to come
 │  ├─ physics/    Jolt bridge (rigid bodies, collision), gravity coupling
 │  ├─ voxel/      chunk storage, meshing, generation, voxel collision
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
@@ -84,7 +84,7 @@ ui ──► render ──► rhi ──► platform ──► core
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
 cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
-sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020)
+sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.

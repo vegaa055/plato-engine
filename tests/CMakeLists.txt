@@ -153,11 +153,12 @@ target_link_libraries(plato_ecs_tests PRIVATE plato::ecs doctest::doctest)
 plato_set_compile_options(plato_ecs_tests)
 add_test(NAME plato_ecs_tests COMMAND plato_ecs_tests)
 
-# --- sim: reference frames (the tree, frames as entities), integrators ----------
+# --- sim: reference frames, integrators, N-body gravity --------------------------
 add_executable(plato_sim_tests
     main.cpp
     sim/test_frame_tree.cpp
     sim/test_frames.cpp
+    sim/test_gravity.cpp
     sim/test_integrators.cpp
 )
 target_link_libraries(plato_sim_tests PRIVATE plato::sim doctest::doctest)

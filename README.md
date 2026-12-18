@@ -75,6 +75,9 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   coarse step, drawn over the exact ellipse; the stats panel's Orbit lab section changes
   the step and eccentricity and compares steps, evaluations and energy error (ADR 0020).
   `--camera-frame "orbit lab"` starts there.
+- **Star cluster:** 512 stars pull each other (direct N-body, SSE2 across jobs), some
+  leaving trails; the stats panel's Gravity section shows the steps and pairs a tick
+  (ADR 0021). `--camera-frame "star cluster"` starts there.
 - **Screenshots:** F12 saves the frame as a PNG in `bin/screenshots/`;
   `--screenshot FILE` saves one near the end of a `--frames N` run (frame 120 otherwise).
 - **Debug drawing (F3):** a grid, the ship's velocity and acceleration, trails, bounding
@@ -138,7 +141,8 @@ engine/sim/       the simulation's model of space: reference frames (a tree of f
                   moving and turning in its parent; conversions through their nearest
                   common ancestor; plato.ReferenceFrame entities, moved each tick) and
                   integrators (semi-implicit Euler, leapfrog, Yoshida4, RK4, adaptive
-                  Dormand-Prince, chosen by a plato.IntegratorDef)
+                  Dormand-Prince, chosen by a plato.IntegratorDef) and N-body gravity
+                  (plato.GravitySystem entities whose children pull and are pulled)
 engine/ecs/       entities and components (EnTT): transforms with parent-child hierarchy,
                   system phases (Input, Sim, PostSim, Extract, Render) and their schedule,
                   which runs non-conflicting systems in parallel by declared access,
@@ -184,7 +188,8 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
                sandbox/models/ the station (station.glb, from tools/models/make_station.py,
                and its station.mesh.json); the scene's reference frames are the far moon,
                its turning surface with an outpost, a station a light-year out, and the
-               orbit lab (its integrators in sandbox/integrators/*.integrator.json),
+               orbit lab (its integrators in sandbox/integrators/*.integrator.json) and
+               a star cluster,
                sandbox/environment.env.json the sun, shadows and sky; edit any of them while
                the sandbox runs
 apps/cook/      plato-cook: cooks every imported mesh that needs it (run by the build)

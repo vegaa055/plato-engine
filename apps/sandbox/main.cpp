@@ -827,6 +827,7 @@ private:
         }
         voxel_stats_ui(world_);
         orbit_lab_ui(world_);
+        gravity_ui(world_);
         ImGui::Checkbox("ImGui demo window", &show_demo_);
         ImGui::End();
     }

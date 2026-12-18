@@ -101,9 +101,11 @@ private:
     std::unordered_map<ecs::Entity, FrameId> ids_;
 };
 
-/// Registers plato.ReferenceFrame and plato.IntegratorDef.
+/// Registers plato.ReferenceFrame, plato.IntegratorDef and the gravity components
+/// (nbody.hpp).
 [[nodiscard]] Result<> register_types(reflect::TypeRegistry& types);
-/// Lets world files hold plato.ReferenceFrame (register_types first).
+/// Lets world files hold plato.ReferenceFrame and the gravity components (register_types
+/// first).
 [[nodiscard]] Result<> add_components(ecs::ComponentTypes& components);
 /// Makes every ReferenceFrame entity an ecs::FrameOrigin (now and as they are added or
 /// removed) and adds the Frames resource. Call once per world, before loading one.

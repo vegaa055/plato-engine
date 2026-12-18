@@ -98,7 +98,7 @@ against a starfield.
 |---|---|---|
 | 4.1 ✅ | Units and frames | SI everywhere, reference-frame tree (barycentric → body-inertial → body-fixed rotating), **floating origin / camera-relative rendering**; frames as `plato.ReferenceFrame` entities, the camera drawn from its own frame and moving between frames as it flies (ADR 0019) |
 | 4.2 ✅ | Integrator library | Semi-implicit Euler, velocity Verlet/leapfrog, Yoshida 4th-order (symplectic), RK4, Dormand–Prince RK45 (adaptive). Selected through an `IntegratorDef`; checked against known answers (orders, 1,000 periods, bounded energy, the figure-8); the sandbox's orbit lab flies all five side by side (ADR 0020) |
-| 4.3 | Direct N-body | O(N²) gravity with softening, SoA layout, SIMD + job-parallel. `GravitySource` / `GravityAffected` components |
+| 4.3 ✅ | Direct N-body | O(N²) gravity with Plummer softening, SoA layout, SSE2 kernel (bit-identical to scalar) split across jobs. `GravitySystem` / `GravitySource` / `GravityAffected` components; the sandbox's 512-star cluster (ADR 0021) |
 | 4.4 | Diagnostics | Probes for total energy, linear and angular momentum; ImPlot live graphs; CSV export |
 | 4.5 | Orbital toolkit | State vector ↔ Keplerian elements, Kepler's-equation solver, conic propagation (**on-rails**), spheres of influence, Lagrange points, orbit prediction lines |
 | 4.6 | Time control | Pause, single-step, time warp, automatic integrator switching at high warp |

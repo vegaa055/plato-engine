@@ -667,6 +667,7 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
     world.resources().emplace<RenderList>();
     world.resources().emplace<RenderFrame>();
     sim::init_frames(world);
+    sim::init_gravity(world);
     world.resources().emplace<DrawRequest>();
     world.resources().emplace<DebugView>();
     world.resources().emplace<render::DebugDraw>();
@@ -743,6 +744,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
     using ecs::Phase;
     ecs::add_transform_systems(schedule);
     sim::add_frame_systems(schedule); // after the transform systems: it reads them
+    sim::add_gravity_systems(schedule);
     if (scripted) {
         schedule.add(Phase::Input, "Scripted thrust", scripted_thrust,
                      Access().write<ShipControls>());

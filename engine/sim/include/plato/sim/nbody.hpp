@@ -1,0 +1,99 @@
+// N-body systems in a world (ADR 0021).
+//
+// An entity with plato.GravitySystem holds an N-body system: its direct children are
+// the bodies, in its coordinates (their Transform positions). A child with
+// plato.GravitySource pulls the others; one with plato.GravityAffected is moved by them,
+// carrying its velocity there. A body with both is a full member (stars in a cluster);
+// a source alone stays where it is (a planet held on rails, for now); an affected body
+// alone is a test particle (a spacecraft, a ring particle) that feels but does not pull.
+//
+// Each tick, "Gravity" (Sim) gathers each system's bodies, advances them with the
+// system's integrator (plato.IntegratorDef, inline) and writes their positions and
+// velocities back. Sources pull each other and the test particles directly (O(N M),
+// gravity.hpp), across the job system when there is enough work. Systems do not pull
+// each other: a system is the whole of what its bodies feel.
+//
+// Do not give a body another way to move (a velocity some other system integrates): the
+// two would both move it.
+#pragma once
+
+#include <plato/core/result.hpp>
+#include <plato/ecs/world.hpp>
+#include <plato/sim/gravity.hpp>
+#include <plato/sim/integrators.hpp>
+
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace plato {
+class JobSystem;
+}
+
+namespace plato::ecs {
+class ComponentTypes;
+class Schedule;
+} // namespace plato::ecs
+
+namespace plato::sim {
+
+/// plato.GravitySystem: an N-body system of this entity's children.
+struct GravitySystem {
+    IntegratorDef integrator{.method = "leapfrog"};
+    /// Plummer softening, m: no pull grows past what it is at this distance. 0: none
+    /// (point masses; close passes need small steps).
+    f64 softening = 0.0;
+
+    /// The integrator valid; softening finite and not negative.
+    [[nodiscard]] Result<> validate() const;
+};
+
+/// plato.GravitySource: pulls its system's other bodies.
+struct GravitySource {
+    f64 gm = 0.0; ///< m^3/s^2 (G times the mass): constants::gm_earth, say
+
+    /// gm finite and not negative.
+    [[nodiscard]] Result<> validate() const;
+};
+
+/// plato.GravityAffected: moved by its system's gravity. Its position is its Transform's.
+struct GravityAffected {
+    dvec3 velocity{0.0}; ///< m/s, in its system's axes
+
+    /// Finite.
+    [[nodiscard]] Result<> validate() const;
+};
+
+/// A system's run: its integrator (keeping Dormand–Prince's step) and its working
+/// memory. Derived, never saved.
+struct GravityRun {
+    Integrator integrator;
+    IntegratorDef def;                 ///< what `integrator` was made from
+    std::string error;                 ///< why the system does not move, if it does not
+    std::vector<ecs::Entity> affected; ///< the state's bodies, in child order
+    std::vector<ecs::Entity> sources;  ///< the field's sources, in child order
+    std::vector<i64> source_body;      ///< each source's index in the state, or -1 (fixed)
+    ParticleState state;
+    GravitySources field;
+    StepStats last; ///< the latest tick's steps
+    std::vector<ecs::Entity> scratch_affected, scratch_sources;
+};
+
+/// Every system's run, by system entity (a resource).
+struct GravityRuns {
+    std::unordered_map<ecs::Entity, GravityRun> runs;
+};
+
+/// Registers plato.GravitySystem, plato.GravitySource and plato.GravityAffected.
+[[nodiscard]] Result<> register_gravity_types(reflect::TypeRegistry& types);
+/// Lets world files hold them.
+[[nodiscard]] Result<> add_gravity_components(ecs::ComponentTypes& components);
+/// Adds the GravityRuns resource.
+void init_gravity(ecs::World& world);
+/// Advances every system by `dt` from `time` (the tick's start), as "Gravity" does.
+/// Adds GravityRuns if it is missing.
+void step_gravity(ecs::World& world, f64 time, f64 dt, JobSystem* jobs = nullptr);
+/// Sim "Gravity". Call init_gravity() first.
+void add_gravity_systems(ecs::Schedule& schedule);
+
+} // namespace plato::sim

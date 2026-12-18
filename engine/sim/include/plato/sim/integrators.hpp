@@ -90,6 +90,7 @@ struct IntegratorDef {
     /// A known method; steps and tolerances finite and not negative; min_step not above
     /// max_step; some tolerance above 0 for Dormand–Prince.
     [[nodiscard]] Result<> validate() const;
+    bool operator==(const IntegratorDef&) const = default;
 };
 
 /// N point bodies: positions (m) and velocities (m/s) in one frame, and the time, s.

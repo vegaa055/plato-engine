@@ -5,6 +5,7 @@
 #include <plato/reflect/registry.hpp>
 #include <plato/sim/frames.hpp>
 #include <plato/sim/integrators.hpp>
+#include <plato/sim/nbody.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -145,11 +146,17 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto added = types.add<ReferenceFrame>("plato.ReferenceFrame"); !added) {
         return std::unexpected(std::move(added.error()));
     }
-    return register_integrator_types(types);
+    if (auto added = register_integrator_types(types); !added) {
+        return added;
+    }
+    return register_gravity_types(types);
 }
 
 Result<> add_components(ecs::ComponentTypes& components) {
-    return components.add<ReferenceFrame>();
+    if (auto added = components.add<ReferenceFrame>(); !added) {
+        return added;
+    }
+    return add_gravity_components(components);
 }
 
 void init_frames(ecs::World& world) {

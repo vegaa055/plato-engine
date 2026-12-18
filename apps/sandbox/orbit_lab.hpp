@@ -80,5 +80,9 @@ void add_orbit_lab_systems(ecs::Schedule& schedule, bool rendering);
 /// The stats panel's "Orbit lab" section: the lab's settings, a restart, and a table of
 /// the lanes (steps, evaluations, energy error). Nothing without a lab.
 void orbit_lab_ui(ecs::World& world);
+/// The stats panel's "Gravity" section: each N-body system (plato.GravitySystem) with
+/// its integrator, bodies, sources, and the latest tick's steps and pair interactions.
+/// Nothing without one.
+void gravity_ui(ecs::World& world);
 
 } // namespace sandbox

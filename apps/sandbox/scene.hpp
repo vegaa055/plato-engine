@@ -68,6 +68,7 @@
 #include <plato/platform/actions.hpp>
 #include <plato/render/renderer.hpp>
 #include <plato/sim/frames.hpp>
+#include <plato/sim/nbody.hpp>
 
 #include <filesystem>
 #include <map>
