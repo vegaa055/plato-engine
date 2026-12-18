@@ -1,8 +1,10 @@
 // MeshPass: draws MeshInstances (shaders/mesh.slang) by material, with depth testing.
 //
-// Each frame, record() writes one buffer for the frame (lights, the material table, every
-// instance's transform and material) into the frame slot's upload buffer, and each draw
-// pushes 32 bytes: three pointers into that buffer and its instance's index. Draws are
+// Each frame, prepare() writes one buffer for the frame (lights and shadow cascades, the
+// material table, every instance's transform and material) into the frame slot's upload
+// buffer and decides the draws. record() then draws them into the frame; each draw
+// pushes 32 bytes: three pointers into that buffer and its instance's index. Before
+// that, record_casters() draws the opaque ones into each shadow cascade. Draws are
 // sorted by pipeline (opaque first, then additive), then mesh, so each pipeline and
 // mesh is bound once. A material's pipeline is chosen by its MaterialKey; pipelines are
 // built when a material first needs one (ensure_pipeline).
@@ -21,6 +23,7 @@
 #include <vector>
 
 #include "shader_pipeline.hpp"
+#include "shadow_cascades.hpp"
 
 namespace plato::render {
 
@@ -29,8 +32,12 @@ struct GpuMesh {
     rhi::Buffer vertices;
     rhi::Buffer indices;
     u32 index_count = 0;
+    f32 radius = 0.0F; ///< bounding sphere around the mesh's origin, metres
     std::string name;
 };
+
+/// The bounding radius of `mesh`'s vertices around its origin.
+[[nodiscard]] f32 bounding_radius(const MeshData& mesh) noexcept;
 
 using MeshStore = SlotMap<GpuMesh, MeshTag>;
 
@@ -42,8 +49,13 @@ struct GpuFrame {
     vec4 sun_color;
     vec4 fill_color;
     vec4 ambient;
+    mat4 cascades[max_cascades]{};  ///< camera-relative world -> cascade clip space
+    vec4 cascade_texels{0.0F};      ///< metres per texel, per cascade
+    vec4 cascade_depth_scale{0.0F}; ///< depth units per metre, per cascade
+    vec4 shadow{0.0F};              ///< cascade count (0: none), filter radius, bias, distance
+    vec4 shadow2{0.0F};             ///< 1 / map size, show cascades (1)
 };
-static_assert(sizeof(GpuFrame) == 64);
+static_assert(sizeof(GpuFrame) == 384);
 
 struct GpuMaterial {
     vec4 base_color;
@@ -73,7 +85,7 @@ struct DrawConstants {
     VkDeviceAddress instances = 0;
     VkDeviceAddress materials = 0;
     u32 instance = 0;
-    u32 reserved = 0;
+    u32 cascade = 0; ///< vs_shadow: the cascade drawn into
 };
 static_assert(sizeof(DrawConstants) == 32);
 
@@ -108,8 +120,10 @@ using MaterialStore = SlotMap<GpuMaterialEntry, MaterialTag>;
 [[nodiscard]] GpuInstance make_instance(const MeshInstance& instance, const Camera& camera,
                                         const mat4& projection) noexcept;
 
-/// The lights as the shaders read them (direction normalized; a zero one points up).
-[[nodiscard]] GpuFrame make_frame(const Lighting& lighting) noexcept;
+/// The lights and shadows as the shaders read them (direction normalized; a zero one
+/// points up). `map_size`: the shadow map's, in texels.
+[[nodiscard]] GpuFrame make_frame(const Lighting& lighting, const CascadeSet& cascades = {},
+                                  u32 map_size = 0) noexcept;
 
 struct MeshPassStats {
     u32 draws = 0;
@@ -137,14 +151,21 @@ public:
     /// key fall back to the default material's pipeline.
     Result<> ensure_pipeline(const MaterialKey& key, VkFormat color, VkFormat depth);
 
-    /// Inside dynamic rendering with a depth attachment. Writes the frame's data into
-    /// `frame_buffer` (grown if needed: the GPU must be done with it). Instances whose
-    /// mesh is gone are skipped; a missing material means `default_material`.
-    [[nodiscard]] Result<MeshPassStats> record(VkCommandBuffer cmd, VkExtent2D extent,
-                                               const FrameView& view, const MeshStore& meshes,
-                                               const MaterialStore& materials,
-                                               MaterialHandle default_material,
-                                               rhi::Buffer& frame_buffer);
+    /// Writes the frame's data into `frame_buffer` (grown if needed: the GPU must be done
+    /// with it) and decides the draws; records nothing. Instances whose mesh is gone are
+    /// skipped; a missing material means `default_material`.
+    [[nodiscard]] Result<MeshPassStats>
+    prepare(VkExtent2D extent, const FrameView& view, const MeshStore& meshes,
+            const MaterialStore& materials, MaterialHandle default_material,
+            const CascadeSet& cascades, u32 shadow_map_size, rhi::Buffer& frame_buffer);
+    /// Inside dynamic rendering with a depth attachment: the prepared draws. The shaders
+    /// read `shadow_map` as descriptor set 0.
+    void record(VkCommandBuffer cmd, const MeshStore& meshes, VkDescriptorSet shadow_map) const;
+    /// Inside dynamic rendering into cascade `index`'s layer of the shadow map: the
+    /// prepared shadow casters (opaque, casting) that reach it, with `depth_only`
+    /// (mesh.slang's vs_shadow). Returns the draws made.
+    u32 record_casters(VkCommandBuffer cmd, const rhi::GraphicsPipeline& depth_only,
+                       const MeshStore& meshes, u32 index, const ShadowCascade& cascade) const;
 
     /// Every pipeline, for hot reload and format changes.
     [[nodiscard]] std::vector<ShaderPipeline*> pipelines();
@@ -157,8 +178,18 @@ private:
 
     const rhi::Device* device_;
     ShaderLibrary* shaders_;
+    /// A prepared draw that casts shadows: its index and its bounding sphere.
+    struct Caster {
+        u32 draw = 0;
+        vec3 centre{0.0F}; ///< camera-relative
+        f32 radius = 0.0F;
+    };
+
     std::map<u32, ShaderPipeline> pipelines_; ///< by MaterialKey::packed
     std::vector<DrawItem> draws_;             ///< reused each frame
+    std::vector<MeshHandle> draw_meshes_;     ///< each draw's mesh, in draw order
+    std::vector<Caster> casters_;
+    DrawConstants constants_{}; ///< pointers into this frame's buffer
 };
 
 } // namespace plato::render

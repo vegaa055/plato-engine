@@ -288,7 +288,35 @@ void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
     }
 }
 
-void draw(ecs::World& world, const ecs::SystemContext& context) {
+void apply_environment(ecs::World& world, const ecs::SystemContext& /*context*/) {
+    DrawRequest& request = world.resources().get<DrawRequest>();
+    request.lighting = {};
+    request.sky = {};
+    SceneServices& services = world.resources().get<SceneServices>();
+    for (auto [entity, environment] : world.registry().view<Environment>().each()) {
+        auto& def = environment.def;
+        if (!def.handle.valid() && def.name != request.environment_failed) {
+            // At once, so the first frame already has the scene's sky (no flash of the
+            // default one, and no second bake).
+            if (auto resolved = def.resolve_now(*services.assets); !resolved) {
+                // Once per name, not every frame.
+                PLATO_LOG_ERROR("Environment {}: {}", def.name, resolved.error());
+                request.environment_failed = def.name;
+            }
+        }
+        if (def.handle.ready()) {
+            request.lighting = def.handle->lighting;
+            request.sky = def.handle->sky;
+        }
+        break; // the first one
+    }
+    const DebugView& debug = world.resources().get<DebugView>();
+    request.lighting.shadows.enabled = request.lighting.shadows.enabled && debug.shadows;
+    request.lighting.shadows.show_cascades =
+        request.lighting.shadows.show_cascades || debug.cascades;
+}
+
+void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
     DrawRequest& request = world.resources().get<DrawRequest>();
     request.error.reset();
     if (request.renderer == nullptr) {
@@ -297,10 +325,9 @@ void draw(ecs::World& world, const ecs::SystemContext& context) {
     const auto drawn =
         request.renderer->draw({.camera = request.camera,
                                 .meshes = world.resources().get<RenderList>().instances,
+                                .lighting = request.lighting,
+                                .sky = request.sky,
                                 .debug = &world.resources().get<render::DebugDraw>(),
-                                .time = context.time,
-                                .background_color = request.background_color,
-                                .nebula_tint = request.nebula_tint,
                                 .overlay = request.overlay});
     // Immediate mode: what was drawn this frame is forgotten.
     world.resources().get<render::DebugDraw>().clear();
@@ -441,7 +468,7 @@ Result<> register_types(reflect::TypeRegistry& types) {
          {types.add<ShipDef>("sandbox.ShipDef", 2), types.add<Velocity>("sandbox.Velocity"),
           types.add<Spin>("sandbox.Spin"), types.add<Model>("sandbox.Model", 2),
           types.add<ShipTuning>("sandbox.ShipTuning"), types.add<Lifetime>("sandbox.Lifetime"),
-          types.add<Traced>("sandbox.Traced")}) {
+          types.add<Traced>("sandbox.Traced"), types.add<Environment>("sandbox.Environment")}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }
@@ -459,7 +486,8 @@ Result<> add_components(ecs::ComponentTypes& components) {
     for (auto added :
          {components.add<ecs::Transform>(), components.add<Velocity>(), components.add<Spin>(),
           components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
-          components.add<Traced>(), add_voxel_components(components)}) {
+          components.add<Traced>(), components.add<Environment>(),
+          add_voxel_components(components)}) {
         if (!added) {
             return added;
         }
@@ -611,6 +639,11 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
                          .write_resource<render::DebugDraw>()
                          .read<Ship, ShipControls, Velocity, Traced, TraceHistory, Model,
                                ecs::WorldTransform, ecs::PreviousWorldTransform>());
+        schedule.add(Phase::Extract, "Environment", apply_environment,
+                     Access()
+                         .write<Environment>() // resolves its asset reference
+                         .read_resource<SceneServices, DebugView>()
+                         .write_resource<DrawRequest>());
         // The renderer is not thread-safe: these two run alone (no Access).
         schedule.add(Phase::Extract, "Collect meshes", collect_meshes);
         add_voxel_systems(schedule); // after Collect meshes: it adds to the RenderList

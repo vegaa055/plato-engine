@@ -1,4 +1,5 @@
 #include <plato/reflect/registry.hpp>
+#include <plato/render/environment.hpp>
 #include <plato/render/material.hpp>
 
 #include <array>
@@ -74,6 +75,9 @@ Result<> MaterialDef::validate() const {
 
 Result<> register_types(reflect::TypeRegistry& types) {
     if (auto added = types.add<MaterialDef>("plato.Material"); !added) {
+        return std::unexpected(std::move(added.error()));
+    }
+    if (auto added = types.add<EnvironmentDef>("plato.Environment"); !added) {
         return std::unexpected(std::move(added.error()));
     }
     return {};

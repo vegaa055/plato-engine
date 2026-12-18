@@ -99,6 +99,7 @@ add_executable(plato_render_tests
     render/test_debug_draw.cpp
     render/test_mesh.cpp
     render/test_shader_library.cpp
+    render/test_space_look.cpp
 )
 target_include_directories(plato_render_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}

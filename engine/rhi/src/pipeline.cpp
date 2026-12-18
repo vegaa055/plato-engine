@@ -120,7 +120,7 @@ Result<ShaderReflection> merge_layouts(std::span<const ShaderStage> stages) {
         }
 
         if (entry->stage == VK_SHADER_STAGE_VERTEX_BIT) {
-            merged.vertex_inputs = reflection.vertex_inputs;
+            merged.vertex_inputs = entry->vertex_inputs; // this entry point's, not the module's
         }
     }
     std::ranges::sort(merged.bindings, [](const DescriptorBinding& a, const DescriptorBinding& b) {
@@ -237,6 +237,11 @@ Result<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
     raster.cullMode = desc.cull_mode;
     raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     raster.lineWidth = 1.0F;
+    if (desc.depth_bias_constant != 0.0F || desc.depth_bias_slope != 0.0F) {
+        raster.depthBiasEnable = VK_TRUE;
+        raster.depthBiasConstantFactor = desc.depth_bias_constant;
+        raster.depthBiasSlopeFactor = desc.depth_bias_slope;
+    }
 
     VkPipelineMultisampleStateCreateInfo multisample{};
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
@@ -338,6 +343,13 @@ void GraphicsPipeline::push(VkCommandBuffer cmd, const void* data, u32 size) con
     PLATO_ASSERT(size == push_constants_.size, "push-constant size mismatch");
     if (size > 0) {
         vkCmdPushConstants(cmd, layout_, push_constants_.stages, 0, size, data);
+    }
+}
+
+void GraphicsPipeline::bind_set(VkCommandBuffer cmd, u32 index, VkDescriptorSet set) const {
+    if (index < set_layouts_.size()) {
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, index, 1, &set, 0,
+                                nullptr);
     }
 }
 

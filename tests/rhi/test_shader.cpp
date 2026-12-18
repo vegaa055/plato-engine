@@ -70,6 +70,13 @@ TEST_CASE("reflection reads entry points, push constants, bindings and vertex in
     CHECK(r.vertex_inputs[0].format == VK_FORMAT_R32G32B32_SFLOAT);
     CHECK(r.vertex_inputs[1].location == 1);
     CHECK(r.vertex_inputs[1].format == VK_FORMAT_R32G32_SFLOAT);
+    // Each entry point has its own: the vertex shader's two, the fragment shader none.
+    const ShaderEntryPoint* vertex = r.find_entry_point(VK_SHADER_STAGE_VERTEX_BIT);
+    const ShaderEntryPoint* fragment = r.find_entry_point(VK_SHADER_STAGE_FRAGMENT_BIT);
+    REQUIRE(vertex != nullptr);
+    REQUIRE(fragment != nullptr);
+    CHECK(vertex->vertex_inputs.size() == 2);
+    CHECK(fragment->vertex_inputs.empty());
 }
 
 TEST_CASE("a fullscreen-triangle shader has no vertex inputs") {

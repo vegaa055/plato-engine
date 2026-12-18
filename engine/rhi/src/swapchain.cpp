@@ -102,6 +102,7 @@ Swapchain::Swapchain(Swapchain&& other) noexcept
     , surface_format_(other.surface_format_)
     , extent_(other.extent_)
     , present_mode_(other.present_mode_)
+    , copyable_(other.copyable_)
     , images_(std::move(other.images_))
     , views_(std::move(other.views_)) {}
 
@@ -113,6 +114,7 @@ Swapchain& Swapchain::operator=(Swapchain&& other) noexcept {
         surface_format_ = other.surface_format_;
         extent_ = other.extent_;
         present_mode_ = other.present_mode_;
+        copyable_ = other.copyable_;
         images_ = std::move(other.images_);
         views_ = std::move(other.views_);
     }
@@ -153,13 +155,20 @@ Result<void> Swapchain::build(const SwapchainDesc& desc, VkSwapchainKHR old_swap
         return {};
     }
 
+    // Copying images out (screenshots) needs TRANSFER_SRC, which nearly every surface
+    // offers; without it, captures are refused.
+    VkSurfaceCapabilitiesKHR capabilities{};
+    copyable_ = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+                    device_->physical_device(), device_->surface(), &capabilities) == VK_SUCCESS &&
+                (capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
     vkb::SwapchainBuilder builder(device_->physical_device(), device_->device(), device_->surface(),
                                   device_->graphics_queue().family,
                                   device_->present_queue().family);
     builder.set_desired_format(surface_format_)
         .set_desired_extent(desc.width, desc.height)
-        .set_image_usage_flags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                               VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+        .set_image_usage_flags(
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+            (copyable_ ? VkImageUsageFlags{VK_IMAGE_USAGE_TRANSFER_SRC_BIT} : VkImageUsageFlags{0}))
         .set_old_swapchain(old_swapchain);
     if (desc.vsync) {
         builder.set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR);

@@ -24,6 +24,10 @@
 //   - a field of static asteroids (eight generated variants), a big cratered one
 //     turning slowly, and a 2 km moon 20 km away.
 //
+// The look is data as well: the scene's Environment names sandbox.environment
+// (assets/sandbox/environment.env.json, a plato.Environment): the sun, its shadows, the
+// fill and ambient light, the nebula and the stars.
+//
 // Debug drawing (F3, and the stats panel's "Debug drawing" section): a grid in the
 // ship's plane, the ship's velocity (where it will be in a second) and acceleration, the
 // trails of entities marked sandbox.Traced (the ship, a moon and its satellite: a
@@ -35,7 +39,7 @@
 //   Sim      [Store previous transforms, Ship tuning] [Ship commands]
 //            [Exhaust, Ship thrust] [Integrate velocity] [Spin, Expire]
 //   PostSim  Update world transforms, Record traces
-//   Extract  Collect meshes, Voxel bodies (voxels.hpp), Debug shapes
+//   Extract  Environment, Collect meshes, Voxel bodies (voxels.hpp), Debug shapes
 //   Render   Draw
 //
 // Systems talk only through components, world resources and events: ShipControls and
@@ -125,6 +129,13 @@ struct Traced {
 
     /// 2-100 000 points; spacing not negative.
     [[nodiscard]] Result<> validate() const;
+};
+
+/// The scene's look: names a plato.Environment (its lighting, shadows and sky). The
+/// first entity with one sets it; without one, the renderer's defaults. Edits to the
+/// file show at once.
+struct Environment {
+    assets::AssetRef<render::EnvironmentDef> def;
 };
 
 /// A Traced entity's trail so far (added by "Record traces"; never saved). Cleared when
@@ -226,9 +237,11 @@ struct DebugView {
     bool grid = true;
     bool vectors = true; ///< the ship's velocity and acceleration
     bool trails = true;
-    bool bounds = false; ///< a bounding sphere around every model
-    bool axes = false;   ///< every model's local axes
-    bool chunks = false; ///< the bounds of every voxel chunk with a mesh
+    bool bounds = false;   ///< a bounding sphere around every model
+    bool axes = false;     ///< every model's local axes
+    bool chunks = false;   ///< the bounds of every voxel chunk with a mesh
+    bool shadows = true;   ///< the sun's shadows (off: as if the environment had none)
+    bool cascades = false; ///< tint each shadow cascade's region
 };
 
 /// Filled by the app each frame before the Render phase.
@@ -236,9 +249,10 @@ struct DrawRequest {
     render::Renderer* renderer = nullptr;
     render::Camera camera;
     render::Overlay* overlay = nullptr;
-    vec4 background_color{0.0F, 0.0F, 0.0F, 1.0F};
-    vec4 nebula_tint{0.0F};
-    std::optional<Error> error; ///< Set by Draw if the renderer failed.
+    render::Lighting lighting;
+    render::Sky sky;                ///< from the Environment; the app may then tint it
+    std::string environment_failed; ///< the Environment last logged as failing
+    std::optional<Error> error;     ///< Set by Draw if the renderer failed.
 };
 
 // --- The scene -----------------------------------------------------------------------

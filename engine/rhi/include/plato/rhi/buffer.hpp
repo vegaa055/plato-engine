@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <span>
 #include <string_view>
+#include <vector>
 
 struct VmaAllocator_T;  // NOLINT(readability-identifier-naming): VMA's own names
 struct VmaAllocation_T; // NOLINT(readability-identifier-naming)
@@ -71,9 +72,15 @@ struct ImageDesc {
     VkImageUsageFlags usage = 0;
     /// COLOR, DEPTH (and STENCIL): what the default view covers.
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    /// Array layers. Above 1 the default view is a 2D array (a cube when `cube`), and
+    /// every layer gets a 2D view of its own as well, to render into.
+    u32 layers = 1;
+    /// A cube map: 6 layers (+x, -x, +y, -y, +z, -z), the default view a cube.
+    bool cube = false;
 };
 
-/// A 2D device-local image (one mip, one layer) and a view of it. Move-only.
+/// A 2D device-local image (one mip; one layer, an array of them, or a cube) and views
+/// of it. Move-only.
 class Image {
 public:
     [[nodiscard]] static Result<Image> create(const Device& device, const ImageDesc& desc);
@@ -86,7 +93,13 @@ public:
     Image& operator=(Image&& other) noexcept;
 
     [[nodiscard]] VkImage handle() const noexcept { return image_; }
+    /// The whole image: 2D, 2D array, or cube.
     [[nodiscard]] VkImageView view() const noexcept { return view_; }
+    /// One layer as a 2D image (`layer` < layers()). For a one-layer image, view().
+    [[nodiscard]] VkImageView layer_view(u32 layer) const noexcept {
+        return layer_views_.empty() ? view_ : layer_views_[layer];
+    }
+    [[nodiscard]] u32 layers() const noexcept { return layers_; }
     [[nodiscard]] VkFormat format() const noexcept { return format_; }
     [[nodiscard]] VkExtent2D extent() const noexcept { return extent_; }
     [[nodiscard]] VkImageAspectFlags aspect() const noexcept { return aspect_; }
@@ -103,6 +116,8 @@ private:
     VkFormat format_ = VK_FORMAT_UNDEFINED;
     VkExtent2D extent_{};
     VkImageAspectFlags aspect_ = 0;
+    u32 layers_ = 1;
+    std::vector<VkImageView> layer_views_;
 };
 
 } // namespace plato::rhi

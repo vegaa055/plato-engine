@@ -67,6 +67,10 @@ struct GraphicsPipelineDesc {
     /// Counter-clockwise triangles (seen from outside) are the front faces.
     VkCullModeFlags cull_mode = VK_CULL_MODE_NONE;
     BlendMode blend = BlendMode::Opaque;
+    /// Depth bias added to every fragment (shadow maps), in the depth format's units and
+    /// per unit of depth slope. Reverse-Z: a positive bias moves fragments nearer.
+    f32 depth_bias_constant = 0.0F;
+    f32 depth_bias_slope = 0.0F;
 };
 
 /// Check `layout` supplies every input `reflection` reads, in its format. Needs no GPU.
@@ -100,6 +104,9 @@ public:
     /// Push `size` bytes of constants to every stage that reads them. Asserts the size
     /// matches the shaders' block.
     void push(VkCommandBuffer cmd, const void* data, u32 size) const;
+    /// Bind `set` as descriptor set `index`, if the shaders use that set (they may not:
+    /// an entry point that never reads the set's bindings has none).
+    void bind_set(VkCommandBuffer cmd, u32 index, VkDescriptorSet set) const;
 
 private:
     void destroy() noexcept;

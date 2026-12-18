@@ -215,7 +215,7 @@ TEST_CASE("lights reach the shaders normalized") {
     CHECK(defaults.sun_color == vec3(0.94F));
 }
 
-TEST_CASE("mesh.slang: one vertex shader, a fragment shader per model, 32 bytes of constants") {
+TEST_CASE("mesh.slang: vertex shaders for colour and shadows, a fragment shader per model") {
     const auto path = executable_directory() / "shaders" / "mesh.spv";
     if (!std::filesystem::exists(path)) {
         MESSAGE("no compiled shaders (no Vulkan SDK): skipped");
@@ -233,5 +233,18 @@ TEST_CASE("mesh.slang: one vertex shader, a fragment shader per model, 32 bytes 
         CHECK(reflection->find_entry_point(std::string("fs_") + std::string(to_string(model))) !=
               nullptr);
     }
-    CHECK(reflection->bindings.empty()); // everything arrives through pointers
+    // Everything arrives through pointers but the shadow map, an image: set 0, binding 0,
+    // read by the lit fragment shaders.
+    REQUIRE(reflection->bindings.size() == 1);
+    CHECK(reflection->bindings[0].set == 0);
+    CHECK(reflection->bindings[0].binding == 0);
+    CHECK(reflection->bindings[0].type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+    CHECK(reflection->bindings[0].stages == VK_SHADER_STAGE_FRAGMENT_BIT);
+    // The shadow pass's vertex shader reads only the position (the depth-only pipeline
+    // supplies nothing else).
+    const rhi::ShaderEntryPoint* shadow = reflection->find_entry_point("vs_shadow");
+    REQUIRE(shadow != nullptr);
+    REQUIRE(shadow->vertex_inputs.size() == 1);
+    CHECK(shadow->vertex_inputs[0].location == 0);
+    CHECK(reflection->find_entry_point("vs_main")->vertex_inputs.size() == 3);
 }

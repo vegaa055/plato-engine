@@ -153,10 +153,13 @@ Result<void> reflect_entry_point(const SpvReflectShaderModule& module,
             if ((input->decoration_flags & SPV_REFLECT_DECORATION_BUILT_IN) != 0) {
                 continue;
             }
-            out.vertex_inputs.push_back({.name = name_or_empty(input->name),
-                                         .location = input->location,
-                                         .format = static_cast<VkFormat>(input->format)});
+            const VertexInput vertex_input{.name = name_or_empty(input->name),
+                                           .location = input->location,
+                                           .format = static_cast<VkFormat>(input->format)};
+            out.vertex_inputs.push_back(vertex_input);
+            out.entry_points.back().vertex_inputs.push_back(vertex_input);
         }
+        std::ranges::sort(out.entry_points.back().vertex_inputs, {}, &VertexInput::location);
     }
     return {};
 }

@@ -1,7 +1,9 @@
-// Buffers, images and staging uploads on a real (headless) device. Skipped without Vulkan.
+// Buffers, images, samplers, descriptor sets and staging uploads on a real (headless)
+// device. Skipped without Vulkan.
 
 #include <plato/rhi/buffer.hpp>
 #include <plato/rhi/deletion_queue.hpp>
+#include <plato/rhi/descriptors.hpp>
 #include <plato/rhi/device.hpp>
 #include <plato/rhi/upload.hpp>
 
@@ -138,5 +140,111 @@ TEST_CASE("depth images are created with a view") {
                                          .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                                          .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
     CHECK_FALSE(empty.has_value());
+    CHECK(device->validation_counts().errors == 0);
+}
+
+TEST_CASE("layered and cube images get a view per layer, and a whole view") {
+    auto device =
+        Device::create({.app_name = "Plato tests", .window = nullptr, .validation = true});
+    if (!device) {
+        MESSAGE("Skipped: " << device.error().message);
+        return;
+    }
+    auto cascades = Image::create(
+        *device, {.name = "Cascades",
+                  .extent = {.width = 256, .height = 256},
+                  .format = VK_FORMAT_D32_SFLOAT,
+                  .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                  .aspect = VK_IMAGE_ASPECT_DEPTH_BIT,
+                  .layers = 4});
+    REQUIRE(cascades.has_value());
+    CHECK(cascades->layers() == 4);
+    CHECK(cascades->view() != VK_NULL_HANDLE);
+    for (u32 layer = 0; layer < 4; ++layer) {
+        CHECK(cascades->layer_view(layer) != VK_NULL_HANDLE);
+        CHECK(cascades->layer_view(layer) != cascades->view());
+    }
+    Image moved = std::move(*cascades);
+    CHECK(moved.layers() == 4);
+    CHECK(moved.layer_view(3) != VK_NULL_HANDLE);
+
+    const VkImageUsageFlags color_usage =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    auto cube = Image::create(*device, {.name = "Sky",
+                                        .extent = {.width = 64, .height = 64},
+                                        .format = VK_FORMAT_R16G16B16A16_SFLOAT,
+                                        .usage = color_usage,
+                                        .layers = 6,
+                                        .cube = true});
+    REQUIRE(cube.has_value());
+    CHECK(cube->layers() == 6);
+    // A cube is six square layers; anything else is an argument error.
+    CHECK_FALSE(Image::create(*device, {.name = "Bad cube",
+                                        .extent = {.width = 64, .height = 32},
+                                        .format = VK_FORMAT_R16G16B16A16_SFLOAT,
+                                        .usage = color_usage,
+                                        .layers = 6,
+                                        .cube = true})
+                    .has_value());
+    CHECK_FALSE(Image::create(*device, {.name = "Bad cube",
+                                        .extent = {.width = 64, .height = 64},
+                                        .format = VK_FORMAT_R16G16B16A16_SFLOAT,
+                                        .usage = color_usage,
+                                        .layers = 4,
+                                        .cube = true})
+                    .has_value());
+    CHECK(device->validation_counts().errors == 0);
+}
+
+TEST_CASE("descriptor sets point shaders at images through samplers") {
+    auto device =
+        Device::create({.app_name = "Plato tests", .window = nullptr, .validation = true});
+    if (!device) {
+        MESSAGE("Skipped: " << device.error().message);
+        return;
+    }
+    auto image = Image::create(
+        *device, {.name = "Shadow map",
+                  .extent = {.width = 64, .height = 64},
+                  .format = VK_FORMAT_D32_SFLOAT,
+                  .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                  .aspect = VK_IMAGE_ASPECT_DEPTH_BIT,
+                  .layers = 2});
+    auto shadow = Sampler::create(*device, {.name = "Shadow",
+                                            .address = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
+                                            .compare = true,
+                                            .border = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK});
+    auto linear = Sampler::create(*device, {.name = "Linear"});
+    REQUIRE(image.has_value());
+    REQUIRE(shadow.has_value());
+    REQUIRE(linear.has_value());
+    CHECK(static_cast<bool>(*shadow));
+    Sampler moved = std::move(*linear);
+    CHECK(static_cast<bool>(moved));
+    CHECK_FALSE(static_cast<bool>(*linear)); // NOLINT(bugprone-use-after-move)
+
+    const VkDescriptorSetLayoutBinding binding{.binding = 0,
+                                               .descriptorType =
+                                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                               .descriptorCount = 1,
+                                               .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+                                               .pImmutableSamplers = nullptr};
+    auto layout = DescriptorSetLayout::create(*device, "Shadow set", {&binding, 1});
+    REQUIRE(layout.has_value());
+    const VkDescriptorPoolSize size{.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                    .descriptorCount = 2};
+    auto pool = DescriptorPool::create(*device, "Shadow sets", 2, {&size, 1});
+    REQUIRE(pool.has_value());
+    const auto first = pool->allocate(*layout, "First");
+    const auto second = pool->allocate(*layout, "Second");
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
+    CHECK(*first != *second);
+    CHECK_FALSE(pool->allocate(*layout, "Third").has_value()); // two sets, no more
+
+    write_image(*device, *first, 0, image->view(), shadow->handle(),
+                VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL);
+    write_image(*device, *second, 0, image->view(), moved.handle(),
+                VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL);
     CHECK(device->validation_counts().errors == 0);
 }

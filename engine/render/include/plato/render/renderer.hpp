@@ -38,6 +38,13 @@
 // Debug drawing (Phase 3.3): a FrameView may carry a DebugDraw; its lines are drawn
 // after the meshes, against their depth (or over everything), as one-pixel lines.
 //
+// Space look (Phase 3.5): the FrameView's Lighting and Sky (environment.hpp) set the
+// scene's look. Before the scene, the sun's cascaded shadow map is drawn from the
+// opaque meshes, and the nebula is baked into a cube map when the sky's settings
+// change. The frame then draws the sky (cube map, sun disc), the stars (point sprites,
+// regenerated when their settings change), and the meshes, shadowed. request_capture()
+// copies a presented frame back to the CPU (screenshots).
+//
 // Debug tooling (Phase 1.5): an optional Overlay (the debug UI) is drawn last, in its
 // own colour-only pass. Every pass is a labelled region of the command buffer (seen in
 // RenderDoc) and is timed on the GPU with timestamp queries (RendererStats::gpu_zones).
@@ -52,6 +59,7 @@
 #include <plato/core/types.hpp>
 #include <plato/render/camera.hpp>
 #include <plato/render/debug_draw.hpp>
+#include <plato/render/environment.hpp>
 #include <plato/render/material.hpp>
 #include <plato/render/mesh.hpp>
 #include <plato/render/overlay.hpp>
@@ -60,6 +68,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -79,16 +88,10 @@ struct RendererDesc {
     std::filesystem::path shader_directory{};
     /// Recompile shaders when their sources change (development builds).
     bool shader_hot_reload = true;
-};
-
-/// The scene's light: a distant sun, a fill from the opposite side, and ambient light.
-/// Colours are linear RGB: what a white lambert surface facing the light shows. The
-/// defaults are the look meshes had before materials.
-struct Lighting {
-    vec3 sun_direction{0.45F, 0.75F, 0.5F}; ///< towards the sun, world space (any length)
-    vec3 sun_color{0.94F};
-    vec3 fill_color{0.12F}; ///< keeps faces turned from the sun readable
-    vec3 ambient{0.06F};
+    /// Texels across each shadow cascade (0: no shadows).
+    u32 shadow_map_size = 2048;
+    /// Texels across each face of the baked sky.
+    u32 sky_size = 512;
 };
 
 /// What to draw this frame. The renderer only reads it.
@@ -96,15 +99,12 @@ struct FrameView {
     Camera camera{};
     /// What to draw. Instances of destroyed meshes are skipped.
     std::span<const MeshInstance> meshes{};
+    /// The sun (and its shadows), fill and ambient light.
     Lighting lighting{};
+    /// Deep space, the nebula, the stars and the sun's disc.
+    Sky sky{};
     /// Lines, arrows and trails to draw over the scene. Null: none.
     const DebugDraw* debug = nullptr;
-    /// Seconds; drives the stars' twinkle. Pass simulated time to freeze it on pause.
-    f64 time = 0.0;
-    /// Deep-space colour behind the stars (linear RGB; alpha ignored).
-    vec4 background_color{0.004F, 0.006F, 0.02F, 1.0F};
-    /// Nebula colour (linear RGB) and strength (alpha, 0 = none).
-    vec4 nebula_tint{0.20F, 0.08F, 0.30F, 0.5F};
     /// Drawn over the scene, last. Null: none.
     Overlay* overlay = nullptr;
 };
@@ -132,6 +132,10 @@ struct RendererStats {
     u64 triangles = 0;
     u32 pipeline_binds = 0;
     u32 debug_lines = 0;
+    u32 shadow_draws = 0;    ///< casters drawn into the shadow cascades
+    u32 shadow_cascades = 0; ///< cascades drawn (0: no shadows)
+    u32 stars = 0;           ///< in the starfield
+    u32 sky_bakes = 0;       ///< times the sky's cube map was baked, so far
     /// Meshes alive, and bytes uploaded to the GPU so far.
     usize meshes = 0;
     u64 uploaded_bytes = 0;
@@ -145,6 +149,13 @@ struct RendererStats {
     /// Swapchain size in pixels.
     u32 width = 0;
     u32 height = 0;
+};
+
+/// A frame copied back from the GPU: 8-bit sRGB RGBA, rows top to bottom.
+struct Capture {
+    u32 width = 0;
+    u32 height = 0;
+    std::vector<u8> rgba;
 };
 
 class Renderer {
@@ -181,6 +192,14 @@ public:
     [[nodiscard]] bool has_material(MaterialHandle material) const noexcept;
     /// White lambert: what instances without a (live) material use.
     [[nodiscard]] MaterialHandle default_material() const noexcept;
+
+    /// Copy the next frame presented (overlay included) back to the CPU. Fails when the
+    /// swapchain's images cannot be copied (the surface does not allow it, or their
+    /// format is not 8-bit RGBA or BGRA).
+    [[nodiscard]] Result<> request_capture();
+    /// The requested frame once the GPU has finished it (a frame or two after the
+    /// request), once; otherwise empty.
+    [[nodiscard]] std::optional<Capture> take_capture();
 
     /// Switch vsync; the swapchain is rebuilt on the next frame.
     void set_vsync(bool vsync) noexcept;

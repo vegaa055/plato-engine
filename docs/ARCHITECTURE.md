@@ -273,6 +273,12 @@ generated again. Materials work the same way (ADR 0014): a `plato.Material` name
 shading model (unlit, lambert, Blinn-Phong, PBR) and its parameters, the renderer turns
 it into a material handle instances use, and a reload updates it in place.
 
+A scene's look is a definition too (ADR 0017): a `plato.Environment` holds the sun,
+fill and ambient light, the shadow settings and the sky (nebula, galactic band, the
+stars' seed and count, the sun's disc). The renderer keeps what is expensive to make
+from it, the shadow cascades' maps, the baked sky cube and the generated stars, and
+makes them again only when the settings they come from change.
+
 Debug drawing is the exception to keeping state: `render::DebugDraw` (ADR 0015) is
 immediate mode. Systems add lines, arrows, spheres, grids and trails in world-space
 doubles each frame; the renderer draws them camera-relative after the meshes and the

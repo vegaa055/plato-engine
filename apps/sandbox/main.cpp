@@ -23,7 +23,8 @@
 // Camera: hold the right mouse button to fly (mouse looks, WASD moves, Q/E down/up,
 // Shift faster, wheel changes speed); gamepad right stick looks. F follows the ship.
 // Otherwise WASD / left stick thrust the ship. F5 saves the world (a snapshot, to
-// saves/quicksave.world.json beside the executable); F9 loads that save. Left click
+// saves/quicksave.world.json beside the executable); F9 loads that save; F12 saves a
+// screenshot (screenshots/ beside the executable). Left click
 // carves the voxel asteroid under the mouse (the screen's centre while flying); middle
 // click or G builds on it.
 //
@@ -52,6 +53,9 @@
 //   --voxel-stress                           carve and build on the voxel asteroid
 //                                            every few frames, aiming from the camera,
 //                                            to test edits, meshing and uploads
+//   --screenshot FILE                        save a frame as a PNG: near the end of a
+//                                            --frames N run, else at frame 120 (F12
+//                                            saves one any time, to screenshots/)
 //   --no-hot-reload                          don't watch shader sources or assets
 //   --no-ui                                  no debug UI
 //   --inspector                              open the inspector (F2) at start, on the ship
@@ -108,6 +112,7 @@
 #include <vector>
 
 #include "scene.hpp"
+#include "screenshot.hpp"
 #include "voxels.hpp"
 #include <imgui.h>
 
@@ -136,6 +141,7 @@ struct Options {
     u32 frames_in_flight = 2;
     bool resize_stress = false;
     bool voxel_stress = false;
+    std::string screenshot; ///< save a frame there (with --frames N, near the end)
     bool hot_reload = true;
     bool ui = true;
     bool inspector = false; ///< open the inspector at start
@@ -180,6 +186,8 @@ Options parse_options(std::span<char*> args) {
             options.resize_stress = true;
         } else if (arg == "--voxel-stress") {
             options.voxel_stress = true;
+        } else if (arg == "--screenshot" && has_value) {
+            options.screenshot = args[++i];
         } else if (arg == "--no-hot-reload") {
             options.hot_reload = false;
         } else if (arg == "--no-ui") {
@@ -230,6 +238,7 @@ constexpr ActionId debug_draw_action = "ui.debug_draw"_action;
 constexpr ActionId voxel_carve_action = "voxel.carve"_action;
 constexpr ActionId voxel_build_action = "voxel.build"_action;
 constexpr ActionId save_action = "world.save"_action;
+constexpr ActionId screenshot_action = "ui.screenshot"_action;
 constexpr ActionId load_action = "world.load"_action;
 constexpr ActionId fly_action = "camera.fly"_action;
 constexpr ActionId follow_action = "camera.follow"_action;
@@ -260,6 +269,7 @@ ActionMap make_actions() {
     actions.bind("voxel.build", KeyBinding{.key = Key::G});
     actions.bind("ui.inspector", KeyBinding{.key = Key::F2});
     actions.bind("world.save", KeyBinding{.key = Key::F5});
+    actions.bind("ui.screenshot", KeyBinding{.key = Key::F12});
     actions.bind("world.load", KeyBinding{.key = Key::F9});
     actions.bind("ship.reset", KeyBinding{.key = Key::R});
     actions.bind("ship.boost", KeyBinding{.key = Key::Space});
@@ -409,6 +419,13 @@ public:
         if (actions().pressed(save_action)) {
             quick_save();
         }
+        if (actions().pressed(screenshot_action)) {
+            screenshot(executable_directory() / "screenshots" /
+                       std::format("shot-{}.png", ++shots_taken_));
+        }
+        if (screenshot_frame_ != 0 && frame.index == screenshot_frame_) {
+            screenshot(screenshot_path_);
+        }
         if (actions().pressed(load_action)) {
             quick_load(frame);
         }
@@ -475,9 +492,10 @@ public:
             request.renderer = renderer_;
             request.camera = view_camera;
             request.overlay = overlay;
-            request.background_color = space_color(ship.velocity);
-            request.nebula_tint = {0.20F, 0.08F, 0.30F, 0.5F};
+            // The Environment system set the sky this frame; tint it by the ship's speed.
+            request.sky.background_color = space_color(request.sky.background_color, ship.velocity);
             schedule_.run(ecs::Phase::Render, world_, frame_context);
+            save_capture(); // a screenshot asked for a frame or two ago
 
             frame_history_.push(static_cast<f32>(frame.real_dt * 1000.0));
             gpu_history_.push(static_cast<f32>(renderer_->stats().gpu_frame_ms));
@@ -537,6 +555,13 @@ public:
     /// Opens the inspector on the ship.
     /// Carve and build on the first voxel body every few frames (--voxel-stress).
     void set_voxel_stress(bool on) noexcept { voxel_stress_ = on; }
+    /// Save frame `frame` to `path` (--screenshot).
+    void schedule_screenshot(std::filesystem::path path, u64 frame) {
+        screenshot_path_ = std::move(path);
+        screenshot_frame_ = frame;
+    }
+    /// Whether a screenshot was asked for and never written.
+    [[nodiscard]] bool screenshot_pending() const noexcept { return !capture_path_.empty(); }
     [[nodiscard]] const VoxelRendering& voxels() const {
         return world_.resources().get<VoxelRendering>();
     }
@@ -598,6 +623,36 @@ private:
             return;
         }
         replace_scene(*scene, std::format("Loaded {}", save_path_.string()), frame);
+    }
+
+    /// Ask the renderer for this frame; save_capture() writes it once it is back.
+    void screenshot(std::filesystem::path path) {
+        if (renderer_ == nullptr) {
+            return;
+        }
+        if (auto requested = renderer_->request_capture(); !requested) {
+            PLATO_LOG_ERROR("No screenshot: {}", requested.error());
+            return;
+        }
+        capture_path_ = std::move(path);
+    }
+
+    void save_capture() {
+        if (renderer_ == nullptr) {
+            return;
+        }
+        std::optional<render::Capture> capture = renderer_->take_capture();
+        if (!capture || capture_path_.empty()) {
+            return;
+        }
+        if (auto written = write_png(capture_path_, capture->width, capture->height, capture->rgba);
+            !written) {
+            PLATO_LOG_ERROR("Screenshot not saved: {}", written.error());
+        } else {
+            PLATO_LOG_INFO("Screenshot {}x{} saved to {}", capture->width, capture->height,
+                           capture_path_.string());
+        }
+        capture_path_.clear();
     }
 
     static ecs::SystemContext context(const Frame& frame) {
@@ -718,6 +773,17 @@ private:
             ImGui::Checkbox("voxel chunks", &view.chunks);
             ImGui::EndDisabled();
             ImGui::Text("%u lines last frame", stats.debug_lines);
+        }
+        if (ImGui::CollapsingHeader("Lighting and sky")) {
+            DebugView& view = world_.resources().get<DebugView>();
+            ImGui::Checkbox("shadows", &view.shadows);
+            ImGui::SameLine();
+            ImGui::Checkbox("shadow cascades", &view.cascades);
+            ImGui::SetItemTooltip("Tint each cascade: red, green, blue, yellow from near to far");
+            ImGui::Text("%u cascades, %u casters drawn into them", stats.shadow_cascades,
+                        stats.shadow_draws);
+            ImGui::Text("%u stars; sky baked %u times", stats.stars, stats.sky_bakes);
+            ImGui::TextDisabled("Edit assets/sandbox/environment.env.json to change them");
         }
         voxel_stats_ui(world_);
         ImGui::Checkbox("ImGui demo window", &show_demo_);
@@ -842,17 +908,17 @@ private:
     /// Deep-space navy at rest; the faster the ship goes, the more the colour leans
     /// toward its direction of travel (red/green from x/y). Kept dark so the stars stand
     /// out. Linear RGB.
-    static vec4 space_color(const dvec3& velocity) {
-        const vec3 rest(0.004F, 0.006F, 0.02F);
+    /// Deep space (`rest`) tinted by the ship's heading as it speeds up.
+    static vec3 space_color(vec3 rest, const dvec3& velocity) {
         const f64 speed = glm::length(velocity);
         if (speed < 1e-9) {
-            return {rest, 1.0F};
+            return rest;
         }
         const dvec3 direction = velocity / speed;
         const vec3 heading(static_cast<f32>(0.5 + 0.5 * direction.x),
                            static_cast<f32>(0.5 + 0.5 * direction.y), 0.6F);
         const auto amount = static_cast<f32>(1.0 - std::exp(-speed / 25.0));
-        return {glm::mix(rest, heading * 0.06F, amount), 1.0F};
+        return glm::mix(rest, heading * 0.06F, amount);
     }
 
     Window* window_;
@@ -876,6 +942,10 @@ private:
     assets::AssetHandle<ecs::WorldDef> scene_; ///< rebuilt from when it is reloaded
     u32 scene_version_;
     std::filesystem::path save_path_;
+    std::filesystem::path screenshot_path_; ///< --screenshot
+    u64 screenshot_frame_ = 0;              ///< when to take it (0: never)
+    std::filesystem::path capture_path_;    ///< where the capture under way goes
+    u32 shots_taken_ = 0;
 
     render::Camera camera_;
     render::FreeFlyController controller_;
@@ -1003,7 +1073,7 @@ int main(int argc, char** argv) {
         PLATO_LOG_INFO("          hold right mouse to fly: mouse look, WASD/QE move, Shift fast,");
         PLATO_LOG_INFO("          wheel speed; right stick looks; F follows the ship;");
         PLATO_LOG_INFO("          F1 stats panel, F2 inspector, F3 debug drawing; F5 quick-save,");
-        PLATO_LOG_INFO("          F9 quick-load");
+        PLATO_LOG_INFO("          F9 quick-load, F12 screenshot");
     }
 
     // Declared after the renderer, so destroyed before it.
@@ -1056,6 +1126,11 @@ int main(int argc, char** argv) {
         app.open_inspector();
     }
     app.set_voxel_stress(options.voxel_stress);
+    if (!options.screenshot.empty()) {
+        // Near the end of a --frames run, leaving the GPU time to finish the frame;
+        // otherwise once the scene has settled.
+        app.schedule_screenshot(options.screenshot, options.frames > 10 ? options.frames - 6 : 120);
+    }
 
     const RunSummary summary = loop.run(app);
     PLATO_LOG_INFO("Ran {} frames and {} ticks: {:.2f} simulated s in {:.3f} real s",
@@ -1085,6 +1160,9 @@ int main(int argc, char** argv) {
         PLATO_LOG_INFO("Materials: {}, {} pipelines, {} pipeline binds in the last frame",
                        stats.materials, stats.material_pipelines, stats.pipeline_binds);
         PLATO_LOG_INFO("Debug lines: {} in the last frame", stats.debug_lines);
+        PLATO_LOG_INFO("Shadows: {} cascades, {} caster draws in the last frame; {} stars, "
+                       "sky baked {} times",
+                       stats.shadow_cascades, stats.shadow_draws, stats.stars, stats.sky_bakes);
         const VoxelRendering& voxels = app.voxels();
         PLATO_LOG_INFO(
             "Voxels: {} edits, {} chunk meshes made ({:.2f} ms each on average)", voxels.edits,
@@ -1092,6 +1170,9 @@ int main(int argc, char** argv) {
             voxels.meshes_made > 0 ? voxels.mesh_ms / static_cast<f64>(voxels.meshes_made) : 0.0);
         if (app.stress()) {
             app.stress()->report();
+        }
+        if (app.screenshot_pending()) {
+            PLATO_LOG_WARN("A screenshot was asked for but never came back from the GPU");
         }
         if (renderer->device().validation_enabled()) {
             PLATO_LOG_INFO("Validation: {} errors, {} warnings", counts.errors, counts.warnings);

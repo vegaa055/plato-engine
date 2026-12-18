@@ -3,6 +3,7 @@
 #include <plato/render/shader_library.hpp>
 #include <plato/rhi/deletion_queue.hpp>
 
+#include <span>
 #include <utility>
 
 namespace plato::render {
@@ -30,10 +31,12 @@ Result<rhi::GraphicsPipeline> ShaderPipeline::build(VkFormat color_format,
     const rhi::ShaderStage stages[] = {{.module = shader_, .entry_point = config_.vertex_entry},
                                        {.module = shader_, .entry_point = config_.fragment_entry}};
     const VkFormat formats[] = {color_format};
+    const usize stage_count = config_.fragment_entry.empty() ? 1 : 2;
     auto pipeline = rhi::GraphicsPipeline::create(
         *device_, {.name = config_.name,
-                   .stages = stages,
-                   .color_formats = formats,
+                   .stages = std::span(stages, stage_count),
+                   .color_formats = config_.depth_only ? std::span<const VkFormat>{}
+                                                       : std::span<const VkFormat>(formats),
                    .vertex_layout = {.stride = config_.vertex_stride,
                                      .attributes = config_.vertex_attributes},
                    .depth_format = depth_format,
@@ -42,7 +45,9 @@ Result<rhi::GraphicsPipeline> ShaderPipeline::build(VkFormat color_format,
                    .depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL,
                    .topology = config_.topology,
                    .cull_mode = config_.cull_mode,
-                   .blend = config_.blend});
+                   .blend = config_.blend,
+                   .depth_bias_constant = config_.depth_bias_constant,
+                   .depth_bias_slope = config_.depth_bias_slope});
     if (!pipeline) {
         return std::unexpected(pipeline.error());
     }

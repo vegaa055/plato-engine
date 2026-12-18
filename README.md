@@ -48,6 +48,12 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 - **Stats panel:** the sandbox shows frame times, GPU time per pass, GPU memory per heap,
   the renderer's counters, and every system's time with a switch to turn it off (F1
   hides it).
+- **Lighting and sky:** the stats panel switches shadows and colours each shadow cascade,
+  and counts the cascades, shadow casters and stars. The sun, shadows and sky come from
+  `assets/sandbox/environment.env.json` (ADR 0017); edit it, or the definition in the
+  inspector, while the sandbox runs.
+- **Screenshots:** F12 saves the frame as a PNG in `bin/screenshots/`;
+  `--screenshot FILE` saves one near the end of a `--frames N` run (frame 120 otherwise).
 - **Debug drawing (F3):** a grid, the ship's velocity and acceleration, trails, bounding
   spheres and axes, switched in the stats panel; the inspector's selection is outlined
   over everything. Engine code draws with `render::DebugDraw` (ADR 0015).
@@ -59,7 +65,7 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   versions must match). The client records only while a profiler is connected and listens
   on localhost only. Other presets compile the zones out.
 - **RenderDoc (GPU):** launch the sandbox from RenderDoc and capture a frame. Each pass
-  (`Uploads`, `Sky`, `Meshes`, `Debug lines`, `Overlay`) is a labelled region, and every buffer, image and
+  (`Uploads`, `Shadows`, `Sky`, `Meshes`, `Debug lines`, `Overlay`) is a labelled region, and every buffer, image and
   pipeline has a debug name.
 
 ### Sandbox controls
@@ -74,6 +80,7 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 | F1 | Show or hide the stats panel |
 | F2 | Show or hide the inspector: edit any entity's components or any loaded definition |
 | F3 | Debug drawing on or off (what it shows: the stats panel) |
+| F12 | Save a screenshot (`bin/screenshots/`) |
 | Left click | Carve the voxel asteroid where the mouse points (the screen's centre while flying) |
 | Middle click, G | Build on the voxel asteroid, with the type under the mouse |
 | P, `.`, `[` `]` | Pause, single step, time scale |
@@ -131,7 +138,7 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--ticks N` / `--frames N` stop after N ticks / frames,
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
                `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--voxel-stress`,
-               `--no-hot-reload`,
+               `--screenshot FILE`, `--no-hot-reload`,
                `--no-ui`, `--world FILE` (start from a save), `--save-world FILE`,
                `--no-parallel` (every system on the main thread), `--threads N`,
                `--inspector` (open the inspector on the ship);
@@ -141,7 +148,8 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
                (with prefabs in sandbox/prefabs/), sandbox/ship.def.json the ship's mass,
                thrust and boost, sandbox/meshes/*.shape.json its meshes (asteroids and
                all), sandbox/materials/*.material.json their materials,
-               sandbox/voxels/*.voxels.json the voxel asteroid; edit any of them while
+               sandbox/voxels/*.voxels.json the voxel asteroid,
+               sandbox/environment.env.json the sun, shadows and sky; edit any of them while
                the sandbox runs
 tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions

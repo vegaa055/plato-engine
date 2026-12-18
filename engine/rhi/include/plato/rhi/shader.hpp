@@ -20,11 +20,6 @@ namespace plato::rhi {
 
 class Device;
 
-struct ShaderEntryPoint {
-    std::string name; ///< As written in the source (vs_main, fs_main, ...).
-    VkShaderStageFlagBits stage = VK_SHADER_STAGE_ALL;
-};
-
 struct PushConstantMember {
     std::string name;
     u32 offset = 0; ///< From the start of the block, in bytes.
@@ -55,14 +50,22 @@ struct VertexInput {
     VkFormat format = VK_FORMAT_UNDEFINED;
 };
 
+struct ShaderEntryPoint {
+    std::string name; ///< As written in the source (vs_main, fs_main, ...).
+    VkShaderStageFlagBits stage = VK_SHADER_STAGE_ALL;
+    /// A vertex entry point's own inputs (built-ins excluded), sorted by location.
+    std::vector<VertexInput> vertex_inputs{};
+};
+
 struct ShaderReflection {
     std::vector<ShaderEntryPoint> entry_points{};
     /// Empty `name` and zero `size` when no entry point uses push constants.
     PushConstantBlock push_constants{};
     /// Sorted by (set, binding). A binding used by several entry points appears once.
     std::vector<DescriptorBinding> bindings{};
-    /// Inputs of the vertex entry point (built-ins such as SV_VertexID excluded),
-    /// sorted by location.
+    /// Inputs of the vertex entry points (built-ins such as SV_VertexID excluded),
+    /// sorted by location. A module with several vertex entry points lists them all
+    /// here; each ShaderEntryPoint has its own.
     std::vector<VertexInput> vertex_inputs{};
 
     [[nodiscard]] const ShaderEntryPoint* find_entry_point(std::string_view name) const;

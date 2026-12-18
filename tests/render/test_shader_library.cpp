@@ -12,7 +12,7 @@
 #include <string>
 #include <thread>
 
-#include "background_pass.hpp" // engine/render/src: internal to plato::render
+#include "sky_pass.hpp" // engine/render/src: internal to plato::render
 
 using namespace plato;
 using namespace plato::render;
@@ -58,12 +58,15 @@ TEST_CASE("depfiles: escapes and line continuations") {
 TEST_CASE("the sky depends on where the camera looks, never on where it is") {
     const vec2 resolution(1280.0F, 720.0F);
     FrameView view;
-    view.time = 12.5;
+    view.lighting.sun_direction = vec3(0.0F, 2.0F, 0.0F);
+    view.sky.sun_diameter = 0.5F;
     const f32 tan_half = std::tan(0.5F * glm::radians(60.0F));
     const BackgroundConstants home = make_background_constants(view, resolution);
     CHECK(home.camera_forward.x == doctest::Approx(0.0F));
     CHECK(home.camera_forward.z == doctest::Approx(-1.0F));
-    CHECK(home.camera_forward.w == doctest::Approx(12.5F)); // time rides along
+    CHECK(home.sun_direction == vec4(0.0F, 1.0F, 0.0F, 0.0F)); // made unit
+    CHECK(home.sun_radius == doctest::Approx(glm::radians(0.25F)));
+    CHECK(home.base_color == vec4(view.sky.background_color, 1.0F));
     CHECK(home.camera_up.y == doctest::Approx(tan_half));
     CHECK(home.camera_right.x == doctest::Approx(tan_half * 1280.0F / 720.0F));
     CHECK(home.pixel_angle == doctest::Approx(2.0F * tan_half / 720.0F));
@@ -76,6 +79,7 @@ TEST_CASE("the sky depends on where the camera looks, never on where it is") {
     CHECK(far.camera_forward == home.camera_forward);
     CHECK(far.camera_right == home.camera_right);
     CHECK(far.camera_up == home.camera_up);
+    CHECK(far.sun_direction == home.sun_direction);
 
     // Turning does change it.
     FrameView turned = view;

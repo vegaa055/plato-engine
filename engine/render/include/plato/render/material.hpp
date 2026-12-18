@@ -73,7 +73,7 @@ struct MaterialDef {
 
 using MaterialHandle = Handle<struct MaterialTag>;
 
-/// Registers plato.Material with reflect.
+/// Registers plato.Material and plato.Environment (environment.hpp) with reflect.
 Result<> register_types(reflect::TypeRegistry& types);
 
 } // namespace plato::render

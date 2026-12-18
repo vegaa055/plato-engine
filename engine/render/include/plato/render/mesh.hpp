@@ -32,6 +32,8 @@ struct MeshInstance {
     dvec3 scale{1.0};
     /// Multiplies the vertex colours.
     vec3 tint{1.0F};
+    /// Casts shadows from the sun (opaque materials only).
+    bool cast_shadows = true;
 };
 
 } // namespace plato::render

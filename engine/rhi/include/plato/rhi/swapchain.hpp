@@ -83,6 +83,8 @@ public:
     [[nodiscard]] u32 image_count() const noexcept { return static_cast<u32>(images_.size()); }
     [[nodiscard]] std::span<const VkImage> images() const noexcept { return images_; }
     [[nodiscard]] std::span<const VkImageView> image_views() const noexcept { return views_; }
+    /// Whether its images can be copied from (TRANSFER_SRC), for screenshots.
+    [[nodiscard]] bool copyable() const noexcept { return copyable_; }
 
 private:
     explicit Swapchain(const Device& device) noexcept
@@ -95,6 +97,7 @@ private:
     VkSurfaceFormatKHR surface_format_{};
     VkExtent2D extent_{};
     VkPresentModeKHR present_mode_ = VK_PRESENT_MODE_FIFO_KHR;
+    bool copyable_ = false;
     std::vector<VkImage> images_;
     std::vector<VkImageView> views_;
 };

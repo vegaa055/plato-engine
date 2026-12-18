@@ -30,7 +30,12 @@ struct ShaderPipelineConfig {
     rhi::BlendMode blend = rhi::BlendMode::Opaque;
     VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     std::string vertex_entry = "vs_main";
+    /// Empty: no fragment stage (depth only).
     std::string fragment_entry = "fs_main";
+    /// No colour attachment (depth only): the colour format passed in is ignored.
+    bool depth_only = false;
+    f32 depth_bias_constant = 0.0F;
+    f32 depth_bias_slope = 0.0F;
 };
 
 class ShaderPipeline {
