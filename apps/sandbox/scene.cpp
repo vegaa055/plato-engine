@@ -215,36 +215,46 @@ void debug_shapes(ecs::World& world, const ecs::SystemContext& context) {
     }
     render::DebugDraw& draw = world.resources().get<render::DebugDraw>();
     const RenderLibrary& library = world.resources().get<RenderLibrary>();
+    const RenderFrame& render_frame = world.resources().get<RenderFrame>();
     const ecs::Registry& registry = world.registry();
+    // Where an entity is drawn: interpolated, in the render frame.
     const auto shown = [&](ecs::Entity entity) {
-        return ecs::interpolated_world_transform(registry, entity, context.alpha);
+        return render_frame.place(
+            registry, entity, ecs::interpolated_world_transform(registry, entity, context.alpha));
     };
     namespace colors = render::debug_colors;
 
     if (view.grid) {
-        // The ship flies in the plane z = 0: 1 m cells, 10 m majors, following the ship.
-        dvec3 center(0.0);
+        // The ship flies in the plane z = 0 of its frame: 1 m cells, 10 m majors,
+        // following the ship.
         for (auto [entity, ship] : registry.view<Ship>().each()) {
-            const dvec3 at = shown(entity).position;
-            center = dvec3(std::round(at.x / 10.0) * 10.0, std::round(at.y / 10.0) * 10.0, 0.0);
+            const dvec3 at =
+                ecs::interpolated_world_transform(registry, entity, context.alpha).position;
+            const dvec3 center(std::round(at.x / 10.0) * 10.0, std::round(at.y / 10.0) * 10.0, 0.0);
+            const ecs::Transform pose = render_frame.pose_of(registry, entity);
+            draw.grid(ecs::transform_point(pose, center), pose.rotation * dvec3(1, 0, 0),
+                      pose.rotation * dvec3(0, 1, 0), 1.0, 40, colors::grid, 10);
         }
-        draw.grid(center, {1, 0, 0}, {0, 1, 0}, 1.0, 40, colors::grid, 10);
     }
     if (view.vectors) {
         for (auto [entity, ship, controls, velocity] :
              registry.view<Ship, ShipControls, Velocity>().each()) {
             const dvec3 at = shown(entity).position;
-            draw.vector(at, velocity.linear, 1.0, colors::velocity); // a second ahead
-            draw.vector(at, controls.thrust * (ship.max_thrust / ship.mass), 1.0,
+            const dquat turn = render_frame.pose_of(registry, entity).rotation;
+            draw.vector(at, turn * velocity.linear, 1.0, colors::velocity); // a second ahead
+            draw.vector(at, turn * (controls.thrust * (ship.max_thrust / ship.mass)), 1.0,
                         colors::acceleration); // the velocity it gains in a second
         }
     }
     if (view.trails) {
         for (auto [entity, traced, history] : registry.view<Traced, TraceHistory>().each()) {
             const vec4 color(traced.color, 0.9F);
-            draw.trail(history.trail, color);
+            // Recorded in the entity's frame: drawn where that frame is now.
+            const ecs::Transform pose = render_frame.pose_of(registry, entity);
+            draw.trail(history.trail, color, pose.rotation, pose.position);
             if (!history.trail.empty()) { // join the newest sample to where it is shown
-                draw.line(history.trail.newest(), shown(entity).position, color);
+                draw.line(ecs::transform_point(pose, history.trail.newest()),
+                          shown(entity).position, color);
             }
         }
     }
@@ -272,14 +282,15 @@ void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
     auto& instances = world.resources().get<RenderList>().instances;
     instances.clear();
     const RenderLibrary& library = world.resources().get<RenderLibrary>();
+    const RenderFrame& render_frame = world.resources().get<RenderFrame>();
     const ecs::Registry& registry = world.registry();
     for (auto [entity, model, latest] : registry.view<Model, ecs::WorldTransform>().each()) {
         const render::MeshHandle mesh = library.find_mesh(model.mesh);
         if (mesh.is_null()) {
             continue; // an unknown mesh name draws nothing (load_scene warns about it)
         }
-        const ecs::Transform shown =
-            ecs::interpolated_world_transform(registry, entity, context.alpha);
+        const ecs::Transform shown = render_frame.place(
+            registry, entity, ecs::interpolated_world_transform(registry, entity, context.alpha));
         instances.push_back({.mesh = mesh,
                              .material = library.find_material(model.material),
                              .position = shown.position,
@@ -328,6 +339,7 @@ void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
                                 .meshes = world.resources().get<RenderList>().instances,
                                 .lighting = request.lighting,
                                 .sky = request.sky,
+                                .sky_orientation = request.sky_orientation,
                                 .debug = &world.resources().get<render::DebugDraw>(),
                                 .overlay = request.overlay});
     // Immediate mode: what was drawn this frame is forgotten.
@@ -413,6 +425,17 @@ Result<render::MeshHandle> make_imported_mesh(render::Renderer& renderer, Render
 }
 
 } // namespace
+
+ecs::Transform RenderFrame::place(const ecs::Registry& registry, ecs::Entity entity,
+                                  const ecs::Transform& shown) const {
+    const ecs::Entity from = ecs::frame_of(registry, entity);
+    return from == frame ? shown : frames.transform(shown, from, frame);
+}
+
+ecs::Transform RenderFrame::pose_of(const ecs::Registry& registry, ecs::Entity entity) const {
+    const ecs::Entity from = ecs::frame_of(registry, entity);
+    return from == frame ? ecs::Transform{} : frames.pose(from, frame);
+}
 
 render::MeshHandle RenderLibrary::find_mesh(std::string_view name) const {
     const auto entry = meshes.find(name);
@@ -590,6 +613,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto added = types.add_migration<Model>(1, model_v1_to_v2); !added) {
         return added;
     }
+    if (auto registered = sim::register_types(types); !registered) {
+        return registered;
+    }
     return register_voxel_types(types);
 }
 
@@ -597,8 +623,8 @@ Result<> add_components(ecs::ComponentTypes& components) {
     for (auto added :
          {components.add<ecs::Transform>(), components.add<Velocity>(), components.add<Spin>(),
           components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
-          components.add<Traced>(), components.add<Environment>(),
-          add_voxel_components(components)}) {
+          components.add<Traced>(), components.add<Environment>(), add_voxel_components(components),
+          sim::add_components(components)}) {
         if (!added) {
             return added;
         }
@@ -635,6 +661,8 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
     ecs::add_events<Boosted>(world, ecs::EventCadence::Tick);
     world.resources().emplace<InputFocus>();
     world.resources().emplace<RenderList>();
+    world.resources().emplace<RenderFrame>();
+    sim::init_frames(world);
     world.resources().emplace<DrawRequest>();
     world.resources().emplace<DebugView>();
     world.resources().emplace<render::DebugDraw>();
@@ -710,6 +738,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
     using ecs::Access;
     using ecs::Phase;
     ecs::add_transform_systems(schedule);
+    sim::add_frame_systems(schedule); // after the transform systems: it reads them
     if (scripted) {
         schedule.add(Phase::Input, "Scripted thrust", scripted_thrust,
                      Access().write<ShipControls>());
@@ -746,7 +775,8 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
                          .read_events<ShipCommand>());
         schedule.add(Phase::Extract, "Debug shapes", debug_shapes,
                      Access()
-                         .read_resource<DebugView, RenderLibrary>()
+                         .read_resource<DebugView, RenderLibrary, RenderFrame>()
+                         .read<ecs::Hierarchy, ecs::FrameOrigin>()
                          .write_resource<render::DebugDraw>()
                          .read<Ship, ShipControls, Velocity, Traced, TraceHistory, Model,
                                ecs::WorldTransform, ecs::PreviousWorldTransform>());

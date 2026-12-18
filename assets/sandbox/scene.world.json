@@ -60,13 +60,87 @@
     {
       "name": "far moon",
       "components": {
-        "plato.Transform": {
-          "position": [-8000, 3000, -18000],
-          "rotation": [0.955336, 0.128976, 0.257951, 0.064488],
-          "scale": [2000, 2000, 2000]
+        "plato.Transform": { "position": [-8000, 3000, -18000] },
+        "plato.ReferenceFrame": { "extent": 6000 }
+      },
+      "children": [
+        {
+          "name": "far moon surface",
+          "components": {
+            "plato.Transform": { "rotation": [0.955336, 0.128976, 0.257951, 0.064488], "scale": [2000, 2000, 2000] },
+            "plato.ReferenceFrame": { "angular_velocity": [-0.000567, 0.009584, 0.002797], "extent": 2500 },
+            "sandbox.Model": { "mesh": "sandbox.meshes.planet", "material": "sandbox.materials.planet", "tint": [0.55, 0.5, 0.6] }
+          },
+          "children": [
+            {
+              "name": "outpost",
+              "components": {
+                "plato.Transform": { "position": [0, 0, 1016], "rotation": [0.707107, 0.707107, 0, 0] },
+                "sandbox.Model": { "mesh": "sandbox.meshes.station", "material": "sandbox.materials.station" }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "far station",
+      "components": {
+        "plato.Transform": { "position": [9460730472580800, 0, 0] },
+        "plato.ReferenceFrame": { "velocity": [0, 0, 25000], "extent": 2000 }
+      },
+      "children": [
+        {
+          "name": "station",
+          "components": {
+            "plato.Transform": { "rotation": [0.965926, 0.258819, 0, 0] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.station", "material": "sandbox.materials.station" },
+            "sandbox.Spin": { "angular_velocity": [0, 0.1, 0] }
+          }
         },
-        "sandbox.Model": { "mesh": "sandbox.meshes.planet", "material": "sandbox.materials.planet", "tint": [0.55, 0.5, 0.6] }
-      }
+        {
+          "name": "cargo pod 0",
+          "components": {
+            "plato.Transform": { "position": [40, 0, 0], "scale": [3, 8, 3] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.hull" }
+          }
+        },
+        {
+          "name": "cargo pod 1",
+          "components": {
+            "plato.Transform": { "position": [20, 5.196, 34.641], "scale": [3, 8, 3] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.hull" }
+          }
+        },
+        {
+          "name": "cargo pod 2",
+          "components": {
+            "plato.Transform": { "position": [-20, -5.196, 34.641], "scale": [3, 8, 3] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.hull" }
+          }
+        },
+        {
+          "name": "cargo pod 3",
+          "components": {
+            "plato.Transform": { "position": [-40, 0, 0], "scale": [3, 8, 3] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.hull" }
+          }
+        },
+        {
+          "name": "cargo pod 4",
+          "components": {
+            "plato.Transform": { "position": [-20, 5.196, -34.641], "scale": [3, 8, 3] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.hull" }
+          }
+        },
+        {
+          "name": "cargo pod 5",
+          "components": {
+            "plato.Transform": { "position": [20, -5.196, -34.641], "scale": [3, 8, 3] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.hull" }
+          }
+        }
+      ]
     },
     {
       "name": "carvable asteroid",

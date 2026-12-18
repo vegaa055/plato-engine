@@ -68,6 +68,9 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   and counts the cascades, shadow casters and stars. The sun, shadows and sky come from
   `assets/sandbox/environment.env.json` (ADR 0017); edit it, or the definition in the
   inspector, while the sandbox runs.
+- **Reference frames:** the stats panel's Camera section shows the camera's frame and
+  jumps it to any other (the far moon, its turning surface, a station a light-year out);
+  flying within a frame's extent moves the camera into it (ADR 0019).
 - **Screenshots:** F12 saves the frame as a PNG in `bin/screenshots/`;
   `--screenshot FILE` saves one near the end of a `--frames N` run (frame 120 otherwise).
 - **Debug drawing (F3):** a grid, the ship's velocity and acceleration, trails, bounding
@@ -127,6 +130,9 @@ engine/reflect/   type registry (glaze): JSON definition files with "$type": "na
                   schema migrations, a binary form (BEVE), field access by name
 engine/assets/    asset registry: definitions found by "$id", loaded as background jobs,
                   shared through counted handles, hot reloaded when their files change
+engine/sim/       the simulation's model of space: reference frames (a tree of frames, each
+                  moving and turning in its parent; conversions through their nearest
+                  common ancestor; plato.ReferenceFrame entities, moved each tick)
 engine/ecs/       entities and components (EnTT): transforms with parent-child hierarchy,
                   system phases (Input, Sim, PostSim, Extract, Render) and their schedule,
                   which runs non-conflicting systems in parallel by declared access,
@@ -160,7 +166,8 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--screenshot FILE`, `--no-hot-reload`, `--cooked-only`,
                `--no-ui`, `--world FILE` (start from a save), `--save-world FILE`,
                `--no-parallel` (every system on the main thread), `--threads N`,
-               `--inspector` (open the inspector on the ship);
+               `--inspector` (open the inspector on the ship),
+               `--camera-frame NAME` (start the camera in a reference frame);
                F5 / F9 quick-save and quick-load
 assets/        source assets, copied to <build>/bin/assets; with hot reload, apps read and
                watch this folder itself. sandbox/scene.world.json is the sandbox's scene
@@ -169,7 +176,8 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
                all), sandbox/materials/*.material.json their materials,
                sandbox/voxels/*.voxels.json the voxel asteroid,
                sandbox/models/ the station (station.glb, from tools/models/make_station.py,
-               and its station.mesh.json),
+               and its station.mesh.json); the scene's reference frames are the far moon,
+               its turning surface with an outpost, and a station a light-year out,
                sandbox/environment.env.json the sun, shadows and sky; edit any of them while
                the sandbox runs
 apps/cook/      plato-cook: cooks every imported mesh that needs it (run by the build)

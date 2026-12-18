@@ -129,6 +129,54 @@ TEST_CASE("a hierarchy far from the origin keeps sub-millimetre precision") {
     CHECK(offset.y == doctest::Approx(0.001).epsilon(1e-4));
 }
 
+TEST_CASE("a frame origin starts a frame: what is under it is placed relative to it") {
+    World world;
+    Registry& registry = world.registry();
+    // A frame a light-year out, turned a quarter about +y, holding a craft with a part.
+    const Entity frame = world.create();
+    registry.emplace<Transform>(frame, yaw(quarter_turn, dvec3(9.4607304725808e15, 0.0, 0.0),
+                                           dvec3(2000.0))); // its scale is its own
+    registry.emplace<FrameOrigin>(frame);
+    const Entity craft = world.create();
+    registry.emplace<Transform>(craft, Transform{.position = dvec3(1.0, 0.0, 0.0)});
+    REQUIRE(set_parent(world, craft, frame));
+    const Entity part = world.create();
+    registry.emplace<Transform>(part, Transform{.position = dvec3(0.0, 0.001, 0.0)}); // 1 mm
+    REQUIRE(set_parent(world, part, craft));
+    update_world_transforms(world);
+
+    // The frame itself is placed in the world's frame; its contents in it, exactly.
+    CHECK(registry.get<WorldTransform>(frame).value.position.x == 9.4607304725808e15);
+    CHECK(registry.get<WorldTransform>(craft).value.position == dvec3(1.0, 0.0, 0.0));
+    CHECK(registry.get<WorldTransform>(part).value.position == dvec3(1.0, 0.001, 0.0));
+    CHECK(registry.get<WorldTransform>(part).value.scale == dvec3(1.0));
+    CHECK(frame_of(registry, part) == frame);
+    CHECK(frame_of(registry, craft) == frame);
+    CHECK(frame_of(registry, frame) == null_entity);
+    for (const Entity entity : {frame, craft, part}) {
+        CHECK(registry.get<WorldTransform>(entity).value ==
+              compute_world_transform(registry, entity));
+    }
+
+    // Settling and Keep::World work within the frame.
+    teleport(world, craft, Transform{.position = dvec3(5.0, 0.0, 0.0)});
+    CHECK(registry.get<WorldTransform>(part).value.position == dvec3(5.0, 0.001, 0.0));
+    CHECK(registry.get<PreviousWorldTransform>(part).value.position == dvec3(5.0, 0.001, 0.0));
+    const Entity cargo = world.create();
+    REQUIRE(set_parent(world, cargo, frame));
+    registry.emplace<Transform>(cargo, Transform{.position = dvec3(0.0, 0.0, 2.0)});
+    REQUIRE(set_parent(world, cargo, craft, Keep::World));
+    update_world_transforms(world);
+    CHECK(near(registry.get<WorldTransform>(cargo).value.position, dvec3(0.0, 0.0, 2.0)));
+
+    // Without the marker, the same hierarchy is placed in the world, as before.
+    registry.remove<FrameOrigin>(frame);
+    update_world_transforms(world);
+    CHECK(registry.get<WorldTransform>(craft).value.position.x ==
+          doctest::Approx(9.4607304725808e15));
+    CHECK(frame_of(registry, part) == null_entity);
+}
+
 TEST_CASE("Keep::World re-parents without moving the entity") {
     World world;
     Registry& registry = world.registry();

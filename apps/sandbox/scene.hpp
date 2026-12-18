@@ -67,6 +67,7 @@
 #include <plato/geometry/shape.hpp>
 #include <plato/platform/actions.hpp>
 #include <plato/render/renderer.hpp>
+#include <plato/sim/frames.hpp>
 
 #include <filesystem>
 #include <map>
@@ -207,6 +208,23 @@ struct RenderList {
     std::vector<render::MeshInstance> instances;
 };
 
+/// The frame everything is drawn in: the camera's (ADR 0019). The app rebuilds it each
+/// frame before Extract: the frames interpolated to that frame, and the camera's.
+/// Extract systems place what they draw with place() / pose_of(), so a far frame's
+/// contents are drawn from numbers the size of that frame, not of the distance to it.
+struct RenderFrame {
+    sim::Frames frames;
+    ecs::Entity frame = ecs::null_entity; ///< the camera's; null: the world's
+
+    /// `shown` (an entity's interpolated world transform, so in the entity's frame)
+    /// in the render frame.
+    [[nodiscard]] ecs::Transform place(const ecs::Registry& registry, ecs::Entity entity,
+                                       const ecs::Transform& shown) const;
+    /// Where `entity`'s frame is in the render frame: transform_point() with it puts a
+    /// world position of the entity's (a trail point, say) in the render frame.
+    [[nodiscard]] ecs::Transform pose_of(const ecs::Registry& registry, ecs::Entity entity) const;
+};
+
 /// What systems need to reach assets and spawn prefabs. Set by the app.
 struct SceneServices {
     assets::AssetRegistry* assets = nullptr;
@@ -279,9 +297,10 @@ struct DrawRequest {
     render::Camera camera;
     render::Overlay* overlay = nullptr;
     render::Lighting lighting;
-    render::Sky sky;                ///< from the Environment; the app may then tint it
-    std::string environment_failed; ///< the Environment last logged as failing
-    std::optional<Error> error;     ///< Set by Draw if the renderer failed.
+    render::Sky sky;                           ///< from the Environment; the app may then tint it
+    dquat sky_orientation{1.0, 0.0, 0.0, 0.0}; ///< the render frame's axes in the sky's
+    std::string environment_failed;            ///< the Environment last logged as failing
+    std::optional<Error> error;                ///< Set by Draw if the renderer failed.
 };
 
 // --- The scene -----------------------------------------------------------------------

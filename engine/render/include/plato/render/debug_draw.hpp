@@ -124,6 +124,11 @@ public:
     /// The trail as a polyline whose alpha rises from 0 at the oldest point to `color`'s
     /// at the newest.
     void trail(const Trail& trail, const vec4& color, DepthTest depth = DepthTest::On);
+    /// The same, for a trail recorded in another frame: each point is turned by
+    /// `rotation`, then moved by `offset` (where that frame's origin is in the one drawn
+    /// in; sim::Frames::pose gives both).
+    void trail(const Trail& trail, const vec4& color, const dquat& rotation, const dvec3& offset,
+               DepthTest depth = DepthTest::On);
 
     /// Forget everything (after each frame is drawn).
     void clear() noexcept;

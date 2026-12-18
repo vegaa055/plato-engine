@@ -62,7 +62,7 @@ struct VoxelBody {
 /// The ray under the mouse and what to do with it, from the app each frame.
 struct VoxelCursor {
     bool active = false; ///< false: the mouse is on the UI, or there is no window
-    dvec3 origin{0.0};   ///< world space
+    dvec3 origin{0.0};   ///< in the render frame (the camera's; RenderFrame)
     dvec3 direction{0.0, 0.0, -1.0};
     bool carve = false;
     bool build = false;

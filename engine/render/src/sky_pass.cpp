@@ -31,10 +31,18 @@ vec3 unit_or(vec3 v, vec3 fallback) noexcept {
     return length > 1e-6F ? v / length : fallback;
 }
 
+/// The camera turned into the sky's axes: the sky and stars are fixed to those, not to
+/// the frame the view is in.
+Camera sky_camera(const FrameView& view) noexcept {
+    Camera camera = view.camera;
+    camera.orientation = glm::normalize(view.sky_orientation * camera.orientation);
+    return camera;
+}
+
 } // namespace
 
 BackgroundConstants make_background_constants(const FrameView& view, vec2 resolution) noexcept {
-    const Camera& camera = view.camera;
+    const Camera camera = sky_camera(view);
     const Sky& sky = view.sky;
     const f32 aspect = resolution.y > 0.0F ? resolution.x / resolution.y : 1.0F;
     const auto tan_half = static_cast<f32>(std::tan(camera.vertical_fov * 0.5));
@@ -43,7 +51,10 @@ BackgroundConstants make_background_constants(const FrameView& view, vec2 resolu
             .camera_right = vec4(vec3(camera.right()) * (tan_half * aspect), 0.0F),
             .camera_up = vec4(vec3(camera.up()) * tan_half, 0.0F),
             .camera_forward = vec4(vec3(camera.forward()), 0.0F),
-            .sun_direction = vec4(unit_or(view.lighting.sun_direction, vec3(0, 1, 0)), 0.0F),
+            .sun_direction =
+                vec4(unit_or(vec3(view.sky_orientation * dvec3(view.lighting.sun_direction)),
+                             vec3(0, 1, 0)),
+                     0.0F),
             .sun_color = vec4(view.lighting.sun_color, sky.sun_glow),
             .resolution = resolution,
             .pixel_angle = resolution.y > 0.0F ? 2.0F * tan_half / resolution.y : 0.0F,
@@ -260,13 +271,13 @@ void SkyPass::record_stars(VkCommandBuffer cmd, VkExtent2D extent, const FrameVi
     const rhi::GraphicsPipeline& pipeline = stars_.pipeline();
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
     const vec2 resolution(static_cast<f32>(extent.width), static_cast<f32>(extent.height));
-    const StarConstants constants{.clip_from_world =
-                                      view.camera.projection(resolution.x / resolution.y) *
-                                      view.camera.view_rotation(),
-                                  .stars = star_buffer_.device_address(),
-                                  .resolution = resolution,
-                                  .brightness = view.sky.star_brightness,
-                                  .size = view.sky.star_size};
+    const Camera camera = sky_camera(view);
+    const StarConstants constants{
+        .clip_from_world = camera.projection(resolution.x / resolution.y) * camera.view_rotation(),
+        .stars = star_buffer_.device_address(),
+        .resolution = resolution,
+        .brightness = view.sky.star_brightness,
+        .size = view.sky.star_size};
     pipeline.push(cmd, &constants, sizeof(constants));
     vkCmdDraw(cmd, star_count_ * 6, 1, 0, 0);
 }

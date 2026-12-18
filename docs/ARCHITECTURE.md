@@ -53,7 +53,8 @@ plato-engine/
 │  ├─ geometry/   CPU meshes: primitives, asteroids, shapes as definitions, optimising,
 │  │              cooked .pmesh files
 │  ├─ cook/       asset import (glTF) and the cooker: source files into cooked files
-│  ├─ sim/        units, frames, integrators, N-body, orbital mechanics, time control
+│  ├─ sim/        reference frames (so far); integrators, N-body, orbital mechanics,
+│  │              time control to come
 │  ├─ physics/    Jolt bridge (rigid bodies, collision), gravity coupling
 │  ├─ voxel/      chunk storage, meshing, generation, voxel collision
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
@@ -83,6 +84,7 @@ ui ──► render ──► rhi ──► platform ──► core
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
 cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
+sim    ──► ecs, reflect, core   (frames are entities; ADR 0019)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
@@ -310,7 +312,7 @@ list is cleared. Trails are the one thing kept, by whoever moves (`render::Trail
 | Command buffer (deferred ops) | Structural ECS changes during iteration; undo/redo | 2 |
 | SoA body arrays (`x[], y[], z[], vx[]…`) | N-body hot loops, SIMD, GPU upload | 4 |
 | Timeline buffer (time-indexed samples) | Orbit prediction lines, replay, probes | 4 |
-| Reference-frame tree | Barycentric → body-inertial → body-fixed → ship-local | 4 |
+| Reference-frame tree (`sim::FrameTree`, frames as entities) | Barycentric → body-inertial → body-fixed → ship-local (ADR 0019) | 4 |
 | Chunk hash map (`ivec3 → Chunk`) + palette compression | Voxel bodies (`voxel::VoxelVolume`, ADR 0016) | 3 |
 | BVH | Render culling (Jolt has its own for collision) | 3–7 |
 | Octree (Barnes–Hut) | O(N log N) gravity | 6 |
@@ -335,8 +337,15 @@ Consequences:
   ADR 0005). Logarithmic depth or multi-frustum rendering comes later, for mm-to-AU scenes.
 - The view matrix carries rotation only; the sky background uses view directions only.
   Neither ever sees a position.
-- Interstellar distances need the **reference-frame tree**: positions are stored relative to the
-  nearest frame (a star system), never to one galactic origin.
+- Interstellar distances need the **reference-frame tree** (ADR 0019): positions are stored
+  relative to the nearest frame (a star system), never to one galactic origin. An entity with
+  a `plato.ReferenceFrame` starts a frame (`ecs::FrameOrigin`): its descendants' world
+  transforms are relative to it. Values move between frames through their nearest common
+  ancestor (`sim::FrameTree`), never through the root.
+- The **floating origin** is the camera's frame: the camera lives in a frame and moves into
+  whichever one it flies within, and everything is placed in that frame before it is drawn.
+  The sky is fixed to the root's axes (`FrameView::sky_orientation`), so on a turning planet
+  the ground is still and the sky turns.
 
 ---
 

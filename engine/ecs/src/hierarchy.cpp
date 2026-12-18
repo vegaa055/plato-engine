@@ -73,8 +73,12 @@ Result<void> set_parent(World& world, Entity child, Entity parent, Keep keep) {
     }
 
     if (keep_world) {
+        // Under a frame's origin, "world" is the frame itself. (Keep::World holds within
+        // one frame: moving between frames is sim::Frames' job.)
         const Transform parent_world =
-            parent != null_entity ? compute_world_transform(registry, parent) : Transform{};
+            parent != null_entity && !registry.all_of<FrameOrigin>(parent)
+                ? compute_world_transform(registry, parent)
+                : Transform{};
         registry.replace<Transform>(child, relative_to(parent_world, world_before));
     }
     return {};

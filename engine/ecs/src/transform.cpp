@@ -35,11 +35,24 @@ Transform interpolated_world_transform(const Registry& registry, Entity entity, 
     return previous != nullptr ? interpolate(previous->value, latest, alpha) : latest;
 }
 
+Entity frame_of(const Registry& registry, Entity entity) {
+    for (Entity ancestor = parent_of(registry, entity); ancestor != null_entity;
+         ancestor = parent_of(registry, ancestor)) {
+        if (registry.all_of<FrameOrigin>(ancestor)) {
+            return ancestor;
+        }
+    }
+    return null_entity;
+}
+
 Transform compute_world_transform(const Registry& registry, Entity entity) {
     const auto* local = registry.try_get<Transform>(entity);
     const Transform own = local != nullptr ? *local : Transform{};
     const Entity parent = parent_of(registry, entity);
-    return parent == null_entity ? own : compose(compute_world_transform(registry, parent), own);
+    if (parent == null_entity || registry.all_of<FrameOrigin>(parent)) {
+        return own; // the frame's origin is the identity for what is in it
+    }
+    return compose(compute_world_transform(registry, parent), own);
 }
 
 void update_world_transforms(World& world) {
@@ -63,8 +76,10 @@ void update_world_transforms(World& world) {
         if (auto* out = registry.try_get<WorldTransform>(root)) {
             out->value = root_world;
         }
+        // A frame's origin is the identity for its descendants.
+        const Transform root_inner = registry.all_of<FrameOrigin>(root) ? Transform{} : root_world;
         for (const Entity child : children(registry, root)) {
-            pending.emplace_back(child, root_world);
+            pending.emplace_back(child, root_inner);
         }
         while (!pending.empty()) {
             const auto [entity, parent_world] = pending.back();
@@ -75,8 +90,10 @@ void update_world_transforms(World& world) {
             if (auto* out = registry.try_get<WorldTransform>(entity)) {
                 out->value = entity_world;
             }
+            const Transform inner =
+                registry.all_of<FrameOrigin>(entity) ? Transform{} : entity_world;
             for (const Entity child : children(registry, entity)) {
-                pending.emplace_back(child, entity_world);
+                pending.emplace_back(child, inner);
             }
         }
     }
@@ -99,10 +116,11 @@ void settle_from(Registry& registry, Entity entity, const Transform& world) {
         previous->value = world;
     }
     const auto* node = registry.try_get<Hierarchy>(entity);
+    const Transform inner = registry.all_of<FrameOrigin>(entity) ? Transform{} : world;
     for (Entity child = node != nullptr ? node->first_child : null_entity; child != null_entity;
          child = registry.get<Hierarchy>(child).next_sibling) {
         const auto* local = registry.try_get<Transform>(child);
-        settle_from(registry, child, local != nullptr ? compose(world, *local) : world);
+        settle_from(registry, child, local != nullptr ? compose(inner, *local) : inner);
     }
 }
 

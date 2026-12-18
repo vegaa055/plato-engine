@@ -35,9 +35,12 @@ struct BodyFrame {
     }
 };
 
-BodyFrame frame_of(const ecs::Registry& registry, ecs::Entity entity, const VoxelBody& body,
-                   f64 alpha) {
-    return {.at = ecs::interpolated_world_transform(registry, entity, alpha),
+/// The body, interpolated, in the render frame: the frame the cursor's ray is in and
+/// instances are drawn in.
+BodyFrame frame_of(const ecs::World& world, ecs::Entity entity, const VoxelBody& body, f64 alpha) {
+    const ecs::Registry& registry = world.registry();
+    return {.at = world.resources().get<RenderFrame>().place(
+                registry, entity, ecs::interpolated_world_transform(registry, entity, alpha)),
             .voxel_size = body.volume.voxel_size()};
 }
 
@@ -112,7 +115,7 @@ void use_cursor(ecs::World& world, VoxelRendering& rendering, f64 alpha) {
         if (body.volume.chunk_count() == 0) {
             continue;
         }
-        const BodyFrame frame = frame_of(registry, entity, body, alpha);
+        const BodyFrame frame = frame_of(world, entity, body, alpha);
         const dvec3 direction = frame.direction_to_local(cursor.direction);
         const f64 voxels_per_metre = glm::length(direction);
         const auto hit = body.volume.raycast(frame.to_local(cursor.origin), direction,
@@ -222,7 +225,7 @@ void show_bodies(ecs::World& world, const VoxelRendering& rendering, f64 alpha) 
         if (meshes == rendering.bodies.end()) {
             continue;
         }
-        const BodyFrame frame = frame_of(registry, entity, body, alpha);
+        const BodyFrame frame = frame_of(world, entity, body, alpha);
         const render::MaterialHandle material = library.find_material(voxels.material);
         const f64 chunk_half = 0.5 * voxel::chunk_size;
         for (const auto& [chunk, shown] : meshes->second) {
@@ -246,7 +249,7 @@ void show_bodies(ecs::World& world, const VoxelRendering& rendering, f64 alpha) 
     if (view.enabled && rendering.hover) {
         const VoxelHover& hover = *rendering.hover;
         const auto& body = registry.get<VoxelBody>(hover.entity);
-        const BodyFrame frame = frame_of(registry, hover.entity, body, alpha);
+        const BodyFrame frame = frame_of(world, hover.entity, body, alpha);
         const dvec3 half = dvec3(0.5 * body.volume.voxel_size()) * frame.at.scale;
         draw.box(frame.to_world(dvec3(hover.voxel) + 0.5), half * 1.02, frame.at.rotation,
                  render::debug_colors::selection, render::DepthTest::Off);

@@ -200,7 +200,7 @@ void add_transform_systems(Schedule& schedule) {
     schedule.add(
         Phase::PostSim, "Update world transforms",
         [](World& world, const SystemContext&) { update_world_transforms(world); },
-        Access().read<Transform, Hierarchy>().write<WorldTransform>());
+        Access().read<Transform, Hierarchy, FrameOrigin>().write<WorldTransform>());
 }
 
 } // namespace plato::ecs

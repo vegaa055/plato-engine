@@ -169,6 +169,11 @@ void DebugDraw::grid(const dvec3& center, const dvec3& u, const dvec3& v, f64 ce
 }
 
 void DebugDraw::trail(const Trail& trail, const vec4& color, DepthTest depth) {
+    this->trail(trail, color, dquat(1.0, 0.0, 0.0, 0.0), dvec3(0.0), depth);
+}
+
+void DebugDraw::trail(const Trail& trail, const vec4& color, const dquat& rotation,
+                      const dvec3& offset, DepthTest depth) {
     const usize n = trail.size();
     if (n < 2) {
         return;
@@ -176,8 +181,12 @@ void DebugDraw::trail(const Trail& trail, const vec4& color, DepthTest depth) {
     const auto faded = [&](usize i) {
         return vec4(vec3(color), color.a * static_cast<f32>(i) / static_cast<f32>(n - 1));
     };
+    const auto placed = [&](usize i) { return offset + rotation * trail[i]; };
+    dvec3 from = placed(0);
     for (usize i = 0; i + 1 < n; ++i) {
-        line(trail[i], trail[i + 1], faded(i), faded(i + 1), depth);
+        const dvec3 to = placed(i + 1);
+        line(from, to, faded(i), faded(i + 1), depth);
+        from = to;
     }
 }
 

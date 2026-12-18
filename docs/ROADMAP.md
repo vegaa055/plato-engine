@@ -96,7 +96,7 @@ against a starfield.
 
 | # | Sub-phase | Deliverables |
 |---|---|---|
-| 4.1 | Units and frames | SI everywhere, reference-frame tree (barycentric → body-inertial → body-fixed rotating), **floating origin / camera-relative rendering** |
+| 4.1 ✅ | Units and frames | SI everywhere, reference-frame tree (barycentric → body-inertial → body-fixed rotating), **floating origin / camera-relative rendering**; frames as `plato.ReferenceFrame` entities, the camera drawn from its own frame and moving between frames as it flies (ADR 0019) |
 | 4.2 | Integrator library | Semi-implicit Euler, velocity Verlet/leapfrog, Yoshida 4th-order (symplectic), RK4, Dormand–Prince RK45 (adaptive). Selected through an `IntegratorDef` |
 | 4.3 | Direct N-body | O(N²) gravity with softening, SoA layout, SIMD + job-parallel. `GravitySource` / `GravityAffected` components |
 | 4.4 | Diagnostics | Probes for total energy, linear and angular momentum; ImPlot live graphs; CSV export |

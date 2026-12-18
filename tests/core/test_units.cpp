@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <numbers>
 
 using namespace plato::literals;
@@ -17,6 +18,19 @@ TEST_CASE("length literals convert to metres") {
     CHECK(42_m == 42.0);
     CHECK(3_km == 3000.0);
     CHECK(1.5_AU == 1.5 * 149'597'870'700.0);
+    CHECK(6.371_Mm == doctest::Approx(6'371'000.0));
+    CHECK(149.6_Gm == doctest::Approx(0.99999_AU).epsilon(1e-4));
+}
+
+TEST_CASE("the Earth's spin and the Moon's orbit") {
+    // A sidereal day is one turn at the Earth's rotation rate.
+    CHECK(constants::earth_rotation_rate * constants::sidereal_day ==
+          doctest::Approx(2.0 * std::numbers::pi).epsilon(1e-6));
+    // Kepler's third law with GM of the Earth and Moon gives the sidereal month (27.32 d).
+    const double a = constants::moon_semi_major_axis;
+    const double period =
+        2.0 * std::numbers::pi * std::sqrt(a * a * a / (constants::gm_earth + constants::gm_moon));
+    CHECK(period / constants::day == doctest::Approx(27.32).epsilon(0.002));
 }
 
 TEST_CASE("time literals convert to seconds") {

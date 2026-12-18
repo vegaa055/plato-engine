@@ -62,6 +62,9 @@
 //                                            never cook a stale or missing one
 //   --no-ui                                  no debug UI
 //   --inspector                              open the inspector (F2) at start, on the ship
+//   --camera-frame NAME                      start the camera in the reference frame
+//                                            named NAME (e.g. "far station"), near its
+//                                            origin
 //
 // Shader hot reload: while the sandbox runs, edit engine/render/shaders/*.slang and save;
 // the scene updates within a second. A compile error is logged and the previous
@@ -150,7 +153,8 @@ struct Options {
     bool hot_reload = true;
     bool cooked_only = false; ///< load cooked meshes as they are; never cook
     bool ui = true;
-    bool inspector = false; ///< open the inspector at start
+    bool inspector = false;   ///< open the inspector at start
+    std::string camera_frame; ///< start the camera in this frame (by name)
     std::string gpu;
     std::string world;      ///< a world file to start from, instead of sandbox.scene
     std::string save_world; ///< where to save the world at exit
@@ -202,6 +206,8 @@ Options parse_options(std::span<char*> args) {
             options.ui = false;
         } else if (arg == "--inspector") {
             options.inspector = true;
+        } else if (arg == "--camera-frame" && has_value) {
+            options.camera_frame = args[++i];
         } else if (arg == "--no-parallel") {
             options.parallel = false;
         } else if (arg == "--threads" && has_value) {
@@ -476,11 +482,18 @@ public:
     void render(const Frame& frame) override {
         // Interpolated between the last two ticks for smooth display at any frame rate.
         const ShipState ship = state();
-        const dvec3 shown =
+        const dvec3 shown = // in the ship's frame
             ecs::interpolated_world_transform(world_.registry(), ship_, frame.alpha).position;
         ship_shown_ = shown;
 
         if (renderer_ != nullptr) {
+            // Everything is drawn in the camera's frame (ADR 0019): the frames as they
+            // are shown this frame, and the camera moved into whichever it has reached.
+            RenderFrame& render_frame = world_.resources().get<RenderFrame>();
+            render_frame.frames = sim::Frames::build(world_.registry(), frame.alpha);
+            update_camera_frame(render_frame.frames);
+            render_frame.frame = camera_frame_;
+
             const ecs::SystemContext frame_context = context(frame);
             schedule_.run(ecs::Phase::Extract, world_, frame_context);
             outline_selection(frame.alpha);
@@ -500,6 +513,13 @@ public:
             request.renderer = renderer_;
             request.camera = view_camera;
             request.overlay = overlay;
+            // The sky and the sun are fixed to the world's axes; a turned or turning
+            // camera frame (a planet's surface) sees them turn.
+            const sim::FrameTree& tree = render_frame.frames.tree();
+            request.sky_orientation = tree.orientation(
+                dquat(1.0, 0.0, 0.0, 0.0), render_frame.frames.id(camera_frame_), sim::root_frame);
+            request.lighting.sun_direction = vec3(glm::conjugate(request.sky_orientation) *
+                                                  dvec3(request.lighting.sun_direction));
             // The Environment system set the sky this frame; tint it by the ship's speed.
             request.sky.background_color = space_color(request.sky.background_color, ship.velocity);
             schedule_.run(ecs::Phase::Render, world_, frame_context);
@@ -527,9 +547,10 @@ public:
         const dvec3 eye = follow_ ? camera_.position + shown : camera_.position;
         window_->set_title(std::format(
             "Plato sandbox | t {:.2f} s{} | ship ({:+.1f}, {:+.1f}) m, ({:+.1f}, {:+.1f}) m/s "
-            "| camera ({:+.0f}, {:+.0f}, {:+.0f}) {:.0f} m/s{} | {:.0f} fps",
+            "| camera ({:+.0f}, {:+.0f}, {:+.0f}) in {} {:.0f} m/s{} | {:.0f} fps",
             clock.sim_time(), status, shown.x, shown.y, ship.velocity.x, ship.velocity.y, eye.x,
-            eye.y, eye.z, controller_.speed, follow_ ? " following" : "", stats.frames_per_second));
+            eye.y, eye.z, camera_frame_name(), controller_.speed, follow_ ? " following" : "",
+            stats.frames_per_second));
     }
 
     /// The ship at the latest tick.
@@ -573,6 +594,10 @@ public:
     [[nodiscard]] const VoxelRendering& voxels() const {
         return world_.resources().get<VoxelRendering>();
     }
+
+    /// Puts the camera in the frame named `name`, near its origin, looking at it.
+    /// False if there is no such frame.
+    bool start_camera_in(std::string_view name) { return find_and_jump_to(name); }
 
     void open_inspector() {
         show_inspector_ = true;
@@ -756,6 +781,7 @@ private:
         if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
             const dvec3 eye = follow_ ? camera_.position + ship : camera_.position;
             ImGui::Text("position (%.1f, %.1f, %.1f) m", eye.x, eye.y, eye.z);
+            camera_frame_ui();
             ImGui::Text("yaw %.1f, pitch %.1f deg", glm::degrees(controller_.yaw()),
                         glm::degrees(controller_.pitch()));
             constexpr f64 min_speed = 0.5;
@@ -811,8 +837,9 @@ private:
             !world_.resources().get<DebugView>().enabled) {
             return;
         }
-        const ecs::Transform at =
-            ecs::interpolated_world_transform(world_.registry(), selected, alpha);
+        const ecs::Transform at = world_.resources().get<RenderFrame>().place(
+            world_.registry(), selected,
+            ecs::interpolated_world_transform(world_.registry(), selected, alpha));
         f64 radius = 1.0;
         if (const auto* model = world_.registry().try_get<Model>(selected)) {
             const RenderLibrary& library = world_.resources().get<RenderLibrary>();
@@ -833,9 +860,133 @@ private:
             return;
         }
         follow_ = follow;
-        // Keep the view where it is: switch between world and ship-relative positions.
-        camera_.position += follow_ ? -ship_shown_ : ship_shown_;
+        // Keep the view where it is: switch between frame and ship-relative positions.
+        // Following, the camera is in the ship's frame.
+        if (follow_) {
+            const ecs::Entity ship_frame = ecs::frame_of(world_.registry(), ship_);
+            move_camera_to_frame(world_.resources().get<RenderFrame>().frames, ship_frame);
+            camera_.position -= ship_shown_;
+        } else {
+            camera_.position += ship_shown_;
+        }
         PLATO_LOG_INFO("Camera {} the ship", follow_ ? "follows" : "stops following");
+    }
+
+    /// The camera's frame, by name ("world" for the root).
+    [[nodiscard]] std::string camera_frame_name() const {
+        return world_.resources().get<RenderFrame>().frames.name(camera_frame_);
+    }
+
+    /// Re-expresses the camera (not following the ship) in `frame`: it stays where it
+    /// is, looking where it looks.
+    void move_camera_to_frame(const sim::Frames& frames, ecs::Entity frame) {
+        if (frame == camera_frame_) {
+            return;
+        }
+        camera_.position = frames.point(camera_.position, camera_frame_, frame);
+        camera_.orientation = frames.tree().orientation(camera_.orientation,
+                                                        frames.id(camera_frame_), frames.id(frame));
+        camera_frame_ = frame;
+        controller_.attach(camera_);
+    }
+
+    /// Keeps the camera's frame valid, and moves the camera into whichever frame it has
+    /// flown into or out of (by their extents), unless it follows the ship.
+    void update_camera_frame(const sim::Frames& frames) {
+        const ecs::Registry& registry = world_.registry();
+        if (camera_frame_ != ecs::null_entity &&
+            (!registry.valid(camera_frame_) ||
+             !registry.all_of<sim::ReferenceFrame>(camera_frame_))) {
+            camera_frame_ =
+                ecs::null_entity; // the frame went (a reload): start again from the world
+        }
+        if (follow_ || !auto_frames_) {
+            return;
+        }
+        const sim::Frames::Located at = frames.locate(camera_.position, camera_frame_);
+        if (at.frame != camera_frame_) {
+            const std::string from = frames.name(camera_frame_);
+            move_camera_to_frame(frames, at.frame);
+            PLATO_LOG_INFO("Camera moved from frame '{}' into '{}' ({})", from,
+                           frames.name(camera_frame_),
+                           sim::to_string(frames.tree().kind(frames.id(camera_frame_))));
+        }
+    }
+
+    bool find_and_jump_to(std::string_view name) {
+        const sim::Frames frames = sim::Frames::build(world_.registry());
+        for (const ecs::Entity frame : frames.entities()) {
+            if (frames.name(frame) == name) {
+                jump_camera_to(frames, frame);
+                return true;
+            }
+        }
+        return name == "world" && (jump_camera_to(frames, ecs::null_entity), true);
+    }
+
+    void jump_camera_to(const sim::Frames& frames, ecs::Entity frame) {
+        set_follow(false);
+        camera_frame_ = frame;
+        // Far enough back to see what the frame holds (its models, and the frame's own),
+        // and still inside its extent.
+        const ecs::Registry& registry = world_.registry();
+        const auto* library = world_.resources().find<RenderLibrary>();
+        f64 radius = 0.0;
+        for (auto [entity, model] : registry.view<Model>().each()) {
+            const bool own = entity == frame;
+            if (!own && ecs::frame_of(registry, entity) != frame) {
+                continue;
+            }
+            const ecs::Transform at = ecs::compute_world_transform(registry, entity);
+            f64 size = 1.0;
+            if (library != nullptr) {
+                if (const auto mesh = library->meshes.find(model.mesh);
+                    mesh != library->meshes.end()) {
+                    size = static_cast<f64>(mesh->second.radius);
+                }
+            }
+            const dvec3 scale = glm::abs(at.scale);
+            radius = std::max(radius, (own ? 0.0 : glm::length(at.position)) +
+                                          size * std::max({scale.x, scale.y, scale.z}));
+        }
+        const f64 extent = frames.tree().extent(frames.id(frame));
+        f64 distance = radius > 0.0 ? radius * 2.5 : 40.0;
+        if (extent > 0.0) {
+            distance = std::min(distance, extent * 0.9);
+        }
+        camera_.position = glm::normalize(dvec3(0.0, 0.35, 1.0)) * distance;
+        controller_.look_at(camera_, dvec3(0.0));
+        PLATO_LOG_INFO("Camera jumped to frame '{}'", frames.name(frame));
+    }
+
+    void camera_frame_ui() {
+        const sim::Frames& frames = world_.resources().get<RenderFrame>().frames;
+        const sim::FrameTree& tree = frames.tree();
+        const sim::FrameId id = frames.id(camera_frame_);
+        ImGui::Text("frame: %s (%s, %u deep)", tree.name(id).c_str(), sim::to_string(tree.kind(id)),
+                    tree.depth(id));
+        if (frames.entities().empty()) {
+            return;
+        }
+        if (ImGui::BeginCombo("jump to", tree.name(id).c_str())) {
+            if (ImGui::Selectable("world", camera_frame_ == ecs::null_entity)) {
+                jump_camera_to(frames, ecs::null_entity);
+            }
+            for (const ecs::Entity frame : frames.entities()) {
+                const sim::FrameId each = frames.id(frame);
+                const std::string label =
+                    std::format("{}{} ({})", std::string(2 * (tree.depth(each) - 1), ' '),
+                                tree.name(each), sim::to_string(tree.kind(each)));
+                if (ImGui::Selectable(label.c_str(), frame == camera_frame_)) {
+                    jump_camera_to(frames, frame);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::Checkbox("change frames by distance", &auto_frames_);
+        ImGui::SetItemTooltip("Fly into a frame's extent and the camera moves into it; out past "
+                              "%.1fx and it moves back out",
+                              sim::FrameTree::leave_factor);
     }
 
     /// Fly the camera this frame (real time). Returns whether the mouse is flying it,
@@ -850,8 +1001,12 @@ private:
             // From the camera toward a random point near the first body's centre: carve
             // every 12th frame, build 6 frames later.
             for (auto [entity, voxels] : world_.registry().view<Voxels>().each()) {
+                const RenderFrame& render_frame = world_.resources().get<RenderFrame>();
                 const dvec3 target =
-                    ecs::compute_world_transform(world_.registry(), entity).position +
+                    render_frame
+                        .place(world_.registry(), entity,
+                               ecs::compute_world_transform(world_.registry(), entity))
+                        .position +
                     voxel_stress_random_.unit_vector() * voxel_stress_random_.uniform(0.0, 4.0);
                 cursor.active = true;
                 cursor.origin = camera_.position + (follow_ ? ship_shown_ : dvec3(0.0));
@@ -964,6 +1119,8 @@ private:
     render::FreeFlyController controller_;
     bool follow_ = false;
     dvec3 ship_shown_{0.0};
+    ecs::Entity camera_frame_ = ecs::null_entity; ///< the camera's frame; null: the world's
+    bool auto_frames_ = true;                     ///< move the camera between frames as it flies
     f64 title_timer_ = 0.0;
 };
 
@@ -1141,6 +1298,10 @@ int main(int argc, char** argv) {
                    options.parallel ? &jobs : nullptr);
     if (options.inspector && debug_ui) {
         app.open_inspector();
+    }
+    if (!options.camera_frame.empty() && !app.start_camera_in(options.camera_frame)) {
+        PLATO_LOG_WARN("No reference frame named '{}': the camera starts in the world's",
+                       options.camera_frame);
     }
     app.set_voxel_stress(options.voxel_stress);
     if (!options.screenshot.empty()) {

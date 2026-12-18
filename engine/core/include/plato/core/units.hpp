@@ -27,6 +27,13 @@ inline constexpr double gravitational_constant = 6.67430e-11; // m^3 kg^-1 s^-2 
 // so the simulation works in GM wherever it can.
 inline constexpr double gm_sun = 1.32712440018e20; // m^3/s^2
 inline constexpr double gm_earth = 3.986004418e14; // m^3/s^2
+inline constexpr double gm_moon = 4.9028000661e12; // m^3/s^2 (JPL DE430)
+
+// The Earth and the Moon
+inline constexpr double earth_equatorial_radius = 6'378'137.0; // m (WGS 84)
+inline constexpr double earth_rotation_rate = 7.292115e-5;     // rad/s (IERS)
+inline constexpr double sidereal_day = 86'164.0905;            // s
+inline constexpr double moon_semi_major_axis = 384'399'000.0;  // m
 
 } // namespace plato::constants
 
@@ -40,6 +47,10 @@ consteval double operator""_m(long double v) { return static_cast<double>(v); }
 consteval double operator""_m(unsigned long long v) { return static_cast<double>(v); }
 consteval double operator""_km(long double v) { return static_cast<double>(v) * 1e3; }
 consteval double operator""_km(unsigned long long v) { return static_cast<double>(v) * 1e3; }
+consteval double operator""_Mm(long double v) { return static_cast<double>(v) * 1e6; }
+consteval double operator""_Mm(unsigned long long v) { return static_cast<double>(v) * 1e6; }
+consteval double operator""_Gm(long double v) { return static_cast<double>(v) * 1e9; }
+consteval double operator""_Gm(unsigned long long v) { return static_cast<double>(v) * 1e9; }
 consteval double operator""_AU(long double v) { return static_cast<double>(v) * constants::astronomical_unit; }
 consteval double operator""_AU(unsigned long long v) { return static_cast<double>(v) * constants::astronomical_unit; }
 consteval double operator""_ly(long double v) { return static_cast<double>(v) * constants::light_year; }

@@ -103,6 +103,12 @@ struct FrameView {
     Lighting lighting{};
     /// Deep space, the nebula, the stars and the sun's disc.
     Sky sky{};
+    /// The view's axes (the camera's, the meshes', the lighting's) in the sky's: the
+    /// inertial axes the sky is fixed to. Identity unless the view is in a frame that
+    /// is turned or turning, such as a planet's surface: there the sky turns
+    /// overhead (sim::Frames gives it). The sun's direction in `lighting` is in the
+    /// view's axes; its disc is drawn where that puts it in the sky.
+    dquat sky_orientation{1.0, 0.0, 0.0, 0.0};
     /// Lines, arrows and trails to draw over the scene. Null: none.
     const DebugDraw* debug = nullptr;
     /// Drawn over the scene, last. Null: none.

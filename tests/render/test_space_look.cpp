@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <vector>
 
 #include "mesh_pass.hpp"       // engine/render/src: internal to plato::render
@@ -325,4 +326,21 @@ TEST_CASE("environments are data: plato.Environment reads from JSON and is check
     bad = {};
     bad.sky.galactic_pole = vec3(0.0F);
     CHECK_FALSE(bad.validate());
+}
+
+TEST_CASE("a turned view frame turns the sky, the stars and the sun's disc with it") {
+    FrameView view;
+    view.camera.orientation = dquat(1.0, 0.0, 0.0, 0.0);   // looking down -z of its frame
+    view.lighting.sun_direction = vec3(0.0F, 0.0F, -1.0F); // ahead, in the view's axes
+    const BackgroundConstants still = make_background_constants(view, vec2(1280.0F, 720.0F));
+    CHECK(glm::length(vec3(still.camera_forward) - vec3(0, 0, -1)) < 1e-6F);
+
+    // The view's frame turned a quarter about +y in the sky's axes: the camera looks
+    // down the sky's -x, and the sun (still ahead in the view) is there in the sky.
+    view.sky_orientation = glm::angleAxis(std::numbers::pi / 2.0, dvec3(0.0, 1.0, 0.0));
+    const BackgroundConstants turned = make_background_constants(view, vec2(1280.0F, 720.0F));
+    CHECK(glm::length(vec3(turned.camera_forward) - vec3(-1, 0, 0)) < 1e-6F);
+    CHECK(glm::length(vec3(turned.sun_direction) - vec3(-1, 0, 0)) < 1e-6F);
+    CHECK(glm::dot(vec3(turned.camera_forward), vec3(turned.sun_direction)) ==
+          doctest::Approx(1.0F)); // still straight ahead
 }
