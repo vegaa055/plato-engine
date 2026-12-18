@@ -151,6 +151,27 @@ FetchContent_Declare(enkiTS
 )
 FetchContent_MakeAvailable(enkiTS)
 
+# --- FastNoise2: SIMD noise for voxel generation ----------------------------
+# Compiled for SSE2, SSE4.1, AVX2 and AVX-512; the best the CPU has is picked at run
+# time. Results can differ in the last bits between those levels (and between
+# optimisation levels: fused multiply-adds), so generated data that must match across
+# machines is saved, not generated again. Only plato::voxel links it. FastNoise2 brings
+# FastSIMD with CPM at configure time. See ADR 0016.
+set(FASTNOISE2_NOISETOOL OFF CACHE BOOL "" FORCE)
+set(FASTNOISE2_TESTS     OFF CACHE BOOL "" FORCE)
+set(FASTNOISE2_UTILITY   OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(FastNoise2
+    GIT_REPOSITORY https://github.com/Auburn/FastNoise2.git
+    GIT_TAG        v1.1.1
+    GIT_SHALLOW    TRUE
+    SYSTEM
+    FIND_PACKAGE_ARGS CONFIG
+)
+FetchContent_MakeAvailable(FastNoise2)
+if(NOT TARGET FastNoise2::FastNoise)
+    add_library(FastNoise2::FastNoise ALIAS FastNoise)
+endif()
+
 # --- Dear ImGui: debug UI and tools -----------------------------------------
 # The docking branch. ImGui ships no CMake build, so the target is defined here,
 # with the SDL3 and Vulkan backends compiled in. Always built from source: the

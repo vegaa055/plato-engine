@@ -83,6 +83,15 @@ target_link_libraries(plato_geometry_tests PRIVATE plato::geometry doctest::doct
 plato_set_compile_options(plato_geometry_tests)
 add_test(NAME plato_geometry_tests COMMAND plato_geometry_tests)
 
+# --- plato::voxel: chunks, volumes, greedy meshing, generation ---------------------
+add_executable(plato_voxel_tests
+    main.cpp
+    voxel/test_voxel.cpp
+)
+target_link_libraries(plato_voxel_tests PRIVATE plato::voxel doctest::doctest)
+plato_set_compile_options(plato_voxel_tests)
+add_test(NAME plato_voxel_tests COMMAND plato_voxel_tests)
+
 # --- plato::render ------------------------------------------------------------
 add_executable(plato_render_tests
     main.cpp

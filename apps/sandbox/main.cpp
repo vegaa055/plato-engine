@@ -23,7 +23,9 @@
 // Camera: hold the right mouse button to fly (mouse looks, WASD moves, Q/E down/up,
 // Shift faster, wheel changes speed); gamepad right stick looks. F follows the ship.
 // Otherwise WASD / left stick thrust the ship. F5 saves the world (a snapshot, to
-// saves/quicksave.world.json beside the executable); F9 loads that save.
+// saves/quicksave.world.json beside the executable); F9 loads that save. Left click
+// carves the voxel asteroid under the mouse (the screen's centre while flying); middle
+// click or G builds on it.
 //
 //   sandbox                        windowed
 //   sandbox --headless             no window: 10 simulated seconds of full thrust,
@@ -47,6 +49,9 @@
 //   --resize-stress                          resize, minimize and restore the window
 //                                            and toggle vsync on a schedule, to test
 //                                            swapchain rebuilds (use with --frames N)
+//   --voxel-stress                           carve and build on the voxel asteroid
+//                                            every few frames, aiming from the camera,
+//                                            to test edits, meshing and uploads
 //   --no-hot-reload                          don't watch shader sources or assets
 //   --no-ui                                  no debug UI
 //   --inspector                              open the inspector (F2) at start, on the ship
@@ -70,6 +75,7 @@
 #include <plato/core/jobs.hpp>
 #include <plato/core/log.hpp>
 #include <plato/core/math.hpp>
+#include <plato/core/random.hpp>
 #include <plato/core/units.hpp>
 #include <plato/core/version.hpp>
 #include <plato/ecs/schedule.hpp>
@@ -102,6 +108,7 @@
 #include <vector>
 
 #include "scene.hpp"
+#include "voxels.hpp"
 #include <imgui.h>
 
 namespace {
@@ -128,6 +135,7 @@ struct Options {
     bool vsync = true;
     u32 frames_in_flight = 2;
     bool resize_stress = false;
+    bool voxel_stress = false;
     bool hot_reload = true;
     bool ui = true;
     bool inspector = false; ///< open the inspector at start
@@ -170,6 +178,8 @@ Options parse_options(std::span<char*> args) {
             options.save_world = args[++i];
         } else if (arg == "--resize-stress") {
             options.resize_stress = true;
+        } else if (arg == "--voxel-stress") {
+            options.voxel_stress = true;
         } else if (arg == "--no-hot-reload") {
             options.hot_reload = false;
         } else if (arg == "--no-ui") {
@@ -217,6 +227,8 @@ constexpr ActionId vsync_action = "render.vsync"_action;
 constexpr ActionId stats_action = "ui.stats"_action;
 constexpr ActionId inspector_action = "ui.inspector"_action;
 constexpr ActionId debug_draw_action = "ui.debug_draw"_action;
+constexpr ActionId voxel_carve_action = "voxel.carve"_action;
+constexpr ActionId voxel_build_action = "voxel.build"_action;
 constexpr ActionId save_action = "world.save"_action;
 constexpr ActionId load_action = "world.load"_action;
 constexpr ActionId fly_action = "camera.fly"_action;
@@ -243,6 +255,9 @@ ActionMap make_actions() {
     actions.bind("render.vsync", KeyBinding{.key = Key::V});
     actions.bind("ui.stats", KeyBinding{.key = Key::F1});
     actions.bind("ui.debug_draw", KeyBinding{.key = Key::F3});
+    actions.bind("voxel.carve", MouseButtonBinding{.button = MouseButton::Left});
+    actions.bind("voxel.build", MouseButtonBinding{.button = MouseButton::Middle});
+    actions.bind("voxel.build", KeyBinding{.key = Key::G});
     actions.bind("ui.inspector", KeyBinding{.key = Key::F2});
     actions.bind("world.save", KeyBinding{.key = Key::F5});
     actions.bind("world.load", KeyBinding{.key = Key::F9});
@@ -366,6 +381,7 @@ public:
         // Input the debug UI is using is not the game's. While the mouse flies the
         // camera, the UI ignores it instead.
         InputState input = frame.input;
+        bool ui_has_mouse = false;
         if (ui_ != nullptr) {
             const bool flying = window_ != nullptr && window_->relative_mouse_mode();
             ui_->set_mouse_enabled(!flying);
@@ -374,6 +390,7 @@ public:
             }
             if (!flying && ui_->wants_mouse()) {
                 input.hide_mouse();
+                ui_has_mouse = true;
             }
         }
         actions().update(input);
@@ -420,6 +437,7 @@ public:
         }
 
         world_.resources().get<InputFocus>().camera_flying = update_camera(frame.real_dt);
+        update_voxel_cursor(input, ui_has_mouse, frame.index);
         schedule_.run(ecs::Phase::Input, world_, context(frame));
     }
 
@@ -517,6 +535,12 @@ public:
     }
     [[nodiscard]] bool render_failed() const noexcept { return render_failed_; }
     /// Opens the inspector on the ship.
+    /// Carve and build on the first voxel body every few frames (--voxel-stress).
+    void set_voxel_stress(bool on) noexcept { voxel_stress_ = on; }
+    [[nodiscard]] const VoxelRendering& voxels() const {
+        return world_.resources().get<VoxelRendering>();
+    }
+
     void open_inspector() {
         show_inspector_ = true;
         inspector_.select(ship_);
@@ -690,9 +714,12 @@ private:
             ImGui::Checkbox("bounds", &view.bounds);
             ImGui::SameLine();
             ImGui::Checkbox("axes", &view.axes);
+            ImGui::SameLine();
+            ImGui::Checkbox("voxel chunks", &view.chunks);
             ImGui::EndDisabled();
             ImGui::Text("%u lines last frame", stats.debug_lines);
         }
+        voxel_stats_ui(world_);
         ImGui::Checkbox("ImGui demo window", &show_demo_);
         ImGui::End();
     }
@@ -734,6 +761,50 @@ private:
 
     /// Fly the camera this frame (real time). Returns whether the mouse is flying it,
     /// in which case the movement keys belong to the camera.
+    /// The ray under the mouse (through the screen's centre while flying), for the voxel
+    /// tool, and whether to carve or build there this frame.
+    void update_voxel_cursor(const InputState& input, bool ui_has_mouse, u64 frame) {
+        VoxelCursor& cursor = world_.resources().get<VoxelCursor>();
+        cursor.carve = actions().pressed(voxel_carve_action);
+        cursor.build = actions().pressed(voxel_build_action);
+        if (voxel_stress_) {
+            // From the camera toward a random point near the first body's centre: carve
+            // every 12th frame, build 6 frames later.
+            for (auto [entity, voxels] : world_.registry().view<Voxels>().each()) {
+                const dvec3 target =
+                    ecs::compute_world_transform(world_.registry(), entity).position +
+                    voxel_stress_random_.unit_vector() * voxel_stress_random_.uniform(0.0, 4.0);
+                cursor.active = true;
+                cursor.origin = camera_.position + (follow_ ? ship_shown_ : dvec3(0.0));
+                cursor.direction = glm::normalize(target - cursor.origin);
+                cursor.carve = frame % 12 == 0;
+                cursor.build = frame % 12 == 6;
+                return;
+            }
+        }
+        const ivec2 size = window_ != nullptr ? window_->size() : ivec2(0);
+        cursor.active = window_ != nullptr && !ui_has_mouse && size.x > 0 && size.y > 0;
+        if (!cursor.active) {
+            return;
+        }
+        render::Camera view = camera_;
+        if (follow_) {
+            view.position += ship_shown_; // as drawn last frame
+        }
+        dvec2 ndc(0.0); // screen centre
+        if (!window_->relative_mouse_mode()) {
+            const vec2 mouse = input.mouse_position();
+            ndc = dvec2(2.0 * static_cast<f64>(mouse.x) / size.x - 1.0,
+                        1.0 - 2.0 * static_cast<f64>(mouse.y) / size.y);
+        }
+        const f64 tan_half = std::tan(view.vertical_fov * 0.5);
+        const f64 aspect = static_cast<f64>(size.x) / size.y;
+        cursor.origin = view.position;
+        cursor.direction =
+            glm::normalize(view.forward() + view.right() * (ndc.x * tan_half * aspect) +
+                           view.up() * (ndc.y * tan_half));
+    }
+
     bool update_camera(f64 real_dt) {
         if (actions().pressed(follow_action)) {
             set_follow(!follow_);
@@ -797,6 +868,8 @@ private:
     bool render_failed_ = false;
     bool scripted_;
     std::optional<ResizeStress> stress_;
+    bool voxel_stress_ = false;
+    Pcg32 voxel_stress_random_{2026, 3};
     ecs::World world_;
     ecs::Schedule schedule_;
     ecs::Entity ship_;
@@ -982,6 +1055,7 @@ int main(int argc, char** argv) {
     if (options.inspector && debug_ui) {
         app.open_inspector();
     }
+    app.set_voxel_stress(options.voxel_stress);
 
     const RunSummary summary = loop.run(app);
     PLATO_LOG_INFO("Ran {} frames and {} ticks: {:.2f} simulated s in {:.3f} real s",
@@ -1011,6 +1085,11 @@ int main(int argc, char** argv) {
         PLATO_LOG_INFO("Materials: {}, {} pipelines, {} pipeline binds in the last frame",
                        stats.materials, stats.material_pipelines, stats.pipeline_binds);
         PLATO_LOG_INFO("Debug lines: {} in the last frame", stats.debug_lines);
+        const VoxelRendering& voxels = app.voxels();
+        PLATO_LOG_INFO(
+            "Voxels: {} edits, {} chunk meshes made ({:.2f} ms each on average)", voxels.edits,
+            voxels.meshes_made,
+            voxels.meshes_made > 0 ? voxels.mesh_ms / static_cast<f64>(voxels.meshes_made) : 0.0);
         if (app.stress()) {
             app.stress()->report();
         }

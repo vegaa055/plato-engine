@@ -63,6 +63,13 @@
       }
     },
     {
+      "name": "carvable asteroid",
+      "components": {
+        "plato.Transform": { "position": [-18, 2, -16] },
+        "sandbox.Voxels": { "body": "sandbox.voxels.asteroid", "material": "sandbox.materials.rock" }
+      }
+    },
+    {
       "name": "big rock",
       "components": {
         "plato.Transform": { "position": [24, -3, -26], "rotation": [0.921061, 0.158979, 0.317958, 0.158979] },

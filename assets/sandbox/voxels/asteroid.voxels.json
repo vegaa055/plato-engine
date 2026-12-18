@@ -1,0 +1,21 @@
+{
+  "$type": "plato.VoxelBody@1",
+  "$id": "sandbox.voxels.asteroid",
+  "voxel_size": 0.25,
+  "radius": 8,
+  "seed": 7,
+  "frequency": 0.18,
+  "octaves": 4,
+  "roughness": 0.3,
+  "crust_depth": 0.6,
+  "types": [
+    { "name": "regolith", "color": [0.52, 0.47, 0.42] },
+    { "name": "rock", "color": [0.3, 0.29, 0.3] },
+    { "name": "ice", "color": [0.55, 0.78, 0.95] }
+  ],
+  "surface": "regolith",
+  "interior": "rock",
+  "vein": "ice",
+  "vein_frequency": 0.35,
+  "vein_width": 0.07
+}

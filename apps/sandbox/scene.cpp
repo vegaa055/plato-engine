@@ -11,6 +11,8 @@
 #include <cmath>
 #include <utility>
 
+#include "voxels.hpp"
+
 namespace sandbox {
 
 namespace {
@@ -447,14 +449,17 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto added = types.add_migration<ShipDef>(1, ship_def_v1_to_v2); !added) {
         return added;
     }
-    return types.add_migration<Model>(1, model_v1_to_v2);
+    if (auto added = types.add_migration<Model>(1, model_v1_to_v2); !added) {
+        return added;
+    }
+    return register_voxel_types(types);
 }
 
 Result<> add_components(ecs::ComponentTypes& components) {
     for (auto added :
          {components.add<ecs::Transform>(), components.add<Velocity>(), components.add<Spin>(),
           components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
-          components.add<Traced>()}) {
+          components.add<Traced>(), add_voxel_components(components)}) {
         if (!added) {
             return added;
         }
@@ -494,6 +499,7 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
     world.resources().emplace<DrawRequest>();
     world.resources().emplace<DebugView>();
     world.resources().emplace<render::DebugDraw>();
+    init_voxels(world);
 }
 
 Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
@@ -607,6 +613,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
                                ecs::WorldTransform, ecs::PreviousWorldTransform>());
         // The renderer is not thread-safe: these two run alone (no Access).
         schedule.add(Phase::Extract, "Collect meshes", collect_meshes);
+        add_voxel_systems(schedule); // after Collect meshes: it adds to the RenderList
         schedule.add(Phase::Render, "Draw", draw);
     }
 }

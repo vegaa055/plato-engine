@@ -12,6 +12,7 @@
     "vulkan-memory-allocator",
     "doctest",
     "entt",
-    "glaze"
+    "glaze",
+    "fastnoise2"
   ]
 }

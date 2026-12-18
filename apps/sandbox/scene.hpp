@@ -35,7 +35,7 @@
 //   Sim      [Store previous transforms, Ship tuning] [Ship commands]
 //            [Exhaust, Ship thrust] [Integrate velocity] [Spin, Expire]
 //   PostSim  Update world transforms, Record traces
-//   Extract  Collect meshes, Debug shapes
+//   Extract  Collect meshes, Voxel bodies (voxels.hpp), Debug shapes
 //   Render   Draw
 //
 // Systems talk only through components, world resources and events: ShipControls and
@@ -89,7 +89,8 @@ struct ShipDef {
 
 /// Registers the sandbox's definitions and saved components: sandbox.ShipDef,
 /// sandbox.Velocity, sandbox.Spin, sandbox.Model, sandbox.ShipTuning, sandbox.Lifetime,
-/// sandbox.Traced. Register plato.Shape and plato.Material too, for the render library.
+/// sandbox.Traced and sandbox.Voxels (with plato.VoxelBody). Register plato.Shape and
+/// plato.Material too, for the render library.
 Result<> register_types(reflect::TypeRegistry& types);
 /// The components a world file may hold and a save writes: plato.Transform and the
 /// sandbox's. Register the types first.
@@ -227,6 +228,7 @@ struct DebugView {
     bool trails = true;
     bool bounds = false; ///< a bounding sphere around every model
     bool axes = false;   ///< every model's local axes
+    bool chunks = false; ///< the bounds of every voxel chunk with a mesh
 };
 
 /// Filled by the app each frame before the Render phase.

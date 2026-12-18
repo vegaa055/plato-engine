@@ -74,6 +74,8 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 | F1 | Show or hide the stats panel |
 | F2 | Show or hide the inspector: edit any entity's components or any loaded definition |
 | F3 | Debug drawing on or off (what it shows: the stats panel) |
+| Left click | Carve the voxel asteroid where the mouse points (the screen's centre while flying) |
+| Middle click, G | Build on the voxel asteroid, with the type under the mouse |
 | P, `.`, `[` `]` | Pause, single step, time scale |
 | V, Esc | Toggle vsync, quit |
 
@@ -109,6 +111,9 @@ engine/ecs/       entities and components (EnTT): transforms with parent-child h
                   world files and prefabs (spawn, save, load)
 engine/geometry/  meshes as CPU data: box, UV sphere, icosphere, cylinder, noise-displaced
                   asteroids, flat or smooth shading; plato.Shape definitions generate them
+engine/voxel/     voxel bodies: palette-compressed 32^3 chunks in a hash map, edits and ray
+                  casts, greedy meshing on worker threads, FastNoise2 generation from
+                  plato.VoxelBody definitions
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
                   GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
                   pipelines whose layouts come from reflection, buffers and images (VMA),
@@ -125,7 +130,8 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `sandbox`, `sandbox --headless [--realtime]`,
                `--ticks N` / `--frames N` stop after N ticks / frames,
                `--gpu N|NAME|integrated`, `--[no-]validation`, `--no-sync-validation`,
-               `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--no-hot-reload`,
+               `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--voxel-stress`,
+               `--no-hot-reload`,
                `--no-ui`, `--world FILE` (start from a save), `--save-world FILE`,
                `--no-parallel` (every system on the main thread), `--threads N`,
                `--inspector` (open the inspector on the ship);
@@ -134,8 +140,9 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
                watch this folder itself. sandbox/scene.world.json is the sandbox's scene
                (with prefabs in sandbox/prefabs/), sandbox/ship.def.json the ship's mass,
                thrust and boost, sandbox/meshes/*.shape.json its meshes (asteroids and
-               all), sandbox/materials/*.material.json their materials; edit any of
-               them while the sandbox runs
+               all), sandbox/materials/*.material.json their materials,
+               sandbox/voxels/*.voxels.json the voxel asteroid; edit any of them while
+               the sandbox runs
 tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions
 ```

@@ -77,7 +77,7 @@ ui ──► render ──► rhi ──► platform ──► core
  │       └──(reads snapshots only)──► sim
  └──► ecs (world and schedule panels)
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
-voxel  ──► ecs, assets      (voxel/render glue lives in render/)
+voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
@@ -290,7 +290,7 @@ list is cleared. Trails are the one thing kept, by whoever moves (`render::Trail
 | SoA body arrays (`x[], y[], z[], vx[]…`) | N-body hot loops, SIMD, GPU upload | 4 |
 | Timeline buffer (time-indexed samples) | Orbit prediction lines, replay, probes | 4 |
 | Reference-frame tree | Barycentric → body-inertial → body-fixed → ship-local | 4 |
-| Chunk hash map (`ivec3 → Chunk`) + palette compression | Voxel worlds | 3 |
+| Chunk hash map (`ivec3 → Chunk`) + palette compression | Voxel bodies (`voxel::VoxelVolume`, ADR 0016) | 3 |
 | BVH | Render culling (Jolt has its own for collision) | 3–7 |
 | Octree (Barnes–Hut) | O(N log N) gravity | 6 |
 | Spatial hash grid | Particle neighbor search (SPH, collisions) | 6–8 |
@@ -339,7 +339,7 @@ FetchContent. See [decision 0001](decisions/0001-build-and-dependencies.md).
 | Jobs | **enkiTS**, behind `plato::JobSystem` (Jolt gets an adapter) | Parallel systems, asset loads, later meshing and N-body (ADR 0011) |
 | Meshes | **fastgltf**, **meshoptimizer** | glTF import, index/vertex optimization, meshlets |
 | Textures | **stb_image**, **KTX-Software** (BasisU) | Load source images, ship compressed GPU textures |
-| Noise | Plato's own gradient noise and fBm (`core/noise.hpp`, deterministic, double); **FastNoise2** from Phase 3.4 | Asteroids and shapes now (ADR 0013); voxel terrain and planet surfaces, where speed counts |
+| Noise | Plato's own gradient noise and fBm (`core/noise.hpp`, deterministic, double); **FastNoise2** (SIMD, in `voxel`) | Shapes, where determinism counts (ADR 0013); voxel bodies and later planet surfaces, where speed counts (ADR 0016) |
 | Hot reload | Plato's own polling `FileWatcher` (core); **efsw** if polling stops scaling | Watch files, reload assets and shaders |
 | Random | **PCG** (PCG32, written out in `core/random.hpp`) | Small, fast, seedable, reproducible on every platform |
 | Audio | **miniaudio** (or SDL3 audio) | Simple, embeddable |

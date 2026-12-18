@@ -6,7 +6,7 @@
 // Gradient (Perlin-style) noise on an integer lattice hashed with the seed, quintic
 // fade. Deterministic: integer hashing and plain arithmetic, so a seed gives the same
 // field on every platform. The GPU's noise (shaders/lib/noise.slang) is separate and
-// cheaper; FastNoise2 arrives with voxel terrain (Phase 3.4), where speed matters more.
+// cheaper; voxel bodies use FastNoise2 (plato::voxel), where speed matters more.
 #pragma once
 
 #include <plato/core/math.hpp>
