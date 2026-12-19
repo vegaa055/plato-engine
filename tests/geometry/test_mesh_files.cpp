@@ -309,6 +309,7 @@ TEST_CASE("imported mesh definitions: read from JSON, and checked") {
     CHECK(refused(R"("source": "C:/models/a.glb")"));
     CHECK(refused(R"("source": "/models/a.glb")"));
     CHECK(refused(R"("source": "C:a.glb")"));
+    CHECK(refused(R"("source": "\\models\\a.glb")"));
     CHECK(refused(R"("source": "a.glb", "scale": 0)"));
     CHECK(refused(R"("source": "a.glb", "up": "x")"));
     CHECK(refused(R"("source": "a.glb", "simplify": 0)"));

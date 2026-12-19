@@ -13,10 +13,12 @@ Result<> ImportedMeshDef::validate() const {
     if (extension != ".gltf" && extension != ".glb") {
         return fail(ErrorCode::InvalidData, "source '{}' is not a .gltf or .glb file", source);
     }
-    // Rooted ("/a.glb") or on a drive ("C:a.glb") is not relative either, though on
-    // Windows neither is absolute.
-    if (const std::filesystem::path path(source);
-        path.has_root_name() || path.has_root_directory()) {
+    // Rooted ("/a.glb") or on a drive ("C:a.glb") is not relative either. Read from the
+    // text: std::filesystem knows drives and backslashes only on Windows, and a definition
+    // must be as good on one system as on another.
+    const bool rooted = source.front() == '/' || source.front() == '\\';
+    const bool on_drive = source.size() > 1 && source[1] == ':';
+    if (rooted || on_drive) {
         return fail(ErrorCode::InvalidData,
                     "source '{}' must be relative to the definition's folder", source);
     }
