@@ -390,6 +390,10 @@ Compiler baseline: **C++23** (GCC 14+, Clang 18+, MSVC 17.10+), 64-bit only. Avo
   or you get ODR violations that crash in confusing ways.
 - **Jolt's gravity is uniform.** Set it to zero and apply gravity yourself as per-body forces
   from `sim`, so Jolt bodies feel the same N-body field as everything else.
+- **No `thread_local` with a destructor.** MinGW's GCC frees a thread's `thread_local` storage
+  before running the destructors in it, so a `thread_local std::vector` corrupts the heap when its
+  thread exits, now and then. Use a local, or one per job-system thread, owned by whoever owns the
+  jobs. A `thread_local` that is trivially destructible is fine.
 - **Coordinate convention:** pick right-handed, Y-up or Z-up, and write it down. Astronomy data
   is usually Z-up (ecliptic/equatorial), and glTF is Y-up. Convert at import time, never at runtime.
 - **Units:** SI everywhere inside the engine. Use helper literals (`1.0_km`, `1.0_AU`, `1.0_day`)

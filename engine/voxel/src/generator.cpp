@@ -80,9 +80,11 @@ Chunk VoxelGenerator::generate(ivec3 chunk) const {
     const VoxelBodyDef& def = impl.def;
     const dvec3 first = (dvec3(chunk_origin(chunk)) + 0.5) * def.voxel_size; // metres
 
-    thread_local std::vector<f32> surface_noise(chunk_voxels);
-    thread_local std::vector<f32> vein_noise(chunk_voxels);
-    thread_local std::vector<VoxelId> voxels(chunk_voxels);
+    // Not thread_local, to keep them between chunks: MinGW frees a thread's thread_locals
+    // before it runs their destructors, so a worker would free garbage as it exits.
+    std::vector<f32> surface_noise(chunk_voxels);
+    std::vector<f32> vein_noise(chunk_voxels);
+    std::vector<VoxelId> voxels(chunk_voxels);
 
     const auto grid = [&](const auto& node, std::vector<f32>& out, f64 frequency, i32 seed) {
         const dvec3 offset = first * frequency;
