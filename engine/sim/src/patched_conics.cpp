@@ -14,71 +14,91 @@ namespace {
 /// How near a sphere (in its extents) counts as at it.
 constexpr f64 arrival = 1e-10;
 
-/// The first time in [from, until) at which the craft on `segment` is within `child`'s
-/// extent. Never misses one: each step is no longer than the two could take to meet.
-std::optional<f64> time_of_entry(const CelestialSystem& system, const ConicSegment& segment,
-                                 i32 child, f64 from, f64 until) {
+/// How long, at the least, until the craft on `segment` can be within `child`'s extent, from
+/// `time`: 0 if it is, infinity if it never can.
+f64 time_to_meet(const CelestialSystem& system, const ConicSegment& segment, i32 child, f64 time) {
+    constexpr f64 never = std::numeric_limits<f64>::infinity();
     const CelestialBody& body = system.body(child);
     const Conic& craft = segment.orbit;
     const f64 a = body.orbit.semi_major_axis;
     const f64 e = body.orbit.eccentricity;
     const f64 nearest = a * (1.0 - e);
-    const f64 furthest = e < 1.0 ? a * (1.0 + e) : std::numeric_limits<f64>::infinity();
+    const f64 furthest = e < 1.0 ? a * (1.0 + e) : never;
     if (craft.apoapsis() < nearest - body.extent || craft.periapsis() > furthest + body.extent) {
-        return std::nullopt; // the two orbits keep clear of each other
+        return never; // the two orbits keep clear of each other
+    }
+    const dvec3 at = segment.at(time).position;
+    const f64 gap = glm::length(at - system.state(child, time).position) - body.extent;
+    if (!std::isfinite(gap)) {
+        return never;
+    }
+    if (gap <= arrival * body.extent) {
+        return 0.0;
     }
     const f64 child_speed = std::sqrt(body.orbit_gm * (2.0 / nearest - 1.0 / a)); // at its most
+    // Until the craft has fallen to half its distance it goes no faster than it would there.
+    const f64 r = glm::length(at);
+    const f64 low = std::max(craft.periapsis(), 0.5 * r);
+    const f64 speed = craft.speed_at(low);
+    const f64 step = gap / (speed + child_speed);
+    return low > craft.periapsis() ? std::min(step, 0.5 * r / speed) : step;
+}
 
-    f64 time = from;
-    while (time < until) {
-        const dvec3 at = segment.at(time).position;
-        const f64 gap = glm::length(at - system.state(child, time).position) - body.extent;
-        if (!std::isfinite(gap)) {
-            return std::nullopt;
+/// The first child whose sphere the craft on `segment` enters before `until`, and when.
+/// Never misses one: each step is no longer than the two could take to meet. The steps
+/// start at the segment's start and go on from `searched`, wherever `until` was before:
+/// the answer is the same, bit for bit, however many calls it takes to reach it.
+struct Entry {
+    i32 child = -1;
+    f64 time = 0.0;
+};
+std::optional<Entry> next_entry(const CelestialSystem& system, ConicSegment& segment, f64 until) {
+    const i32 count = static_cast<i32>(system.bodies().size());
+    while (segment.searched < until) {
+        f64 step = std::numeric_limits<f64>::infinity();
+        i32 nearest = -1;
+        for (i32 child = segment.body + 1; child < count; ++child) {
+            if (system.body(child).parent == segment.body && system.body(child).extent > 0.0) {
+                const f64 time = time_to_meet(system, segment, child, segment.searched);
+                if (time < step) {
+                    step = time;
+                    nearest = child;
+                }
+            }
         }
-        if (gap <= arrival * body.extent) {
-            return time;
+        if (nearest < 0) {
+            return std::nullopt; // none it can meet
         }
-        // Until the craft has fallen to half its distance it goes no faster than it would
-        // there.
-        const f64 r = glm::length(at);
-        const f64 low = std::max(craft.periapsis(), 0.5 * r);
-        const f64 speed = craft.speed_at(low);
-        f64 step = gap / (speed + child_speed);
-        if (low > craft.periapsis()) {
-            step = std::min(step, 0.5 * r / speed);
+        if (!(segment.searched + step > segment.searched)) {
+            // There, or as near as the clock can tell.
+            return Entry{.child = nearest, .time = segment.searched};
         }
-        if (!(time + step > time)) {
-            return time; // as near as the clock can tell
-        }
-        time += step;
+        segment.searched += step;
     }
     return std::nullopt;
 }
 
-/// When the craft is down at its body's surface, from `from` on.
-std::optional<f64> time_of_impact(const ConicSegment& segment, f64 radius, f64 from) {
+/// When the craft is down at its body's surface.
+std::optional<f64> time_of_impact(const ConicSegment& segment, f64 radius) {
     if (!(radius > 0.0)) {
         return std::nullopt;
     }
     const Conic& orbit = segment.orbit;
-    const StateVector now = segment.at(from);
+    const StateVector now = segment.at(segment.start);
     const bool climbing = glm::dot(now.position, now.velocity) > 0.0 && orbit.apoapsis() > radius;
     if (glm::length(now.position) <= radius && !climbing) {
-        return from;
+        return segment.start;
     }
-    const auto crossing =
-        orbit.next_crossing(radius, Conic::Crossing::Inbound, from - segment.start);
+    const auto crossing = orbit.next_crossing(radius, Conic::Crossing::Inbound, 0.0);
     return crossing ? std::optional(*crossing + segment.start) : std::nullopt;
 }
 
-/// When it is out of its body's sphere, from `from` on.
-std::optional<f64> time_of_leaving(const ConicSegment& segment, f64 radius, f64 from) {
-    if (glm::length(segment.at(from).position) >= radius) {
-        return from;
+/// When it is out of its body's sphere.
+std::optional<f64> time_of_leaving(const ConicSegment& segment, f64 radius) {
+    if (glm::length(segment.at(segment.start).position) >= radius) {
+        return segment.start;
     }
-    const auto crossing =
-        segment.orbit.next_crossing(radius, Conic::Crossing::Outbound, from - segment.start);
+    const auto crossing = segment.orbit.next_crossing(radius, Conic::Crossing::Outbound, 0.0);
     return crossing ? std::optional(*crossing + segment.start) : std::nullopt;
 }
 
@@ -196,6 +216,7 @@ ConicPath begin_path(const CelestialSystem& system, i32 body, const StateVector&
     path.segments.push_back({.body = body,
                              .start = time,
                              .end = time,
+                             .searched = time,
                              .orbit = Conic(state, system.body(body).gm),
                              .ending = SegmentEnd::Open,
                              .next = -1});
@@ -206,10 +227,10 @@ void extend_path(const CelestialSystem& system, ConicPath& path, f64 until, usiz
     while (!path.empty() && path.segments.back().ending == SegmentEnd::Open &&
            path.segments.back().end < until) {
         ConicSegment& last = path.segments.back();
-        const f64 from = last.end;
         const CelestialBody& body = system.body(last.body);
 
-        // The first thing to happen, if anything does by then.
+        // The first thing to happen, if anything does by then. Each is worked out from the
+        // segment's start, not from how far the path had got: see next_entry().
         f64 first = until;
         SegmentEnd ending = SegmentEnd::Open;
         i32 next = -1;
@@ -220,17 +241,13 @@ void extend_path(const CelestialSystem& system, ConicPath& path, f64 until, usiz
                 next = where;
             }
         };
-        consider(time_of_impact(last, body.radius, from), SegmentEnd::Impact, -1);
+        consider(time_of_impact(last, body.radius), SegmentEnd::Impact, -1);
         if (body.parent >= 0 && body.extent > 0.0) {
-            consider(time_of_leaving(last, body.extent * FrameTree::leave_factor, from),
+            consider(time_of_leaving(last, body.extent * FrameTree::leave_factor),
                      SegmentEnd::Leaves, body.parent);
         }
-        const i32 count = static_cast<i32>(system.bodies().size());
-        for (i32 child = last.body + 1; child < count; ++child) {
-            if (system.body(child).parent == last.body && system.body(child).extent > 0.0) {
-                consider(time_of_entry(system, last, child, from, first), SegmentEnd::Enters,
-                         child);
-            }
+        if (const auto entry = next_entry(system, last, first)) {
+            consider(entry->time, SegmentEnd::Enters, entry->child);
         }
 
         last.end = first;

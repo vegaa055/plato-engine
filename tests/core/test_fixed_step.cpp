@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <limits>
+
 #include "support/assert_capture.hpp"
 
 using plato::FixedStepClock;
@@ -100,6 +102,83 @@ TEST_CASE("sim_time does not drift over long runs") {
     }
     CHECK(clock.tick_count() == 1'000'000);
     CHECK(clock.sim_time() == 1'000'000.0 / 60.0 * (60.0 * clock.tick_seconds()));
+}
+
+TEST_CASE("high time scales lengthen ticks instead of adding to them") {
+    FixedStepClock clock(config_64hz()); // ticks lengthen above x4
+    clock.set_time_scale(4.0);
+    CHECK(clock.stride() == 1);
+    CHECK(clock.advance(dt).count == 4);
+    clock.set_time_scale(5.0);
+    CHECK(clock.stride() == 2);
+
+    clock.set_time_scale(400.0);
+    const auto ticks = clock.advance(dt);
+    CHECK(ticks.count == 4);
+    CHECK(ticks.stride == 100);
+    CHECK(ticks.dt() == 100 * dt);
+    CHECK(ticks.first == 4); // numbers count ticks; times, tick lengths
+    CHECK(ticks.time(0) == 4 * dt);
+    CHECK(ticks.time(3) == 304 * dt);
+    CHECK(clock.tick_count() == 8);
+    CHECK(clock.sim_time() == 404 * dt);
+    CHECK(clock.dropped_seconds() == 0.0);
+
+    // Forced ticks are as long; a single step, always normal.
+    CHECK(clock.force_ticks(2).stride == 100);
+    clock.set_paused(true);
+    clock.step_once();
+    CHECK(clock.advance(dt).stride == 1);
+    CHECK(clock.sim_time() == 605 * dt);
+}
+
+TEST_CASE("a limit on the tick's length holds the time scale back, dropping nothing") {
+    FixedStepClock clock(config_64hz());
+    clock.set_time_scale(1000.0);
+    clock.limit_tick(10.9 * dt);
+    CHECK(clock.limited());
+    CHECK(clock.stride() == 10);
+    CHECK(clock.running_scale() == 40.0);
+    CHECK(clock.time_scale() == 1000.0); // still what is asked for
+    const auto ticks = clock.advance(dt);
+    CHECK(ticks.count == 4);
+    CHECK(ticks.stride == 10);
+    CHECK(clock.dropped_seconds() == 0.0);
+
+    clock.limit_tick(10 * dt); // exactly ten
+    CHECK(clock.stride() == 10);
+    clock.limit_tick(0.0); // never shorter than a tick
+    CHECK(clock.stride() == 1);
+    CHECK(clock.running_scale() == 4.0);
+    clock.limit_tick(std::numeric_limits<double>::infinity());
+    CHECK_FALSE(clock.limited());
+    CHECK(clock.stride() == 250);
+
+    clock.set_time_scale(2.0); // within any limit
+    clock.limit_tick(dt);
+    CHECK_FALSE(clock.limited());
+}
+
+TEST_CASE("changing warp keeps the fraction of a tick, with no burst of ticks") {
+    FixedStepClock clock(config_64hz());
+    clock.set_time_scale(400.0);
+    CHECK(clock.advance(dt / 8).count == 0); // half a tick 100 long
+    CHECK(clock.alpha() == 0.5);
+    clock.set_time_scale(1.0);
+    const auto ticks = clock.advance(dt / 4);
+    CHECK(ticks.count == 0); // not fifty
+    CHECK(clock.alpha() == 0.75);
+}
+
+TEST_CASE("a loaded world's time is set to a whole tick; tick numbers go on") {
+    FixedStepClock clock(FixedStepConfig{.tick_rate = 60.0});
+    (void)clock.force_ticks(1234);
+    const double saved = clock.sim_time();
+    (void)clock.force_ticks(500);
+    clock.set_sim_time(saved);
+    CHECK(clock.sim_time() == saved);
+    CHECK(clock.tick_count() == 1734);
+    CHECK(clock.force_ticks(1).time(0) == saved);
 }
 
 TEST_CASE("a non-positive tick rate is rejected") {

@@ -18,6 +18,13 @@
 // energy and momenta, and how far they drift (diagnostics.hpp). Measuring changes nothing
 // in the run.
 //
+// Time warp (ADR 0024): a tick may span many normal ones. The steps do not grow with it.
+// Up to `warp_after` steps a tick, `integrator` takes the very steps it would have taken
+// in normal ticks, with the same result, bit for bit. Beyond that `warp_integrator` takes
+// over, with longer steps at a known cost in accuracy, or adaptive ones. The choice
+// depends on the tick's length alone. gravity_warp_limit() says how long a tick the
+// systems can take.
+//
 // Do not give a body another way to move (a velocity some other system integrates): the
 // two would both move it.
 #pragma once
@@ -28,6 +35,7 @@
 #include <plato/sim/gravity.hpp>
 #include <plato/sim/integrators.hpp>
 #include <plato/sim/orbit.hpp>
+#include <plato/sim/time_warp.hpp>
 
 #include <optional>
 #include <string>
@@ -51,8 +59,14 @@ struct GravitySystem {
     /// Plummer softening, m: no pull grows past what it is at this distance. 0: none
     /// (point masses; close passes need small steps).
     f64 softening = 0.0;
+    /// Used instead of `integrator` in ticks that would take more than `warp_after` of its
+    /// steps (time warp). Adaptive, or with a max_step: how long its steps may get. Not
+    /// used if `integrator` is itself adaptive.
+    IntegratorDef warp_integrator{.method = "dormand_prince45"};
+    u32 warp_after = 8; ///< steps; at least 1
 
-    /// The integrator valid; softening finite and not negative.
+    /// The integrators valid, the warp one adaptive or with a max_step; softening finite
+    /// and not negative; warp_after at least 1.
     [[nodiscard]] Result<> validate() const;
 };
 
@@ -79,7 +93,11 @@ struct GravityAffected {
 /// memory. Derived, never saved.
 struct GravityRun {
     Integrator integrator;
-    IntegratorDef def;                 ///< what `integrator` was made from
+    IntegratorDef def; ///< what `integrator` was made from
+    Integrator warp_integrator;
+    IntegratorDef warp_def;
+    bool warping = false;              ///< the latest tick used warp_integrator
+    f64 last_dt = 0.0;                 ///< the latest tick's length, s (0: none yet)
     std::string error;                 ///< why the system does not move, if it does not
     std::vector<ecs::Entity> affected; ///< the state's bodies, in child order
     std::vector<ecs::Entity> sources;  ///< the field's sources, in child order
@@ -107,6 +125,11 @@ struct GravityRun {
     MeasureMemory measuring;
     std::vector<ecs::Entity> scratch_affected, scratch_sources;
     std::vector<Rail> scratch_rails;
+
+    /// What moved the bodies in the latest tick.
+    [[nodiscard]] const Integrator& active() const noexcept {
+        return warping ? warp_integrator : integrator;
+    }
 };
 
 /// Every system's run, by system entity (a resource).
@@ -122,8 +145,19 @@ struct GravityRuns {
 /// Adds the GravityRuns resource.
 void init_gravity(ecs::World& world);
 /// Advances every system by `dt` from `time` (the tick's start), as "Gravity" does.
-/// Adds GravityRuns if it is missing.
-void step_gravity(ecs::World& world, f64 time, f64 dt, JobSystem* jobs = nullptr);
+/// Adds GravityRuns if it is missing. `normal_dt`: the normal tick length, of which `dt`
+/// is a whole multiple at high time warp; 0: `dt` is normal.
+void step_gravity(ecs::World& world, f64 time, f64 dt, JobSystem* jobs = nullptr,
+                  f64 normal_dt = 0.0);
+/// The longest tick that keeps every system's work in a tick within gravity_tick_budget,
+/// and which system says so. An adaptive integrator's work is only known from the tick
+/// before, so its ticks at most double from one to the next; if its bodies suddenly need
+/// far shorter steps (a close encounter), a tick or two overrun before the next ones are short
+/// enough.
+[[nodiscard]] WarpLimit gravity_warp_limit(const ecs::World& world, f64 normal_dt);
+/// Work per system and tick, in pulls of one body on another: about a millisecond with
+/// jobs, three without.
+inline constexpr f64 gravity_tick_budget = 2'000'000.0;
 /// Sim "Gravity". Call init_gravity() first.
 void add_gravity_systems(ecs::Schedule& schedule);
 

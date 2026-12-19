@@ -83,6 +83,10 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   Lagrange points (green: stable) and where the courier will go; the stats panel's Orbits
   section says what it meets next and has buttons to burn (ADR 0023).
   `--camera-frame planet` or `--camera-frame "planet's moon"` starts there.
+- **Time warp:** `[` and `]` go from 1/16 to about a million times real time, and `\` back
+  to normal. High warp makes ticks longer, not less exact; what cannot keep up (the star
+  cluster, above about x336) holds it back, and the stats panel's Simulation section says
+  so. Switch Gravity off in its World section to go faster (ADR 0024). `--time-scale X` starts at X.
 - **Diagnostics (F4):** live graphs of how far each probed gravity system's energy, momentum
   and angular momentum have drifted (`plato.GravityProbe`), and of the orbit lab's energy
   errors, integrator by integrator (ADR 0022). `--diagnostics` opens it at start. Export the
@@ -120,7 +124,7 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 | F12 | Save a screenshot (`bin/screenshots/`) |
 | Left click | Carve the voxel asteroid where the mouse points (the screen's centre while flying) |
 | Middle click, G | Build on the voxel asteroid, with the type under the mouse |
-| P, `.`, `[` `]` | Pause, single step, time scale |
+| P, `.`, `[` `]`, `\` | Pause, single step, time warp slower and faster, normal speed |
 | V, Esc | Toggle vsync, quit |
 
 | Preset | Use |

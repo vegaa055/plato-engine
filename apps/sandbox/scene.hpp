@@ -336,9 +336,8 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
 
 /// Replaces the world's entities with a world file's. Returns the ship: the scene must
 /// have exactly one entity with ShipTuning, and its definition must load. On failure
-/// the world is unchanged. What is on rails is put where it is at `time`, s.
-[[nodiscard]] Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene,
-                                             f64 time = 0.0);
+/// the world is unchanged. Set the clock to the scene's time.
+[[nodiscard]] Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene);
 
 /// `scripted`: full thrust along +x instead of reading input (the headless check).
 /// `rendering`: add the Extract and Render systems.

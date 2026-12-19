@@ -3,6 +3,7 @@
 #include <plato/ecs/world_file.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <set>
 
@@ -211,6 +212,9 @@ private:
 } // namespace
 
 Result<> WorldDef::validate() const {
+    if (!(time >= 0.0) || !std::isfinite(time)) {
+        return fail(ErrorCode::InvalidData, "time must be 0 or more seconds, not {}", time);
+    }
     if (auto checked = check_types(types); !checked) {
         return checked;
     }

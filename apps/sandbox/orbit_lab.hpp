@@ -21,6 +21,7 @@
 #include <plato/ecs/schedule.hpp>
 #include <plato/render/debug_draw.hpp>
 #include <plato/sim/integrators.hpp>
+#include <plato/sim/time_warp.hpp>
 
 #include <string>
 
@@ -88,5 +89,8 @@ void add_orbit_lab_systems(ecs::Schedule& schedule, bool rendering);
 /// The stats panel's "Orbit lab" section: the lab's settings, a restart, and a table of
 /// the lanes (steps, evaluations, energy error). Nothing without a lab.
 void orbit_lab_ui(ecs::World& world);
+
+/// The longest tick in which every lane's steps can be taken without a hitch.
+[[nodiscard]] sim::WarpLimit lab_warp_limit(const ecs::World& world);
 
 } // namespace sandbox

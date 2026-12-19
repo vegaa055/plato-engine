@@ -252,8 +252,8 @@ void gravity_ui(ecs::World& world) {
         }
         // Every evaluation pulls each affected body from every source.
         const u64 pairs = run.last.evaluations * run.affected.size() * run.sources.size();
-        text(std::format("{}: {} bodies moved, {} pulling", run.def.method, run.affected.size(),
-                         run.sources.size()));
+        text(std::format("{}{}: {} bodies moved, {} pulling", sim::to_string(run.active().method()),
+                         run.warping ? " (warp)" : "", run.affected.size(), run.sources.size()));
         text(std::format("last tick: {} steps, {} evaluations, {:.2f} M pairs", run.last.steps,
                          run.last.evaluations, static_cast<f64>(pairs) / 1e6));
         if (run.probe) {

@@ -84,7 +84,7 @@ Stepping gravity (ADR 0021) is the truth, but it is the wrong tool for some jobs
   - The stats panel's Orbits section says what the courier meets next, and burns.
 - **Left for later:**
   - Saved worlds do not hold the clock. A quick save loaded later in a run puts the moon
-    where it is now, but the courier where it was then (4.6 or 4.7).
+    where it is now, but the courier where it was then. (Done in 4.6, ADR 0024.)
   - `plato.Coast` and `plato.GravityAffected` are separate: changing from rails to
     simulation near the action is 5.5.
   - Bodies' masses and orbits are typed in by hand until scenarios (4.7) bring `body.earth`

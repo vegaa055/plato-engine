@@ -20,9 +20,8 @@ namespace sandbox {
 namespace {
 
 constexpr f64 two_pi = 2.0 * std::numbers::pi;
-/// A lane never takes more steps than this in one tick (a lab sped far up): the rest of
-/// the time is dropped, not owed.
-constexpr u32 max_steps_per_tick = 10'000;
+/// The most steps a lane takes in one tick: lab_warp_limit() keeps time warp within it.
+constexpr u32 max_steps_per_tick = 500;
 /// Orbits a trail keeps.
 constexpr usize trail_orbits = 8;
 
@@ -104,11 +103,9 @@ void orbit_lab(ecs::World& world, const ecs::SystemContext& context) {
         };
         const f64 step = lab->period / static_cast<f64>(lab->steps_per_orbit);
         run->pending += context.dt;
-        u32 steps = 0;
-        while (run->pending >= step && steps < max_steps_per_tick) {
+        while (run->pending >= step) {
             run->integrator.advance(run->state, step, gravity);
             run->pending -= step;
-            ++steps;
             const dvec3& x = run->state.position[0];
             const dvec3& v = run->state.velocity[0];
             if (!finite(x) || !finite(v)) {
@@ -119,9 +116,6 @@ void orbit_lab(ecs::World& world, const ecs::SystemContext& context) {
             run->energy_error = std::abs(sim::orbital_energy(x, v, gm) / run->start_energy - 1.0);
             run->worst_energy_error = std::max(run->worst_energy_error, run->energy_error);
             run->errors.add({.time = run->state.time, .energy_error = run->energy_error});
-        }
-        if (steps == max_steps_per_tick) {
-            run->pending = 0.0;
         }
         if (auto* transform = registry.try_get<ecs::Transform>(entity)) {
             transform->position = run->state.position[0];
@@ -222,6 +216,16 @@ void add_orbit_lab_systems(ecs::Schedule& schedule, bool rendering) {
                          .read<OrbitLane, OrbitRun, ecs::Hierarchy, ecs::FrameOrigin>()
                          .write_resource<render::DebugDraw>());
     }
+}
+
+sim::WarpLimit lab_warp_limit(const ecs::World& world) {
+    sim::WarpLimit limit;
+    for (auto [entity, lab] : world.registry().view<OrbitLab>().each()) {
+        limit.tighten({.longest_tick = lab.period / static_cast<f64>(lab.steps_per_orbit) *
+                                       static_cast<f64>(max_steps_per_tick),
+                       .what = "orbit lab"});
+    }
+    return limit;
 }
 
 void orbit_lab_ui(ecs::World& world) {

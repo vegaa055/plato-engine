@@ -79,9 +79,13 @@ inline constexpr usize phase_count = 5;
 }
 
 struct SystemContext {
-    /// Sim and PostSim: the fixed tick length. Other phases: real seconds since the
-    /// previous frame.
+    /// Sim and PostSim: this tick's length. Other phases: real seconds since the previous
+    /// frame.
     f64 dt = 0.0;
+    /// Sim and PostSim: the normal tick length. At high time warp `dt` is a whole multiple
+    /// of it; a system whose error grows with its step splits `dt` into these. 0: `dt` is
+    /// normal.
+    f64 normal_dt = 0.0;
     /// Simulated time: at the start of this tick (Sim, PostSim), or of the latest tick.
     f64 time = 0.0;
     /// Tick number (Sim, PostSim), or the number of ticks run so far.

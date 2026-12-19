@@ -53,8 +53,8 @@ plato-engine/
 │  ├─ geometry/   CPU meshes: primitives, asteroids, shapes as definitions, optimising,
 │  │              cooked .pmesh files
 │  ├─ cook/       asset import (glTF) and the cooker: source files into cooked files
-│  ├─ sim/        reference frames, integrators, N-body gravity, diagnostics, orbits
-│  │              (so far); time control to come
+│  ├─ sim/        reference frames, integrators, N-body gravity, diagnostics, orbits,
+│  │              time warp limits
 │  ├─ physics/    Jolt bridge (rigid bodies, collision), gravity coupling
 │  ├─ voxel/      chunk storage, meshing, generation, voxel collision
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
@@ -84,7 +84,7 @@ ui ──► render ──► rhi ──► platform ──► core
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
 cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
-sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023)
+sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023. Time warp: ADR 0024)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
@@ -144,9 +144,11 @@ systems spreading onto the job system's workers within a phase. Because the boun
 already in place, moving the simulation onto its own thread later is a small change
 rather than a rewrite.
 
-**Time warp:** the simulation clock advances by `dt × warp`. At high warp, the
-`sim` module switches bodies to analytic "on-rails" propagation, or raises the integrator
-order and adapts its step, instead of simply taking bigger steps.
+**Time warp:** up to x4 the clock runs more ticks; beyond that each tick spans a whole
+number of normal tick lengths. Systems get both lengths (`dt`, `normal_dt`). Analytic motion
+is exact at any `dt`; stepped motion splits it, and gravity switches to its
+`warp_integrator` when that would take too many steps. What cannot take a longer tick sets a
+`WarpLimit`, and the clock runs at the scale that fits (ADR 0024).
 
 ---
 

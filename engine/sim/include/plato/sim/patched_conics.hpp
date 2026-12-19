@@ -89,7 +89,8 @@ struct ConicSegment {
     i32 body = 0;
     f64 start = 0.0; ///< s; the orbit's times count from here
     f64 end = 0.0;
-    Conic orbit{}; ///< relative to the body, in its axes
+    f64 searched = 0.0; ///< s; no child's sphere is entered before this (extend_path)
+    Conic orbit{};      ///< relative to the body, in its axes
     SegmentEnd ending = SegmentEnd::Open;
     i32 next = -1; ///< the body of the segment after it; -1: none
 
@@ -117,7 +118,8 @@ struct ConicPath {
 [[nodiscard]] ConicPath begin_path(const CelestialSystem& system, i32 body,
                                    const StateVector& state, f64 time);
 /// Works a path out as far as `until`, or to its impact, or until it has `max_segments`.
-/// What is there already is kept: many short calls build the path one long call does.
+/// What is there already is kept: many short calls build the path one long call does,
+/// bit for bit, so a craft flies the same path at any time warp.
 void extend_path(const CelestialSystem& system, ConicPath& path, f64 until,
                  usize max_segments = 64);
 

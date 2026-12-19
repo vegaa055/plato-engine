@@ -241,6 +241,18 @@ TEST_CASE("Saving and loading again gives the same file") {
     CHECK(fixture.save(reused) == saved);
 }
 
+TEST_CASE("A world file holds the time it is the state at") {
+    const Fixture fixture;
+    WorldDef def = fixture.parse(scene);
+    CHECK(def.time == 0.0); // a file that does not say
+    def.time = 12345.678;
+    const auto text = reflect::to_json(fixture.types, def);
+    REQUIRE(text);
+    CHECK(fixture.parse(*text).time == def.time);
+    def.time = -1.0;
+    CHECK_FALSE(def.validate());
+}
+
 TEST_CASE("Spawning is all or nothing, and the error names the entity") {
     const Fixture fixture;
     World world;

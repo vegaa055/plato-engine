@@ -677,7 +677,7 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
     init_voxels(world);
 }
 
-Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene, f64 time) {
+Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
     SceneServices& services = world.resources().get<SceneServices>();
     const ecs::SpawnContext context = services.spawn_context();
 
@@ -712,7 +712,7 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene, f6
     if (!spawned) {
         return std::unexpected(std::move(spawned.error())); // a prefab changed in between
     }
-    sim::place_on_rails(world, time);
+    sim::place_on_rails(world, scene.time);
     ecs::Entity ship = ecs::null_entity;
     for (auto [entity, tuning] : world.registry().view<ShipTuning>().each()) {
         ship = entity;

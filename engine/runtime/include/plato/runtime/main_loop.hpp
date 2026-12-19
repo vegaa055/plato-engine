@@ -3,7 +3,7 @@
 // Each frame:
 //   1. pump OS events                    (platform)
 //   2. app.update(frame)                 once: read input, queue commands, control the clock
-//   3. app.simulate(tick) x 0..N         fixed dt, deterministic
+//   3. app.simulate(tick) x 0..N         fixed dt (longer at high time warp), deterministic
 //   4. app.render(frame)                 once, with frame.alpha for interpolation
 //                                        (skipped when headless or minimized)
 //   5. pace the frame                    sleep until the next frame is due
@@ -63,10 +63,10 @@ struct Frame {
 
 /// One fixed simulation step.
 struct Tick {
-    u64 index; ///< Tick number, from 0.
-    f64 dt;    ///< Always the same: 1 / tick rate.
-    /// Simulated time at the *start* of this tick.
-    [[nodiscard]] f64 time() const noexcept { return static_cast<f64>(index) * dt; }
+    u64 index;     ///< Tick number, from 0.
+    f64 dt;        ///< Its length, s: normal_dt, or a whole multiple of it at high warp.
+    f64 time;      ///< Simulated time at its *start*.
+    f64 normal_dt; ///< 1 / tick rate.
 };
 
 class Application {
@@ -78,7 +78,8 @@ public:
     Application(Application&&) = delete;
     Application& operator=(Application&&) = delete;
 
-    /// Once per frame, after OS events and before simulation.
+    /// Once per frame, after OS events and before simulation. The place to tell the clock
+    /// the longest tick the simulation can take (FixedStepClock::limit_tick).
     virtual void update(const Frame& /*frame*/) {}
     /// Once per fixed tick. Deterministic: depends only on prior state and commands.
     virtual void simulate(const Tick& tick) = 0;
@@ -90,6 +91,7 @@ public:
 struct LoopStats {
     f64 frames_per_second = 0.0;
     f64 ticks_per_second = 0.0;
+    f64 time_scale = 0.0;    ///< Simulated seconds per real second, as achieved.
     f64 frame_work_ms = 0.0; ///< Average time spent in a frame, excluding the pacing sleep.
     f64 tick_ms = 0.0;       ///< Average time spent in one simulate() call.
 };
@@ -122,7 +124,8 @@ private:
     void handle_events(std::span<const PlatformEvent> events) noexcept;
     [[nodiscard]] FrameTicks next_ticks(f64 real_dt) noexcept;
     [[nodiscard]] f64 target_frame_seconds() const noexcept;
-    void update_stats(f64 real_dt, f64 work_seconds, u32 ticks, f64 tick_seconds) noexcept;
+    void update_stats(f64 real_dt, f64 work_seconds, const FrameTicks& ticks,
+                      f64 tick_seconds) noexcept;
 
     Platform& platform_;
     MainLoopConfig config_;
@@ -135,6 +138,7 @@ private:
         f64 real_seconds = 0.0;
         f64 work_seconds = 0.0;
         f64 tick_seconds = 0.0;
+        f64 sim_seconds = 0.0;
         u64 frames = 0;
         u64 ticks = 0;
     } window_;

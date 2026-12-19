@@ -210,8 +210,11 @@ TEST_CASE("a path is the same however it is asked for") {
         for (usize i = 0; i < once.segments.size(); ++i) {
             CHECK(other->segments[i].body == once.segments[i].body);
             CHECK(other->segments[i].ending == once.segments[i].ending);
-            CHECK(other->segments[i].end ==
-                  doctest::Approx(once.segments[i].end).epsilon(1e-9)); // within a few ms
+            // Bit for bit: a close fly-by would blow any difference up.
+            CHECK(other->segments[i].start == once.segments[i].start);
+            CHECK(other->segments[i].end == once.segments[i].end);
+            const f64 middle = 0.5 * (once.segments[i].start + once.segments[i].end);
+            CHECK(other->segments[i].at(middle).position == once.segments[i].at(middle).position);
         }
     }
 }

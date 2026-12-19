@@ -23,6 +23,7 @@ RunSummary MainLoop::run(Application& app) {
     const Stopwatch run_timer;
     Stopwatch frame_timer;
     RunSummary summary;
+    u64 tick_lengths = 0;
 
     while (!quit_requested_) {
         const f64 real_dt = frame_timer.lap_seconds();
@@ -55,10 +56,14 @@ RunSummary MainLoop::run(Application& app) {
         const Stopwatch tick_timer;
         for (u32 i = 0; i < ticks.count; ++i) {
             PLATO_PROFILE_ZONE("Simulate");
-            app.simulate(Tick{.index = ticks.first + i, .dt = clock_.tick_seconds()});
+            app.simulate(Tick{.index = ticks.first + i,
+                              .dt = ticks.dt(),
+                              .time = ticks.time(i),
+                              .normal_dt = ticks.tick_seconds});
         }
         const f64 tick_seconds = tick_timer.elapsed_seconds();
         summary.ticks += ticks.count;
+        tick_lengths += ticks.stride * ticks.count;
 
         if (!headless() && !minimized_) {
             PLATO_PROFILE_ZONE("Render");
@@ -67,7 +72,7 @@ RunSummary MainLoop::run(Application& app) {
         }
 
         ++summary.frames;
-        update_stats(real_dt, work_timer.elapsed_seconds(), ticks.count, tick_seconds);
+        update_stats(real_dt, work_timer.elapsed_seconds(), ticks, tick_seconds);
 
         if ((config_.max_frames != 0 && summary.frames >= config_.max_frames) ||
             (config_.max_ticks != 0 && clock_.tick_count() >= config_.max_ticks)) {
@@ -82,7 +87,7 @@ RunSummary MainLoop::run(Application& app) {
         PLATO_PROFILE_FRAME();
     }
 
-    summary.sim_seconds = clock_.sim_time();
+    summary.sim_seconds = static_cast<f64>(tick_lengths) * clock_.tick_seconds();
     summary.real_seconds = run_timer.elapsed_seconds();
     return summary;
 }
@@ -133,12 +138,14 @@ f64 MainLoop::target_frame_seconds() const noexcept {
     return rate > 0.0 ? 1.0 / rate : 0.0;
 }
 
-void MainLoop::update_stats(f64 real_dt, f64 work_seconds, u32 ticks, f64 tick_seconds) noexcept {
+void MainLoop::update_stats(f64 real_dt, f64 work_seconds, const FrameTicks& ticks,
+                            f64 tick_seconds) noexcept {
     window_.real_seconds += real_dt;
     window_.work_seconds += work_seconds;
     window_.tick_seconds += tick_seconds;
     window_.frames += 1;
-    window_.ticks += ticks;
+    window_.ticks += ticks.count;
+    window_.sim_seconds += ticks.dt() * ticks.count;
 
     if (window_.real_seconds < stats_interval_seconds) {
         return;
@@ -146,6 +153,7 @@ void MainLoop::update_stats(f64 real_dt, f64 work_seconds, u32 ticks, f64 tick_s
     const auto frames = static_cast<f64>(window_.frames);
     stats_.frames_per_second = frames / window_.real_seconds;
     stats_.ticks_per_second = static_cast<f64>(window_.ticks) / window_.real_seconds;
+    stats_.time_scale = window_.sim_seconds / window_.real_seconds;
     stats_.frame_work_ms = 1000.0 * window_.work_seconds / frames;
     stats_.tick_ms =
         window_.ticks > 0 ? 1000.0 * window_.tick_seconds / static_cast<f64>(window_.ticks) : 0.0;

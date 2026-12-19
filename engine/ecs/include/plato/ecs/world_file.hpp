@@ -7,6 +7,7 @@
 //     "$type": "plato.World@1",
 //     "$id": "sandbox.scene",
 //     "types": { "sandbox.Spin": 1 },            // schema versions; omitted = current
+//     "time": 0,                                 // simulated time it is the state at, s
 //     "entities": [
 //       { "name": "ship", "prefab": "sandbox.ship_prefab",
 //         "components": { "plato.Transform": { "position": [0, -6, 0] } } },
@@ -65,8 +66,12 @@ using TypeVersions = std::map<std::string, u32>;
 /// plato.World: a whole world, or a scene.
 struct WorldDef {
     TypeVersions types;
+    /// The simulated time this is the state of the world at, s. Whoever loads or saves a
+    /// world sets the clock by it, or it by the clock: what is on rails depends on it.
+    f64 time = 0.0;
     std::vector<EntityDef> entities;
 
+    /// The time finite and not negative; component names and versions well formed.
     [[nodiscard]] Result<> validate() const;
 };
 
@@ -98,8 +103,8 @@ inline constexpr u32 max_prefab_depth = 16;
 [[nodiscard]] Result<Entity> spawn_prefab(World& world, const PrefabDef& prefab,
                                           const SpawnContext& context, Entity parent = null_entity);
 
-/// The whole world as a world file (a snapshot). Top-level entities come in entity
-/// order (the order a load created them in), children in hierarchy order.
+/// The whole world as a world file (a snapshot), its time left for you to set. Top-level entities
+/// come in entity order (the order a load created them in), children in hierarchy order.
 [[nodiscard]] Result<WorldDef> save_world(const World& world, const ComponentTypes& components);
 
 } // namespace plato::ecs

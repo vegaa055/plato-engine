@@ -75,6 +75,37 @@ TEST_CASE("headless runs exactly max_ticks consecutive ticks and never renders")
     }
 }
 
+TEST_CASE("at high warp ticks are long, and each knows its time and the normal length") {
+    auto platform = Platform::create(no_display);
+    REQUIRE(platform.has_value());
+
+    MainLoop loop(*platform, {.step = {.tick_rate = 64.0},
+                              .mode = LoopMode::Headless,
+                              .headless_batch_ticks = 4,
+                              .max_ticks = 10});
+    loop.clock().set_sim_time(100.0);
+    loop.clock().set_time_scale(40.0);
+    class App : public Application {
+    public:
+        f64 expected = 100.0;
+        void update(const Frame& frame) override {
+            if (frame.index == 2) { // after 8 ticks: what can be taken has changed
+                frame.loop.clock().limit_tick(2.0 / 64.0);
+            }
+        }
+        void simulate(const Tick& tick) override {
+            CHECK(tick.time == expected);
+            CHECK(tick.normal_dt == 1.0 / 64.0);
+            CHECK(tick.dt == (tick.index < 8 ? 10.0 : 2.0) / 64.0);
+            expected += tick.dt;
+        }
+    } app;
+    const RunSummary summary = loop.run(app);
+    CHECK(summary.ticks == 10);
+    CHECK(summary.sim_seconds == 84.0 / 64.0); // what it ran, not what the clock shows
+    CHECK(loop.clock().sim_time() == app.expected);
+}
+
 TEST_CASE("request_quit from update stops before that frame simulates") {
     auto platform = Platform::create(no_display);
     REQUIRE(platform.has_value());

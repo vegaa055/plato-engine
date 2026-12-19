@@ -38,6 +38,8 @@
 //   sandbox --save-world FILE      save the world to FILE on the way out
 //   sandbox --probe-csv FILE       write the gravity probes' samples (energy, momentum,
 //                                  their drift) to FILE on the way out
+//   sandbox --time-scale X         start at X simulated seconds per real second ([ and ]
+//                                  change it)
 //   sandbox --no-parallel          run every system on the main thread (the results
 //                                  are the same: a check of the parallel schedule)
 //   sandbox --threads N            N worker threads (default: one per hardware thread,
@@ -166,14 +168,34 @@ struct Options {
     std::string world;      ///< a world file to start from, instead of sandbox.scene
     std::string save_world; ///< where to save the world at exit
     std::string probe_csv;  ///< where to write the gravity probes' samples at exit
-    bool parallel = true;   ///< run non-conflicting systems at once
-    u32 threads = 0;        ///< worker threads; 0: the hardware's, less one
+    f64 time_scale = 1.0;
+    bool parallel = true; ///< run non-conflicting systems at once
+    u32 threads = 0;      ///< worker threads; 0: the hardware's, less one
 };
 
 std::optional<u64> parse_count(std::string_view text) {
     u64 value = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (error != std::errc{} || end != text.data() + text.size() || value == 0) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+/// What [ and ] go through: doubling up to 16, then by fours to about a million.
+constexpr f64 slowest_scale = 1.0 / 16.0;
+constexpr f64 fastest_scale = 1'048'576.0;
+
+f64 next_time_scale(f64 scale, bool faster) {
+    const f64 factor = (faster ? scale >= 16.0 : scale > 16.0) ? 4.0 : 2.0;
+    return std::clamp(faster ? scale * factor : scale / factor, slowest_scale, fastest_scale);
+}
+
+std::optional<f64> parse_time_scale(std::string_view text) {
+    f64 value = 0.0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size() ||
+        !(value >= slowest_scale && value <= fastest_scale)) {
         return std::nullopt;
     }
     return value;
@@ -220,6 +242,14 @@ Options parse_options(std::span<char*> args) {
             options.diagnostics = true;
         } else if (arg == "--camera-frame" && has_value) {
             options.camera_frame = args[++i];
+        } else if (arg == "--time-scale" && has_value) {
+            const std::string_view text(args[++i]);
+            if (const auto scale = parse_time_scale(text)) {
+                options.time_scale = *scale;
+            } else {
+                PLATO_LOG_WARN("Ignoring invalid --time-scale value '{}' ({} to {})", text,
+                               slowest_scale, fastest_scale);
+            }
         } else if (arg == "--no-parallel") {
             options.parallel = false;
         } else if (arg == "--threads" && has_value) {
@@ -257,6 +287,7 @@ constexpr ActionId pause_action = "sim.pause"_action;
 constexpr ActionId step_action = "sim.step"_action;
 constexpr ActionId faster_action = "sim.faster"_action;
 constexpr ActionId slower_action = "sim.slower"_action;
+constexpr ActionId normal_speed_action = "sim.normal_speed"_action;
 constexpr ActionId vsync_action = "render.vsync"_action;
 constexpr ActionId stats_action = "ui.stats"_action;
 constexpr ActionId inspector_action = "ui.inspector"_action;
@@ -288,6 +319,7 @@ ActionMap make_actions() {
     actions.bind("sim.step", KeyBinding{.key = Key::Period});
     actions.bind("sim.faster", KeyBinding{.key = Key::RightBracket});
     actions.bind("sim.slower", KeyBinding{.key = Key::LeftBracket});
+    actions.bind("sim.normal_speed", KeyBinding{.key = Key::Backslash});
     actions.bind("render.vsync", KeyBinding{.key = Key::V});
     actions.bind("ui.stats", KeyBinding{.key = Key::F1});
     actions.bind("ui.debug_draw", KeyBinding{.key = Key::F3});
@@ -413,6 +445,7 @@ public:
         }
         if (scripted_) {
             schedule_.run(ecs::Phase::Input, world_, context(frame));
+            limit_warp(frame.loop.clock());
             return;
         }
 
@@ -448,7 +481,7 @@ public:
             PLATO_LOG_INFO("Debug drawing {}", view.enabled ? "on" : "off");
         }
         if (actions().pressed(save_action)) {
-            quick_save();
+            quick_save(clock.sim_time());
         }
         if (actions().pressed(screenshot_action)) {
             screenshot(executable_directory() / "screenshots" /
@@ -479,19 +512,24 @@ public:
             stress_->step(*window_, *renderer_, frame.index);
         }
         if (actions().pressed(faster_action) || actions().pressed(slower_action)) {
-            const f64 factor = actions().pressed(faster_action) ? 2.0 : 0.5;
-            clock.set_time_scale(std::clamp(clock.time_scale() * factor, 1.0 / 16.0, 64.0));
+            clock.set_time_scale(
+                next_time_scale(clock.time_scale(), actions().pressed(faster_action)));
             PLATO_LOG_INFO("Time scale x{}", clock.time_scale());
+        }
+        if (actions().pressed(normal_speed_action)) {
+            clock.set_time_scale(1.0);
+            PLATO_LOG_INFO("Time scale x1");
         }
 
         world_.resources().get<InputFocus>().camera_flying = update_camera(frame.real_dt);
         update_voxel_cursor(input, ui_has_mouse, frame.index);
         schedule_.run(ecs::Phase::Input, world_, context(frame));
+        limit_warp(clock);
     }
 
     void simulate(const Tick& tick) override {
         const ecs::SystemContext tick_context{
-            .dt = tick.dt, .time = tick.time(), .tick = tick.index};
+            .dt = tick.dt, .normal_dt = tick.normal_dt, .time = tick.time, .tick = tick.index};
         schedule_.run(ecs::Phase::Sim, world_, tick_context);
         schedule_.run(ecs::Phase::PostSim, world_, tick_context);
     }
@@ -560,7 +598,7 @@ public:
         const FixedStepClock& clock = frame.loop.clock();
         const LoopStats& stats = frame.loop.stats();
         const std::string status =
-            clock.paused() ? " [paused]" : std::format(" x{}", clock.time_scale());
+            clock.paused() ? " [paused]" : std::format(" x{:.4g}", clock.running_scale());
         const dvec3 eye = follow_ ? camera_.position + shown : camera_.position;
         window_->set_title(std::format(
             "Plato sandbox | t {:.2f} s{} | ship ({:+.1f}, {:+.1f}) m, ({:+.1f}, {:+.1f}) m/s "
@@ -578,9 +616,10 @@ public:
     }
     /// The whole world, as a world file.
     /// Saves the world as a world file with the asset ID `id`.
-    Result<> save_world_to(const std::filesystem::path& path,
+    Result<> save_world_to(const std::filesystem::path& path, f64 time,
                            const std::string& id = "sandbox.quicksave") {
-        auto saved = ecs::save_world(world_, *services().components).and_then([&](const auto& def) {
+        auto saved = ecs::save_world(world_, *services().components).and_then([&](auto def) {
+            def.time = time;
             return reflect::to_json(*types_, def, {{"$id", id}});
         });
         if (!saved) {
@@ -631,9 +670,32 @@ private:
     [[nodiscard]] ActionMap& actions() { return world_.resources().get<ActionMap>(); }
     [[nodiscard]] SceneServices& services() { return world_.resources().get<SceneServices>(); }
 
-    /// Swaps in a scene; if it fails, the running one stays.
+    /// Tells the clock the longest tick that what is running now can take (ADR 0024).
+    void limit_warp(FixedStepClock& clock) {
+        const auto on = [this](std::string_view system) {
+            const ecs::SystemInfo* info = schedule_.find(system);
+            return info != nullptr && info->enabled;
+        };
+        warp_limit_ = {};
+        if (on("Gravity")) {
+            warp_limit_.tighten(sim::gravity_warp_limit(world_, clock.tick_seconds()));
+        }
+        if (on("Orbit lab")) {
+            warp_limit_.tighten(lab_warp_limit(world_));
+        }
+        // Thrust is integrated one step a tick: no warp while the engine burns.
+        for (auto [entity, controls] : world_.registry().view<ShipControls>().each()) {
+            if (controls.thrust != dvec3(0.0)) {
+                warp_limit_.tighten(
+                    {.longest_tick = clock.tick_seconds(), .what = "ship's engine"});
+            }
+        }
+        clock.limit_tick(warp_limit_.longest_tick);
+    }
+
+    /// Swaps in a scene, and the time it is at; if it fails, the running one stays.
     void replace_scene(const ecs::WorldDef& scene, const std::string& what, const Frame& frame) {
-        auto ship = load_scene(world_, scene, frame.loop.clock().sim_time());
+        auto ship = load_scene(world_, scene);
         if (!ship) {
             if (world_.alive(ship_)) {
                 PLATO_LOG_ERROR("{}, but not loaded: {}; the running scene stays", what,
@@ -646,25 +708,26 @@ private:
             return;
         }
         ship_ = *ship;
+        frame.loop.clock().set_sim_time(scene.time);
         inspector_.select(ecs::null_entity); // ids are reused: it would show another entity
         PLATO_LOG_INFO("{}: {} entities", what, world_.size());
     }
 
     /// Writes the world over the scene's own file (the asset sandbox.scene). With hot
     /// reload on, the scene is then rebuilt from it.
-    void save_scene() {
+    void save_scene(f64 time) {
         const assets::AssetInfo* info = services().assets->find(scene_.id());
         if (info == nullptr) {
             PLATO_LOG_ERROR("Cannot save the scene: {} is no longer indexed", scene_.name());
             return;
         }
-        if (auto saved = save_world_to(info->path, std::string(scene_.name())); !saved) {
+        if (auto saved = save_world_to(info->path, time, std::string(scene_.name())); !saved) {
             PLATO_LOG_ERROR("Could not save the scene: {}", saved.error());
         }
     }
 
-    void quick_save() {
-        if (auto saved = save_world_to(save_path_); !saved) {
+    void quick_save(f64 time) {
+        if (auto saved = save_world_to(save_path_, time); !saved) {
             PLATO_LOG_ERROR("Quick save failed: {}", saved.error());
         }
     }
@@ -772,8 +835,7 @@ private:
                 clock.step_once();
             }
             ImGui::EndDisabled();
-            ImGui::Text("t = %.2f s, time scale x%g, %.0f ticks/s", clock.sim_time(),
-                        clock.time_scale(), loop.ticks_per_second);
+            time_warp_ui(clock, loop);
             const dvec3 velocity = world_.registry().get<Velocity>(ship_).linear;
             ImGui::Text("ship  (%+.2f, %+.2f) m  (%+.2f, %+.2f) m/s", ship.x, ship.y, velocity.x,
                         velocity.y);
@@ -788,7 +850,7 @@ private:
             ImGui::Text("world: %zu entities", world_.size());
             ImGui::SameLine();
             if (ImGui::Button("save (F5)")) {
-                quick_save();
+                quick_save(frame.loop.clock().sim_time());
             }
             ImGui::SameLine();
             if (ImGui::Button("load (F9)")) {
@@ -796,7 +858,7 @@ private:
             }
             if (scene_.valid()) {
                 if (ImGui::Button("save over the scene file")) {
-                    save_scene();
+                    save_scene(frame.loop.clock().sim_time());
                 }
                 ImGui::SetItemTooltip("Write the world to %s; hot reload then loads it back",
                                       std::string(scene_.name()).c_str());
@@ -861,6 +923,32 @@ private:
         gravity_ui(world_);
         ImGui::Checkbox("ImGui demo window", &show_demo_);
         ImGui::End();
+    }
+
+    void time_warp_ui(FixedStepClock& clock, const LoopStats& loop) {
+        const f64 scale = clock.time_scale();
+        ImGui::SameLine();
+        if (ImGui::Button("slower ([)")) {
+            clock.set_time_scale(next_time_scale(scale, false));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("faster (])")) {
+            clock.set_time_scale(next_time_scale(scale, true));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("x1 (\\)")) {
+            clock.set_time_scale(1.0);
+        }
+        ImGui::Text("t = %.2f s (%.3g days), time scale x%g", clock.sim_time(),
+                    clock.sim_time() / 1.0_day, scale);
+        ImGui::Text("running at x%.4g: %.0f ticks/s of %.4g s", loop.time_scale,
+                    loop.ticks_per_second, static_cast<f64>(clock.stride()) * clock.tick_seconds());
+        if (clock.limited()) {
+            ImGui::TextColored(ImVec4(1.0F, 0.8F, 0.4F, 1.0F), "held to x%.4g by the %s",
+                               clock.running_scale(), warp_limit_.what.c_str());
+            ImGui::SetItemTooltip("It cannot take longer ticks without a hitch. Switching its "
+                                  "system off (World, above) lifts the limit.");
+        }
     }
 
     /// The inspector's selection, outlined over everything: its axes and bounding sphere.
@@ -1151,6 +1239,7 @@ private:
     assets::AssetHandle<ecs::WorldDef> scene_; ///< rebuilt from when it is reloaded
     u32 scene_version_;
     std::filesystem::path save_path_;
+    sim::WarpLimit warp_limit_;             ///< what holds time warp back now
     std::filesystem::path screenshot_path_; ///< --screenshot
     u64 screenshot_frame_ = 0;              ///< when to take it (0: never)
     std::filesystem::path capture_path_;    ///< where the capture under way goes
@@ -1280,7 +1369,8 @@ int main(int argc, char** argv) {
         }
         renderer.emplace(std::move(*created));
         PLATO_LOG_INFO("Controls: WASD / left stick thrust, Space boost, R reset, P pause,");
-        PLATO_LOG_INFO("          . single step, [ ] time scale, V vsync, Esc quit;");
+        PLATO_LOG_INFO(
+            "          . single step, [ ] time warp, \\ normal speed, V vsync, Esc quit;");
         PLATO_LOG_INFO("          hold right mouse to fly: mouse look, WASD/QE move, Shift fast,");
         PLATO_LOG_INFO("          wheel speed; right stick looks; F follows the ship;");
         PLATO_LOG_INFO("          F1 stats panel, F2 inspector, F3 debug drawing, F4 diagnostics;");
@@ -1331,6 +1421,8 @@ int main(int argc, char** argv) {
         .max_ticks = options.ticks != 0 ? options.ticks : (options.headless ? 600 : 0),
     };
     MainLoop loop(*platform, config);
+    loop.clock().set_sim_time(scene.time);
+    loop.clock().set_time_scale(options.time_scale);
     SandboxApp app(window ? &*window : nullptr, renderer ? &*renderer : nullptr,
                    debug_ui ? &*debug_ui : nullptr, &types, std::move(world), *ship,
                    std::move(scene_asset), options.headless,
@@ -1362,7 +1454,7 @@ int main(int argc, char** argv) {
     }
     bool ok = !app.render_failed();
     if (!options.save_world.empty()) {
-        if (auto saved = app.save_world_to(options.save_world); !saved) {
+        if (auto saved = app.save_world_to(options.save_world, loop.clock().sim_time()); !saved) {
             PLATO_LOG_ERROR("Could not save the world: {}", saved.error());
             ok = false;
         }

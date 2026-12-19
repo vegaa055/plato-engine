@@ -50,7 +50,8 @@ identically and hot-reloads.
      registered with `reflect`.
    - Derived state stays out of files: `WorldTransform`, `Hierarchy`, and the sandbox's
      `Ship` and `ShipControls`. Systems rebuild it after a load.
-   - World resources and the clock are not saved. A save is the entities.
+   - World resources and the clock are not saved. A save is the entities. (Since ADR 0024
+     it also holds the simulated time.)
 
 5. **Prefabs are assets; instances override whole components.**
    - `plato.Prefab@1` holds one `root` entity. An entity naming a `prefab` gets the

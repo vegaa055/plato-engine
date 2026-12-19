@@ -145,7 +145,8 @@
       "components": {
         "plato.Transform": { "position": [320, 90, -420] },
         "plato.ReferenceFrame": { "extent": 400 },
-        "plato.GravitySystem": { "integrator": { "method": "leapfrog" }, "softening": 1.0 },
+        "plato.GravitySystem": { "integrator": { "method": "leapfrog" }, "softening": 1.0,
+                                 "warp_integrator": { "method": "leapfrog", "max_step": 0.2 } },
         "plato.GravityProbe": { "every_s": 0.1 }
       },
       "children": [
@@ -694,7 +695,7 @@
           "name": "courier",
           "components": {
             "plato.Transform": { "position": [60, 0, 0], "scale": [2, 4, 2] },
-            "plato.Coast": { "velocity": [0, -4.91, -30.37], "lookahead": 120 },
+            "plato.Coast": { "velocity": [0, -5.36, -30.53], "lookahead": 120 },
             "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.gold", "tint": [1, 0.85, 0.3] }
           }
         }

@@ -14,9 +14,11 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 using namespace plato;
 using namespace plato::sim;
@@ -208,6 +210,36 @@ TEST_CASE("a craft coasts from the planet to its moon, along the path shown") {
     CHECK(ecs::parent_of(leap.world.registry(), leap.named("craft")) ==
           (parent == planet ? leap.named("planet") : leap.named("moon")));
     CHECK(glm::length(leap.craft_from_planet().position - before.position) < 1e-5);
+}
+
+TEST_CASE("a craft flies the same path at any time warp, bit for bit") {
+    const auto fly = [](u64 stride) {
+        Fixture f;
+        u32 visits = 0;
+        ecs::Entity parent = f.named("planet");
+        u64 elapsed = 0;
+        while (elapsed < 60'000) { // 1000 s: fly-by after fly-by
+            const f64 from = static_cast<f64>(elapsed) * tick;
+            elapsed += stride;
+            const f64 to = static_cast<f64>(elapsed) * tick;
+            move_orbits(f.world, to);
+            move_coasts(f.world, from, to);
+            const ecs::Entity now = ecs::parent_of(f.world.registry(), f.named("craft"));
+            visits += now != parent ? 1 : 0;
+            parent = now;
+        }
+        CHECK_FALSE(f.get<CoastRun>("craft").landed);
+        return std::tuple(f.get<ecs::Transform>("craft").position, f.get<Coast>("craft").velocity,
+                          visits);
+    };
+    const auto [position, velocity, visits] = fly(1);
+    CHECK(visits >= 4);
+    for (const u64 stride : std::array<u64, 5>{3, 16, 100, 2500, 60'000}) {
+        CAPTURE(stride);
+        const auto [at, moving, seen] = fly(stride);
+        CHECK(at == position);
+        CHECK(moving == velocity);
+    }
 }
 
 TEST_CASE("a burn changes a coast's path; a surface ends it; a bad parent is an error") {

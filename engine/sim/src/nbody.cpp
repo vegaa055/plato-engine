@@ -3,12 +3,15 @@
 #include <plato/ecs/hierarchy.hpp>
 #include <plato/ecs/schedule.hpp>
 #include <plato/ecs/transform.hpp>
+#include <plato/ecs/world_file.hpp>
 #include <plato/reflect/registry.hpp>
 #include <plato/sim/nbody.hpp>
 #include <plato/sim/rails.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <format>
+#include <limits>
 
 namespace plato::sim {
 
@@ -49,6 +52,7 @@ bool gather_members(const ecs::Registry& registry, ecs::Entity system, GravityRu
         }
     }
     run.integrator.reset_step(); // the bodies changed: Dormand–Prince starts afresh
+    run.warp_integrator.reset_step();
     return true;
 }
 
@@ -107,20 +111,73 @@ bool read_bodies(const ecs::Registry& registry, GravityRun& run) {
     return changed;
 }
 
-void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySystem& system,
-                 GravityRun& run, f64 time, f64 dt, JobSystem* jobs) {
-    if (run.def != system.integrator || (run.error.empty() && run.integrator.def() != run.def)) {
+/// The longest step a fixed-step integrator takes: a normal tick, unless its max_step
+/// says it may take longer ones.
+f64 longest_step(const IntegratorDef& def, f64 normal_dt) {
+    return std::max(def.max_step, normal_dt);
+}
+
+/// How many steps no longer than `step` it takes to span `dt`.
+f64 steps_in(f64 dt, f64 step) {
+    return std::max(1.0, std::ceil(dt / step * (1.0 - 1e-12)));
+}
+
+bool adaptive(const Integrator& integrator) {
+    return traits(integrator.method()).adaptive;
+}
+
+/// Makes the run's integrators if the system's definitions are not the ones they were made
+/// from. False, with run.error, if they cannot be.
+bool make_integrators(const GravitySystem& system, GravityRun& run) {
+    const bool edited = run.def != system.integrator || run.warp_def != system.warp_integrator;
+    const bool unmade = run.error.empty() && (run.integrator.def() != run.def ||
+                                              run.warp_integrator.def() != run.warp_def);
+    if (edited || unmade) {
         run.def = system.integrator;
-        auto made = Integrator::create(system.integrator);
-        if (!made) {
-            run.error = made.error().message;
+        run.warp_def = system.warp_integrator;
+        auto made = Integrator::create(run.def);
+        auto made_warp = Integrator::create(run.warp_def);
+        if (!made || !made_warp) {
+            run.error = made ? std::format("warp_integrator: {}", made_warp.error().message)
+                             : made.error().message;
             PLATO_LOG_ERROR("Gravity: {}", run.error);
-            return;
+            return false;
         }
         run.integrator = std::move(*made);
+        run.warp_integrator = std::move(*made_warp);
         run.error.clear();
     }
-    if (!run.error.empty()) {
+    return run.error.empty();
+}
+
+/// Advances the run's bodies by `dt`, choosing the integrator by its length.
+void advance(const GravitySystem& system, GravityRun& run, f64 time, f64 dt, f64 normal_dt,
+             AccelerationFn pull) {
+    run.last = {};
+    run.last_dt = dt;
+    run.warping = !adaptive(run.integrator) && steps_in(dt, longest_step(run.def, normal_dt)) >
+                                                   static_cast<f64>(system.warp_after);
+    const f64 normal_ticks = std::round(dt / normal_dt);
+    if (run.warping || adaptive(run.integrator) || run.def.max_step > normal_dt ||
+        normal_ticks <= 1.0 || std::abs(normal_ticks * normal_dt - dt) > 1e-9 * dt) {
+        run.state.time = time;
+        Integrator& active = run.warping ? run.warp_integrator : run.integrator;
+        run.last = active.advance(run.state, dt, pull);
+        return;
+    }
+    // The normal ticks this one spans, one at a time and at their own times: dividing `dt`
+    // would give steps a rounding error away from theirs.
+    const f64 first = std::round(time / normal_dt);
+    const bool on_grid = first * normal_dt == time;
+    for (f64 i = 0.0; i < normal_ticks; i += 1.0) {
+        run.state.time = on_grid ? (first + i) * normal_dt : time + i * normal_dt;
+        run.last.add(run.integrator.advance(run.state, normal_dt, pull));
+    }
+}
+
+void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySystem& system,
+                 GravityRun& run, f64 time, f64 dt, f64 normal_dt, JobSystem* jobs) {
+    if (!make_integrators(system, run)) {
         return;
     }
     bool changed = gather_members(registry, entity, run);
@@ -153,7 +210,7 @@ void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySyste
         move_sources(run, t, x);
         gravity_accelerations(run.field, x, a, softening, jobs);
     };
-    run.last = run.integrator.advance(run.state, dt, pull);
+    advance(system, run, time, dt, normal_dt, pull);
 
     for (usize i = 0; i < run.affected.size(); ++i) {
         const dvec3& x = run.state.position[i];
@@ -174,8 +231,49 @@ void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySyste
     }
 }
 
+/// A body's share of an evaluation's work beside the pulls on it, a rail's and the
+/// evaluation's own, in pulls.
+constexpr f64 work_per_body = 4.0;
+constexpr f64 work_per_rail = 64.0;
+constexpr f64 work_per_evaluation = 128.0;
+
+/// The longest tick one system can take.
+f64 longest_tick(const GravitySystem& system, const GravityRun& run, f64 normal_dt) {
+    const auto bodies = static_cast<f64>(run.affected.size());
+    const f64 work = bodies * (static_cast<f64>(run.sources.size()) + work_per_body) +
+                     static_cast<f64>(run.rails.size()) * work_per_rail + work_per_evaluation;
+    const f64 evaluations = std::max(1.0, gravity_tick_budget / work);
+    // What a fixed-step integrator can span, steps no longer than `step`.
+    const auto fixed = [evaluations](const Integrator& integrator, f64 step, f64 most_steps) {
+        const auto each = static_cast<f64>(traits(integrator.method()).evaluations);
+        return step * std::clamp(std::floor(evaluations / each), 1.0, most_steps);
+    };
+    // And an adaptive one: as much as the latest tick says, at most twice as long, and as
+    // many of the steps it means to take next as there is room for.
+    const auto adapted = [&run, evaluations, normal_dt](f64 from) {
+        const Integrator& integrator = run.active();
+        const auto used = static_cast<f64>(std::max<u64>(run.last.evaluations, 1));
+        const auto each = static_cast<f64>(traits(integrator.method()).evaluations);
+        const f64 steps = std::max(1.0, std::floor(evaluations / each));
+        const f64 next = integrator.next_step() > 0.0 ? integrator.next_step() : normal_dt;
+        return std::min(from * std::min(2.0, evaluations / used), next * steps);
+    };
+    if (adaptive(run.integrator)) {
+        return adapted(std::max(run.last_dt, normal_dt));
+    }
+    const f64 normally = fixed(run.integrator, longest_step(run.def, normal_dt),
+                               static_cast<f64>(system.warp_after));
+    const f64 warped = !adaptive(run.warp_integrator)
+                           ? fixed(run.warp_integrator, longest_step(run.warp_def, normal_dt),
+                                   std::numeric_limits<f64>::infinity())
+                       : run.warping ? adapted(run.last_dt)
+                                     : 2.0 * longest_step(run.def, normal_dt) *
+                                           static_cast<f64>(system.warp_after);
+    return std::max(normally, warped);
+}
+
 void gravity_system(ecs::World& world, const ecs::SystemContext& context) {
-    step_gravity(world, context.time, context.dt, context.jobs);
+    step_gravity(world, context.time, context.dt, context.jobs, context.normal_dt);
 }
 
 } // namespace
@@ -187,6 +285,18 @@ Result<> GravitySystem::validate() const {
     if (!(softening >= 0.0) || !std::isfinite(softening)) {
         return fail(ErrorCode::InvalidData, "softening must be 0 or more metres, not {}",
                     softening);
+    }
+    if (auto valid = warp_integrator.validate(); !valid) {
+        return fail(valid.error().code, "warp_integrator: {}", valid.error().message);
+    }
+    if (!traits(*parse_integrator_method(warp_integrator.method)).adaptive &&
+        !(warp_integrator.max_step > 0.0)) {
+        return fail(ErrorCode::InvalidData,
+                    "warp_integrator: {} needs a max_step: ticks have any length at high warp",
+                    warp_integrator.method);
+    }
+    if (warp_after < 1) {
+        return fail(ErrorCode::InvalidData, "warp_after must be 1 or more steps");
     }
     return {};
 }
@@ -235,7 +345,7 @@ void init_gravity(ecs::World& world) {
     }
 }
 
-void step_gravity(ecs::World& world, f64 time, f64 dt, JobSystem* jobs) {
+void step_gravity(ecs::World& world, f64 time, f64 dt, JobSystem* jobs, f64 normal_dt) {
     init_gravity(world);
     ecs::Registry& registry = world.registry();
     auto& runs = world.resources().get<GravityRuns>().runs;
@@ -243,8 +353,30 @@ void step_gravity(ecs::World& world, f64 time, f64 dt, JobSystem* jobs) {
         return !registry.valid(entry.first) || !registry.all_of<GravitySystem>(entry.first);
     });
     for (auto [entity, system] : registry.view<GravitySystem>().each()) {
-        step_system(registry, entity, system, runs[entity], time, dt, jobs);
+        step_system(registry, entity, system, runs[entity], time, dt,
+                    normal_dt > 0.0 ? normal_dt : dt, jobs);
     }
+}
+
+WarpLimit gravity_warp_limit(const ecs::World& world, f64 normal_dt) {
+    WarpLimit limit;
+    const auto* runs = world.resources().find<GravityRuns>();
+    const ecs::Registry& registry = world.registry();
+    for (auto [entity, system] : registry.view<GravitySystem>().each()) {
+        f64 longest = normal_dt; // not run yet: what it will take is not known
+        if (runs != nullptr && runs->runs.contains(entity)) {
+            const GravityRun& run = runs->runs.at(entity);
+            if (!run.error.empty() || run.affected.empty()) {
+                continue; // nothing to move
+            }
+            longest = longest_tick(system, run, normal_dt);
+        }
+        if (longest < limit.longest_tick) {
+            const auto* name = registry.try_get<ecs::Name>(entity);
+            limit = {.longest_tick = longest, .what = name != nullptr ? name->value : "gravity"};
+        }
+    }
+    return limit;
 }
 
 void add_gravity_systems(ecs::Schedule& schedule) {
