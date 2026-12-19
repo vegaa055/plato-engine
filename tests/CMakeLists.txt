@@ -1,5 +1,9 @@
 find_package(Threads REQUIRED)
 
+# doctest otherwise only declares std::ostream, and printing a std::string_view in a check
+# then fails to compile on MSVC unless something else happened to include <ostream>.
+add_compile_definitions(DOCTEST_CONFIG_USE_STD_HEADERS)
+
 # --- plato::core --------------------------------------------------------------
 add_executable(plato_core_tests
     main.cpp

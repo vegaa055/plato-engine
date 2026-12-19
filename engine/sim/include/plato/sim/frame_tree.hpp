@@ -41,10 +41,10 @@ struct StateVector {
 /// Where something is and how it moves, in some frame's axes: a frame relative to its
 /// parent, or a body or craft relative to the frame it is in.
 struct Motion {
-    dvec3 position{0.0};                ///< m
-    dvec3 velocity{0.0};                ///< m/s
+    dvec3 position{0.0};                   ///< m
+    dvec3 velocity{0.0};                   ///< m/s
     dquat orientation{1.0, 0.0, 0.0, 0.0}; ///< its axes in the frame's
-    dvec3 angular_velocity{0.0};        ///< rad/s, in the frame's axes
+    dvec3 angular_velocity{0.0};           ///< rad/s, in the frame's axes
 };
 
 struct FrameId {

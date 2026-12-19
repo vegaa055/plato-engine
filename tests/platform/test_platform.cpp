@@ -14,7 +14,7 @@ using namespace plato;
 
 namespace {
 
-constexpr PlatformDesc headless{.app_name = "Plato tests", .video = false, .gamepads = false};
+const PlatformDesc headless{.app_name = "Plato tests", .video = false, .gamepads = false};
 
 void push_key(SDL_Scancode scancode, bool down, bool repeat = false) {
     SDL_Event event{};

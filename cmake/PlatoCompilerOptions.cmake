@@ -19,6 +19,7 @@ function(plato_set_compile_options target)
             /w14826   # sign-extended conversion
             /w14905   # wide string literal cast to LPSTR
             /w14928   # illegal copy-initialization
+            /wd4324   # padded because of alignas: that is what alignas is for
             /bigobj   # ECS and reflection templates pass 2^16 sections in one file
         )
         if(PLATO_WARNINGS_AS_ERRORS)

@@ -23,8 +23,8 @@ machine has GCC 16 (WinLibs MinGW), CMake 4.3 and Ninja, with no MSVC and no vcp
    revisit this decision.
 
 3. **C++23.** `std::expected` and `std::format` are used by core. Supported by GCC 14+,
-   Clang 18+ and MSVC 17.10+. C++20 modules are not used, and dependency scanning is turned
-   off (`CMAKE_CXX_SCAN_FOR_MODULES OFF`).
+   Clang 19+ (libstdc++ hides `std::expected` from 18) and MSVC 17.10+. C++20 modules are
+   not used, and dependency scanning is turned off (`CMAKE_CXX_SCAN_FOR_MODULES OFF`).
 
 4. **64-bit only.** `static_assert(sizeof(usize) == 8)` in `types.hpp`.
 

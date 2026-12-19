@@ -380,7 +380,7 @@ FetchContent. See [decision 0001](decisions/0001-build-and-dependencies.md).
 | Scripting (later) | **Lua + sol2** | Gameplay scripts that only read and write components |
 | Game UI (later) | **RmlUi** | HTML/CSS-like in-game UI |
 
-Compiler baseline: **C++23** (GCC 14+, Clang 18+, MSVC 17.10+), 64-bit only. Avoid C++20
+Compiler baseline: **C++23** (GCC 14+, Clang 19+, MSVC 17.10+), 64-bit only. Avoid C++20
 *modules* for now; build tooling support is still uneven.
 
 ---

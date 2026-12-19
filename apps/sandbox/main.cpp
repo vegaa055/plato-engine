@@ -1128,7 +1128,8 @@ private:
         if (voxel_stress_) {
             // From the camera toward a random point near the first body's centre: carve
             // every 12th frame, build 6 frames later.
-            for (auto [entity, voxels] : world_.registry().view<Voxels>().each()) {
+            const ecs::Entity entity = world_.registry().view<Voxels>().front();
+            if (entity != ecs::null_entity) {
                 const RenderFrame& render_frame = world_.resources().get<RenderFrame>();
                 const dvec3 target =
                     render_frame

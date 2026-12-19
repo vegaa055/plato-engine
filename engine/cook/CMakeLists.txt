@@ -17,3 +17,8 @@ target_link_libraries(plato_cook
 )
 
 plato_set_compile_options(plato_cook)
+if(MSVC)
+    # fastgltf calls std::exchange(uint8_t&, int). The warning points into the standard
+    # library, where marking fastgltf's headers as SYSTEM does not silence it.
+    set_source_files_properties(src/gltf_import.cpp PROPERTIES COMPILE_OPTIONS /wd4242)
+endif()

@@ -23,8 +23,8 @@ Motion down(const Motion& frame, const Motion& m) {
     const dquat inverse = glm::conjugate(frame.orientation);
     const dvec3 offset = m.position - frame.position;
     return {.position = inverse * offset,
-            .velocity = inverse * (m.velocity - frame.velocity -
-                                   glm::cross(frame.angular_velocity, offset)),
+            .velocity = inverse *
+                        (m.velocity - frame.velocity - glm::cross(frame.angular_velocity, offset)),
             .orientation = glm::normalize(inverse * m.orientation),
             .angular_velocity = inverse * (m.angular_velocity - frame.angular_velocity)};
 }
@@ -32,8 +32,12 @@ Motion down(const Motion& frame, const Motion& m) {
 } // namespace
 
 FrameTree::FrameTree() {
-    nodes_.push_back({.name = "world", .parent = root_frame, .depth = 0, .motion = {},
-                      .extent = 0.0, .children = {}});
+    nodes_.push_back({.name = "world",
+                      .parent = root_frame,
+                      .depth = 0,
+                      .motion = {},
+                      .extent = 0.0,
+                      .children = {}});
 }
 
 FrameId FrameTree::add(std::string name, FrameId parent, const Motion& motion, f64 extent) {
@@ -61,11 +65,21 @@ const FrameTree::Node& FrameTree::node(FrameId frame) const {
     return nodes_[frame.index];
 }
 
-FrameId FrameTree::parent(FrameId frame) const { return node(frame).parent; }
-const std::string& FrameTree::name(FrameId frame) const { return node(frame).name; }
-const Motion& FrameTree::motion(FrameId frame) const { return node(frame).motion; }
-f64 FrameTree::extent(FrameId frame) const { return node(frame).extent; }
-u32 FrameTree::depth(FrameId frame) const { return node(frame).depth; }
+FrameId FrameTree::parent(FrameId frame) const {
+    return node(frame).parent;
+}
+const std::string& FrameTree::name(FrameId frame) const {
+    return node(frame).name;
+}
+const Motion& FrameTree::motion(FrameId frame) const {
+    return node(frame).motion;
+}
+f64 FrameTree::extent(FrameId frame) const {
+    return node(frame).extent;
+}
+u32 FrameTree::depth(FrameId frame) const {
+    return node(frame).depth;
+}
 const std::vector<FrameId>& FrameTree::children(FrameId frame) const {
     return node(frame).children;
 }
@@ -75,7 +89,7 @@ FrameKind FrameTree::kind(FrameId frame) const {
         return FrameKind::Root;
     }
     return node(frame).motion.angular_velocity == dvec3(0.0) ? FrameKind::Inertial
-                                                              : FrameKind::Rotating;
+                                                             : FrameKind::Rotating;
 }
 
 FrameId FrameTree::common_ancestor(FrameId a, FrameId b) const {
@@ -111,10 +125,13 @@ Motion FrameTree::convert(const Motion& motion, FrameId from, FrameId to) const 
     return m;
 }
 
-Motion FrameTree::relative(FrameId frame, FrameId to) const { return convert(Motion{}, frame, to); }
+Motion FrameTree::relative(FrameId frame, FrameId to) const {
+    return convert(Motion{}, frame, to);
+}
 
 StateVector FrameTree::convert(const StateVector& state, FrameId from, FrameId to) const {
-    const Motion m = convert(Motion{.position = state.position, .velocity = state.velocity}, from, to);
+    const Motion m =
+        convert(Motion{.position = state.position, .velocity = state.velocity}, from, to);
     return {.position = m.position, .velocity = m.velocity};
 }
 

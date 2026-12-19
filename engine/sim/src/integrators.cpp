@@ -271,14 +271,14 @@ void Integrator::fixed_step(ParticleState& state, f64 h, AccelerationFn accelera
         }
         return;
     case IntegratorMethod::Yoshida4: {
-        f64 tau = t;
+        f64 stage_time = t;
         for (usize stage = 0; stage < 3; ++stage) {
             const f64 drift = yoshida.drift[stage] * h;
             for (usize i = 0; i < n; ++i) {
                 x[i] += v[i] * drift;
             }
-            tau += drift;
-            acceleration(tau, x, v, a);
+            stage_time += drift;
+            acceleration(stage_time, x, v, a);
             ++stats.evaluations;
             const f64 kick = yoshida.kick[stage] * h;
             for (usize i = 0; i < n; ++i) {

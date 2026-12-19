@@ -309,8 +309,9 @@ void apply_environment(ecs::World& world, const ecs::SystemContext& /*context*/)
     request.lighting = {};
     request.sky = {};
     SceneServices& services = world.resources().get<SceneServices>();
-    for (auto [entity, environment] : world.registry().view<Environment>().each()) {
-        auto& def = environment.def;
+    const auto environments = world.registry().view<Environment>();
+    if (const ecs::Entity first = environments.front(); first != ecs::null_entity) {
+        auto& def = environments.get<Environment>(first).def;
         if (!def.handle.valid() && def.name != request.environment_failed) {
             // At once, so the first frame already has the scene's sky (no flash of the
             // default one, and no second bake).
@@ -324,7 +325,6 @@ void apply_environment(ecs::World& world, const ecs::SystemContext& /*context*/)
             request.lighting = def.handle->lighting;
             request.sky = def.handle->sky;
         }
-        break; // the first one
     }
     const DebugView& debug = world.resources().get<DebugView>();
     request.lighting.shadows.enabled = request.lighting.shadows.enabled && debug.shadows;

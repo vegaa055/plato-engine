@@ -11,7 +11,7 @@ physics at the core, with rendering as an observer of the simulation.
 
 ## Building
 
-Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 18+ or MSVC 17.10+).
+Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 19+ or MSVC 17.10+).
 Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, SPIRV-Reflect, EnTT, glaze,
 FastNoise2, meshoptimizer, fastgltf with simdjson and simdutf, Dear ImGui, ImPlot, doctest, and
 Tracy for profiling builds) are downloaded

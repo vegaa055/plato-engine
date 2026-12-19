@@ -85,15 +85,15 @@ Result<> ComponentTypes::add() {
     type->info = info;
     type->storage_id = entt::type_hash<T>::value();
     type->has = [](const Registry& registry, Entity entity) { return registry.all_of<T>(entity); };
-    type->get = [](Registry& registry, Entity entity) -> void* {
+    type->get = []([[maybe_unused]] Registry& registry, [[maybe_unused]] Entity entity) -> void* {
         if constexpr (std::is_empty_v<T>) {
             return nullptr;
         } else {
             return registry.try_get<T>(entity);
         }
     };
-    type->write = [](const reflect::TypeInfo& self, const Registry& registry,
-                     Entity entity) -> Result<std::string> {
+    type->write = [](const reflect::TypeInfo& self, [[maybe_unused]] const Registry& registry,
+                     [[maybe_unused]] Entity entity) -> Result<std::string> {
         if constexpr (std::is_empty_v<T>) {
             return reflect::write_value(self, T{}); // EnTT stores no value for tags
         } else {

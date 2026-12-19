@@ -11,7 +11,8 @@
 using namespace plato;
 using namespace plato::reflect;
 
-namespace {
+// Named, not anonymous: glaze cannot name the members of an unnamed namespace's types on MSVC.
+namespace reflect_tests {
 
 struct Engine {
     f64 thrust = 0.0;
@@ -119,7 +120,9 @@ std::string text_of(std::span<const std::byte> bytes) {
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
-} // namespace
+} // namespace reflect_tests
+
+using namespace reflect_tests;
 
 TEST_CASE("the registry knows primitives, names, fields and their types") {
     TypeRegistry types = ship_registry();

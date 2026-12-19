@@ -148,7 +148,8 @@ Result<> MeshPass::ensure_pipeline(const MaterialKey& key, VkFormat color, VkFor
                                 .offset = offsetof(Vertex, color)}},
          .depth_test = true,
          .depth_write = !additive, // glows add up behind each other
-         .cull_mode = key.double_sided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT,
+         .cull_mode = static_cast<VkCullModeFlags>(key.double_sided ? VK_CULL_MODE_NONE
+                                                                    : VK_CULL_MODE_BACK_BIT),
          .blend = additive ? rhi::BlendMode::Additive : rhi::BlendMode::Opaque,
          .fragment_entry = std::format("fs_{}", to_string(key.model))},
         color, depth);

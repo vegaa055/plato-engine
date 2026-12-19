@@ -20,7 +20,8 @@ jobs:
           - { name: windows-msvc, os: windows-latest, preset: debug,   cc: cl,       cxx: cl }
           - { name: windows-msvc, os: windows-latest, preset: release, cc: cl,       cxx: cl }
           - { name: linux-gcc,    os: ubuntu-24.04,   preset: debug,   cc: gcc-14,   cxx: g++-14 }
-          - { name: linux-clang,  os: ubuntu-24.04,   preset: debug,   cc: clang-18, cxx: clang++-18 }
+          # Not Clang 18, the runner's newest: libstdc++ hides std::expected from it.
+          - { name: linux-clang,  os: ubuntu-24.04,   preset: debug,   cc: clang-19, cxx: clang++-19 }
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -36,9 +37,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build \
-            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
-            libudev-dev libdbus-1-dev
+            libudev-dev libdbus-1-dev \
+            ${{ startsWith(matrix.cc, 'clang') && matrix.cc || '' }}
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}

@@ -19,7 +19,8 @@ using namespace plato::assets;
 using namespace plato::literals;
 namespace fs = std::filesystem;
 
-namespace {
+// Named, not anonymous: glaze cannot name the members of an unnamed namespace's types on MSVC.
+namespace assets_tests {
 
 /// Version 2: version 1 called "thrust" "force".
 struct EngineDef {
@@ -132,7 +133,9 @@ std::vector<AssetEvent> reload(AssetRegistry& registry, usize expected = 1) {
     return registry.update();
 }
 
-} // namespace
+} // namespace assets_tests
+
+using namespace assets_tests;
 
 TEST_CASE("asset names") {
     for (const char* good : {"sandbox.ship", "a", "body.earth-2", "mat.earth_lowpoly", "A.b.C"}) {

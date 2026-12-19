@@ -20,7 +20,8 @@ using namespace plato;
 using namespace plato::ecs;
 namespace fs = std::filesystem;
 
-namespace {
+// Named, not anonymous: glaze cannot name the members of an unnamed namespace's types on MSVC.
+namespace world_file_tests {
 
 struct Velocity {
     dvec3 linear{};
@@ -189,7 +190,9 @@ void run_ticks(Schedule& schedule, World& world, u64 first, u64 count) {
     }
 }
 
-} // namespace
+} // namespace world_file_tests
+
+using namespace world_file_tests;
 
 TEST_CASE("A world file spawns named entities, nested, placed where they stand") {
     const Fixture fixture;

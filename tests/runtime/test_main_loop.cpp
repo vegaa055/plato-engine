@@ -11,7 +11,7 @@ using namespace plato;
 
 namespace {
 
-constexpr PlatformDesc no_display{.app_name = "Plato tests", .video = false, .gamepads = false};
+const PlatformDesc no_display{.app_name = "Plato tests", .video = false, .gamepads = false};
 
 class RecordingApp : public Application {
 public:
