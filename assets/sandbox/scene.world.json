@@ -145,7 +145,8 @@
       "components": {
         "plato.Transform": { "position": [320, 90, -420] },
         "plato.ReferenceFrame": { "extent": 400 },
-        "plato.GravitySystem": { "integrator": { "method": "leapfrog" }, "softening": 1.0 }
+        "plato.GravitySystem": { "integrator": { "method": "leapfrog" }, "softening": 1.0 },
+        "plato.GravityProbe": { "every_s": 0.1 }
       },
       "children": [
         { "components": { "plato.Transform": { "position": [14.191, -28.111, -6.885], "scale": [1.2, 1.2, 1.2] }, "sandbox.Model": { "mesh": "sandbox.meshes.moon", "material": "sandbox.materials.glow", "tint": [1, 0.8, 0.64] }, "plato.GravitySource": { "gm": 0.1171875 }, "plato.GravityAffected": { "velocity": [0.89124, -0.16224, -0.24633] }, "sandbox.Traced": { "points": 900, "spacing": 0.25, "color": [1, 0.8, 0.64] } } },

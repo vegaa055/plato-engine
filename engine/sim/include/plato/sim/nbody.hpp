@@ -13,15 +13,21 @@
 // gravity.hpp), across the job system when there is enough work. Systems do not pull
 // each other: a system is the whole of what its bodies feel.
 //
+// With a plato.GravityProbe beside it, "Gravity" also measures the system as it runs: its
+// energy and momenta, and how far they drift (diagnostics.hpp). Measuring changes nothing
+// in the run.
+//
 // Do not give a body another way to move (a velocity some other system integrates): the
 // two would both move it.
 #pragma once
 
 #include <plato/core/result.hpp>
 #include <plato/ecs/world.hpp>
+#include <plato/sim/diagnostics.hpp>
 #include <plato/sim/gravity.hpp>
 #include <plato/sim/integrators.hpp>
 
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -76,6 +82,13 @@ struct GravityRun {
     ParticleState state;
     GravitySources field;
     StepStats last; ///< the latest tick's steps
+    f64 softening = 0.0;
+    /// Counts the times something other than gravity changed the system: a body joining,
+    /// leaving or moved by hand, a gm or the softening edited. What gravity keeps is only
+    /// kept within one epoch. (Another integrator is not a change: its error is.)
+    u64 epoch = 0;
+    std::optional<ProbeRun> probe; ///< if the system has a plato.GravityProbe
+    MeasureMemory measuring;
     std::vector<ecs::Entity> scratch_affected, scratch_sources;
 };
 
@@ -84,9 +97,10 @@ struct GravityRuns {
     std::unordered_map<ecs::Entity, GravityRun> runs;
 };
 
-/// Registers plato.GravitySystem, plato.GravitySource and plato.GravityAffected.
+/// Registers plato.GravitySystem, plato.GravitySource and plato.GravityAffected
+/// (plato.GravityProbe: register_diagnostic_types()).
 [[nodiscard]] Result<> register_gravity_types(reflect::TypeRegistry& types);
-/// Lets world files hold them.
+/// Lets world files hold them, and plato.GravityProbe.
 [[nodiscard]] Result<> add_gravity_components(ecs::ComponentTypes& components);
 /// Adds the GravityRuns resource.
 void init_gravity(ecs::World& world);

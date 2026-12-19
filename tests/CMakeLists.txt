@@ -16,6 +16,7 @@ add_executable(plato_core_tests
     core/test_result.cpp
     core/test_ring_buffer.cpp
     core/test_slot_map.cpp
+    core/test_thinned_history.cpp
     core/test_triple_buffer.cpp
     core/test_units.cpp
 )
@@ -153,9 +154,10 @@ target_link_libraries(plato_ecs_tests PRIVATE plato::ecs doctest::doctest)
 plato_set_compile_options(plato_ecs_tests)
 add_test(NAME plato_ecs_tests COMMAND plato_ecs_tests)
 
-# --- sim: reference frames, integrators, N-body gravity --------------------------
+# --- sim: reference frames, integrators, N-body gravity, diagnostics --------------
 add_executable(plato_sim_tests
     main.cpp
+    sim/test_diagnostics.cpp
     sim/test_frame_tree.cpp
     sim/test_frames.cpp
     sim/test_gravity.cpp

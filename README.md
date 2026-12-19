@@ -13,8 +13,8 @@ physics at the core, with rendering as an observer of the simulation.
 
 Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 18+ or MSVC 17.10+).
 Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, SPIRV-Reflect, EnTT, glaze,
-FastNoise2, meshoptimizer, fastgltf with simdjson and simdutf, Dear ImGui, doctest, and Tracy
-for profiling builds) are downloaded
+FastNoise2, meshoptimizer, fastgltf with simdjson and simdutf, Dear ImGui, ImPlot, doctest, and
+Tracy for profiling builds) are downloaded
 automatically on first configure, which takes a few minutes because SDL3 is built from source.
 If `VCPKG_ROOT` is set, you can use the `vcpkg-*` presets instead.
 
@@ -78,6 +78,11 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 - **Star cluster:** 512 stars pull each other (direct N-body, SSE2 across jobs), some
   leaving trails; the stats panel's Gravity section shows the steps and pairs a tick
   (ADR 0021). `--camera-frame "star cluster"` starts there.
+- **Diagnostics (F4):** live graphs of how far each probed gravity system's energy, momentum
+  and angular momentum have drifted (`plato.GravityProbe`), and of the orbit lab's energy
+  errors, integrator by integrator (ADR 0022). `--diagnostics` opens it at start. Export the
+  samples as CSV from there, or at exit with `--probe-csv FILE`, which also works
+  `--headless`.
 - **Screenshots:** F12 saves the frame as a PNG in `bin/screenshots/`;
   `--screenshot FILE` saves one near the end of a `--frames N` run (frame 120 otherwise).
 - **Debug drawing (F3):** a grid, the ship's velocity and acceleration, trails, bounding
@@ -106,6 +111,7 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 | F1 | Show or hide the stats panel |
 | F2 | Show or hide the inspector: edit any entity's components or any loaded definition |
 | F3 | Debug drawing on or off (what it shows: the stats panel) |
+| F4 | Show or hide the Diagnostics window: energy and momentum drift |
 | F12 | Save a screenshot (`bin/screenshots/`) |
 | Left click | Carve the voxel asteroid where the mouse points (the screen's centre while flying) |
 | Middle click, G | Build on the voxel asteroid, with the type under the mouse |
@@ -129,7 +135,8 @@ uvx --from clang-format==18.1.8 clang-format -i (Get-ChildItem engine,apps,tests
 
 ```
 engine/core/   logging, asserts, Result<T>, math, SI units, IDs, file I/O, file watcher,
-               allocators (arena, pool), containers (SlotMap, RingBuffer, TripleBuffer),
+               allocators (arena, pool), containers (SlotMap, RingBuffer, TripleBuffer,
+               ThinnedHistory),
                job system (enkiTS: parallel_for, background jobs)
 engine/platform/  SDL3 layer: window, events, input state, input actions, running processes
 engine/runtime/   main loop: fixed-step simulation, interpolated render, headless mode
@@ -141,8 +148,9 @@ engine/sim/       the simulation's model of space: reference frames (a tree of f
                   moving and turning in its parent; conversions through their nearest
                   common ancestor; plato.ReferenceFrame entities, moved each tick) and
                   integrators (semi-implicit Euler, leapfrog, Yoshida4, RK4, adaptive
-                  Dormand-Prince, chosen by a plato.IntegratorDef) and N-body gravity
-                  (plato.GravitySystem entities whose children pull and are pulled)
+                  Dormand-Prince, chosen by a plato.IntegratorDef), N-body gravity
+                  (plato.GravitySystem entities whose children pull and are pulled) and
+                  diagnostics (plato.GravityProbe: energy and momentum drift, CSV)
 engine/ecs/       entities and components (EnTT): transforms with parent-child hierarchy,
                   system phases (Input, Sim, PostSim, Extract, Render) and their schedule,
                   which runs non-conflicting systems in parallel by declared access,

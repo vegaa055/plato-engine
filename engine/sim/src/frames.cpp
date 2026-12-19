@@ -3,6 +3,7 @@
 #include <plato/ecs/schedule.hpp>
 #include <plato/ecs/world_file.hpp>
 #include <plato/reflect/registry.hpp>
+#include <plato/sim/diagnostics.hpp>
 #include <plato/sim/frames.hpp>
 #include <plato/sim/integrators.hpp>
 #include <plato/sim/nbody.hpp>
@@ -149,7 +150,10 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto added = register_integrator_types(types); !added) {
         return added;
     }
-    return register_gravity_types(types);
+    if (auto added = register_gravity_types(types); !added) {
+        return added;
+    }
+    return register_diagnostic_types(types);
 }
 
 Result<> add_components(ecs::ComponentTypes& components) {

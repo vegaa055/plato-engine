@@ -1,5 +1,5 @@
-// Direct-summation gravity: the acceleration at each target from every source, O(N M)
-// (ADR 0021).
+// Direct-summation gravity: the acceleration (and the potential) at each target from every
+// source, O(N M) (ADR 0021).
 //
 // Sources are kept as a structure of arrays (x, y, z, gm), padded to a multiple of four
 // with sources of gm 0, so the kernel reads them four at a time. The kernel runs on SSE2
@@ -62,6 +62,15 @@ enum class GravityKernel : u8 {
 void gravity_accelerations(const GravitySources& sources, std::span<const dvec3> targets,
                            std::span<dvec3> out, f64 softening, JobSystem* jobs = nullptr,
                            GravityKernel kernel = GravityKernel::Best);
+
+/// Fills `out[i]` with the potential at `targets[i]` (J/kg) of every source, softened as
+/// the pull is: the sum of -gm / sqrt(r^2 + softening^2). A body has no potential in its
+/// own field: `self[i]` is target i's own source, left out, or -1 (an empty `self`: none
+/// of them is a source). Otherwise as gravity_accelerations(): the same lanes, so the
+/// same bits from either kernel, with jobs or without.
+void gravity_potentials(const GravitySources& sources, std::span<const dvec3> targets,
+                        std::span<const i64> self, std::span<f64> out, f64 softening,
+                        JobSystem* jobs = nullptr, GravityKernel kernel = GravityKernel::Best);
 
 /// Whether GravityKernel::Best is SIMD in this build.
 [[nodiscard]] bool gravity_simd() noexcept;

@@ -4,8 +4,6 @@
 #include <plato/ecs/hierarchy.hpp>
 #include <plato/ecs/transform.hpp>
 #include <plato/reflect/registry.hpp>
-#include <plato/sim/gravity.hpp>
-#include <plato/sim/nbody.hpp>
 
 #include <algorithm>
 #include <array>
@@ -120,6 +118,7 @@ void orbit_lab(ecs::World& world, const ecs::SystemContext& context) {
             run->trail.add(x);
             run->energy_error = std::abs(sim::orbital_energy(x, v, gm) / run->start_energy - 1.0);
             run->worst_energy_error = std::max(run->worst_energy_error, run->energy_error);
+            run->errors.add({.time = run->state.time, .energy_error = run->energy_error});
         }
         if (steps == max_steps_per_tick) {
             run->pending = 0.0;
@@ -306,32 +305,6 @@ void orbit_lab_ui(ecs::World& world) {
                               run->worst_energy_error);
     }
     ImGui::EndTable();
-}
-
-void gravity_ui(ecs::World& world) {
-    const auto* runs = world.resources().find<sim::GravityRuns>();
-    if (runs == nullptr || runs->runs.empty() || !ImGui::CollapsingHeader("Gravity")) {
-        return;
-    }
-    const ecs::Registry& registry = world.registry();
-    ImGui::TextDisabled("SIMD kernel: %s", sim::gravity_simd() ? "SSE2" : "none");
-    for (const auto& [entity, run] : runs->runs) {
-        const auto* name = registry.try_get<ecs::Name>(entity);
-        ImGui::SeparatorText(name != nullptr ? name->value.c_str() : "system");
-        if (!run.error.empty()) {
-            ImGui::TextColored(ImVec4(1.0F, 0.4F, 0.4F, 1.0F), "%s", run.error.c_str());
-            continue;
-        }
-        // Every evaluation pulls each affected body from every source.
-        const u64 pairs = run.last.evaluations * run.affected.size() * run.sources.size();
-        ImGui::TextUnformatted(std::format("{}: {} bodies moved, {} pulling", run.def.method,
-                                           run.affected.size(), run.sources.size())
-                                   .c_str());
-        ImGui::TextUnformatted(std::format("last tick: {} steps, {} evaluations, {:.2f} M pairs",
-                                           run.last.steps, run.last.evaluations,
-                                           static_cast<f64>(pairs) / 1e6)
-                                   .c_str());
-    }
 }
 
 } // namespace sandbox

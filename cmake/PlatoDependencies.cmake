@@ -293,6 +293,24 @@ target_compile_definitions(plato_imgui PUBLIC
 target_link_libraries(plato_imgui PUBLIC SDL3::SDL3 volk::volk)
 target_compile_features(plato_imgui PUBLIC cxx_std_17)
 
+# --- ImPlot: graphs in Dear ImGui -------------------------------------------
+# No CMake build either, so the target is defined here, against the same ImGui.
+FetchContent_Declare(implot
+    GIT_REPOSITORY https://github.com/epezent/implot.git
+    GIT_TAG        v1.1
+    GIT_SHALLOW    TRUE
+    SYSTEM
+)
+FetchContent_MakeAvailable(implot)
+add_library(plato_implot STATIC
+    ${implot_SOURCE_DIR}/implot.cpp
+    ${implot_SOURCE_DIR}/implot_items.cpp
+)
+add_library(implot::implot ALIAS plato_implot)
+target_include_directories(plato_implot SYSTEM PUBLIC ${implot_SOURCE_DIR})
+target_link_libraries(plato_implot PUBLIC imgui::imgui)
+target_compile_features(plato_implot PUBLIC cxx_std_17)
+
 # --- Tracy: CPU profiler (optional) -----------------------------------------
 # Off by default; the relwithdebinfo preset turns it on. On demand (nothing is
 # recorded until the Tracy profiler connects), listening on localhost only, and

@@ -36,6 +36,8 @@
 //   sandbox --world FILE           start from a world file (a save) instead of the
 //                                  asset sandbox.scene
 //   sandbox --save-world FILE      save the world to FILE on the way out
+//   sandbox --probe-csv FILE       write the gravity probes' samples (energy, momentum,
+//                                  their drift) to FILE on the way out
 //   sandbox --no-parallel          run every system on the main thread (the results
 //                                  are the same: a check of the parallel schedule)
 //   sandbox --threads N            N worker threads (default: one per hardware thread,
@@ -62,6 +64,7 @@
 //                                            never cook a stale or missing one
 //   --no-ui                                  no debug UI
 //   --inspector                              open the inspector (F2) at start, on the ship
+//   --diagnostics                            open the Diagnostics window (F4) at start
 //   --camera-frame NAME                      start the camera in the reference frame
 //                                            named NAME (e.g. "far station"), near its
 //                                            origin
@@ -119,6 +122,7 @@
 #include <utility>
 #include <vector>
 
+#include "diagnostics.hpp"
 #include "orbit_lab.hpp"
 #include "scene.hpp"
 #include "screenshot.hpp"
@@ -155,10 +159,12 @@ struct Options {
     bool cooked_only = false; ///< load cooked meshes as they are; never cook
     bool ui = true;
     bool inspector = false;   ///< open the inspector at start
+    bool diagnostics = false; ///< open the Diagnostics window at start
     std::string camera_frame; ///< start the camera in this frame (by name)
     std::string gpu;
     std::string world;      ///< a world file to start from, instead of sandbox.scene
     std::string save_world; ///< where to save the world at exit
+    std::string probe_csv;  ///< where to write the gravity probes' samples at exit
     bool parallel = true;   ///< run non-conflicting systems at once
     u32 threads = 0;        ///< worker threads; 0: the hardware's, less one
 };
@@ -193,6 +199,8 @@ Options parse_options(std::span<char*> args) {
             options.world = args[++i];
         } else if (arg == "--save-world" && has_value) {
             options.save_world = args[++i];
+        } else if (arg == "--probe-csv" && has_value) {
+            options.probe_csv = args[++i];
         } else if (arg == "--resize-stress") {
             options.resize_stress = true;
         } else if (arg == "--voxel-stress") {
@@ -207,6 +215,8 @@ Options parse_options(std::span<char*> args) {
             options.ui = false;
         } else if (arg == "--inspector") {
             options.inspector = true;
+        } else if (arg == "--diagnostics") {
+            options.diagnostics = true;
         } else if (arg == "--camera-frame" && has_value) {
             options.camera_frame = args[++i];
         } else if (arg == "--no-parallel") {
@@ -249,6 +259,7 @@ constexpr ActionId slower_action = "sim.slower"_action;
 constexpr ActionId vsync_action = "render.vsync"_action;
 constexpr ActionId stats_action = "ui.stats"_action;
 constexpr ActionId inspector_action = "ui.inspector"_action;
+constexpr ActionId diagnostics_action = "ui.diagnostics"_action;
 constexpr ActionId debug_draw_action = "ui.debug_draw"_action;
 constexpr ActionId voxel_carve_action = "voxel.carve"_action;
 constexpr ActionId voxel_build_action = "voxel.build"_action;
@@ -283,6 +294,7 @@ ActionMap make_actions() {
     actions.bind("voxel.build", MouseButtonBinding{.button = MouseButton::Middle});
     actions.bind("voxel.build", KeyBinding{.key = Key::G});
     actions.bind("ui.inspector", KeyBinding{.key = Key::F2});
+    actions.bind("ui.diagnostics", KeyBinding{.key = Key::F4});
     actions.bind("world.save", KeyBinding{.key = Key::F5});
     actions.bind("ui.screenshot", KeyBinding{.key = Key::F12});
     actions.bind("world.load", KeyBinding{.key = Key::F9});
@@ -425,6 +437,9 @@ public:
         }
         if (actions().pressed(inspector_action)) {
             show_inspector_ = !show_inspector_;
+        }
+        if (actions().pressed(diagnostics_action)) {
+            show_diagnostics_ = !show_diagnostics_;
         }
         if (actions().pressed(debug_draw_action)) {
             DebugView& view = world_.resources().get<DebugView>();
@@ -581,7 +596,12 @@ public:
                        saved->size());
         return {};
     }
+    /// Writes every gravity probe's samples as CSV (--probe-csv).
+    Result<> write_probes_to(const std::filesystem::path& path) const {
+        return write_probe_csv(world_, path);
+    }
     [[nodiscard]] bool render_failed() const noexcept { return render_failed_; }
+    void open_diagnostics() noexcept { show_diagnostics_ = true; }
     /// Opens the inspector on the ship.
     /// Carve and build on the first voxel body every few frames (--voxel-stress).
     void set_voxel_stress(bool on) noexcept { voxel_stress_ = on; }
@@ -709,6 +729,9 @@ private:
                              .assets = services().assets},
                             &show_inspector_);
         }
+        if (show_diagnostics_) {
+            diagnostics_window(world_, executable_directory() / "diagnostics", &show_diagnostics_);
+        }
         if (!show_stats_) {
             return;
         }
@@ -778,6 +801,8 @@ private:
                                       std::string(scene_.name()).c_str());
             }
             ImGui::Checkbox("inspector (F2)", &show_inspector_);
+            ImGui::SameLine();
+            ImGui::Checkbox("diagnostics (F4)", &show_diagnostics_);
         }
         if (ImGui::CollapsingHeader("Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
             const dvec3 eye = follow_ ? camera_.position + ship : camera_.position;
@@ -1101,6 +1126,7 @@ private:
     const reflect::TypeRegistry* types_;
     bool show_stats_ = true;
     bool show_inspector_ = false;
+    bool show_diagnostics_ = false;
     ui::Inspector inspector_;
     bool show_demo_ = false;
     ui::FrameHistory frame_history_;
@@ -1248,8 +1274,8 @@ int main(int argc, char** argv) {
         PLATO_LOG_INFO("          . single step, [ ] time scale, V vsync, Esc quit;");
         PLATO_LOG_INFO("          hold right mouse to fly: mouse look, WASD/QE move, Shift fast,");
         PLATO_LOG_INFO("          wheel speed; right stick looks; F follows the ship;");
-        PLATO_LOG_INFO("          F1 stats panel, F2 inspector, F3 debug drawing; F5 quick-save,");
-        PLATO_LOG_INFO("          F9 quick-load, F12 screenshot");
+        PLATO_LOG_INFO("          F1 stats panel, F2 inspector, F3 debug drawing, F4 diagnostics;");
+        PLATO_LOG_INFO("          F5 quick-save, F9 quick-load, F12 screenshot");
     }
 
     // Declared after the renderer, so destroyed before it.
@@ -1305,6 +1331,9 @@ int main(int argc, char** argv) {
     if (options.inspector && debug_ui) {
         app.open_inspector();
     }
+    if (options.diagnostics && debug_ui) {
+        app.open_diagnostics();
+    }
     if (!options.camera_frame.empty() && !app.start_camera_in(options.camera_frame)) {
         PLATO_LOG_WARN("No reference frame named '{}': the camera starts in the world's",
                        options.camera_frame);
@@ -1326,6 +1355,12 @@ int main(int argc, char** argv) {
     if (!options.save_world.empty()) {
         if (auto saved = app.save_world_to(options.save_world); !saved) {
             PLATO_LOG_ERROR("Could not save the world: {}", saved.error());
+            ok = false;
+        }
+    }
+    if (!options.probe_csv.empty()) {
+        if (auto written = app.write_probes_to(options.probe_csv); !written) {
+            PLATO_LOG_ERROR("Could not write the probes' samples: {}", written.error());
             ok = false;
         }
     }

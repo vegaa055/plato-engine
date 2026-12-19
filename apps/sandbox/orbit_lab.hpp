@@ -15,6 +15,7 @@
 #pragma once
 
 #include <plato/assets/asset_ref.hpp>
+#include <plato/core/containers/thinned_history.hpp>
 #include <plato/core/result.hpp>
 #include <plato/ecs/component_types.hpp>
 #include <plato/ecs/schedule.hpp>
@@ -58,6 +59,12 @@ struct OrbitLane {
     [[nodiscard]] Result<> validate() const;
 };
 
+/// A lane's energy error after one of its steps.
+struct OrbitError {
+    f64 time = 0.0;         ///< s of lab time
+    f64 energy_error = 0.0; ///< |E / E0 - 1|
+};
+
 /// A lane's run so far (derived, never saved): "Orbit lab" adds it.
 struct OrbitRun {
     sim::Integrator integrator = {};
@@ -68,6 +75,7 @@ struct OrbitRun {
     f64 start_energy = 0.0;        ///< J/kg
     f64 energy_error = 0.0;        ///< |E / E0 - 1| now
     f64 worst_energy_error = 0.0;
+    ThinnedHistory<OrbitError> errors = ThinnedHistory<OrbitError>(2048); ///< for the graph
     render::Trail trail{};  ///< the body after each step, in the lab's frame
     std::string error = {}; ///< why it does not run (its integrator), if it does not
 };
@@ -80,9 +88,5 @@ void add_orbit_lab_systems(ecs::Schedule& schedule, bool rendering);
 /// The stats panel's "Orbit lab" section: the lab's settings, a restart, and a table of
 /// the lanes (steps, evaluations, energy error). Nothing without a lab.
 void orbit_lab_ui(ecs::World& world);
-/// The stats panel's "Gravity" section: each N-body system (plato.GravitySystem) with
-/// its integrator, bodies, sources, and the latest tick's steps and pair interactions.
-/// Nothing without one.
-void gravity_ui(ecs::World& world);
 
 } // namespace sandbox

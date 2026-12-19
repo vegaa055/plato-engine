@@ -14,6 +14,7 @@
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
+#include <implot.h>
 
 namespace plato::ui {
 namespace {
@@ -74,6 +75,9 @@ struct DebugUi::Impl final : render::Overlay {
         if (sdl_ready) {
             ImGui_ImplSDL3_Shutdown();
         }
+        if (ImPlot::GetCurrentContext() != nullptr) {
+            ImPlot::DestroyContext();
+        }
         if (ImGui::GetCurrentContext() != nullptr) {
             ImGui::DestroyContext();
         }
@@ -112,6 +116,8 @@ Result<DebugUi> DebugUi::create(Platform& platform, const Window& window,
     impl->format = renderer.color_format();
 
     ImGui::CreateContext();
+    ImPlot::CreateContext();                            // its default style follows ImGui's colours
+    ImPlot::GetStyle().FitPadding = ImVec2(0.0F, 0.1F); // lines clear of the top and bottom
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr; // no imgui.ini written into the working directory
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;

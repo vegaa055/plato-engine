@@ -47,6 +47,38 @@ dvec3 accelerate_scalar(const GravitySources& sources, const dvec3& at, f64 eps2
             (az[0] + az[1]) + (az[2] + az[3])};
 }
 
+/// The four gms at block `j`, with source `self`'s left out (0) if it is among them:
+/// `copy` is room for the changed ones.
+const f64* gms_without(const f64* sgm, usize j, i64 self, f64 (&copy)[lanes]) {
+    if (self < 0 || static_cast<usize>(self) / lanes * lanes != j) {
+        return sgm + j;
+    }
+    for (usize lane = 0; lane < lanes; ++lane) {
+        copy[lane] = sgm[j + lane];
+    }
+    copy[static_cast<usize>(self) - j] = 0.0;
+    return copy;
+}
+
+f64 potential_scalar(const GravitySources& sources, const dvec3& at, i64 self, f64 eps2) {
+    f64 u[lanes] = {};
+    f64 copy[lanes];
+    const f64* sx = sources.x();
+    const f64* sy = sources.y();
+    const f64* sz = sources.z();
+    for (usize j = 0; j < sources.padded_size(); j += lanes) {
+        const f64* gm = gms_without(sources.gm(), j, self, copy);
+        for (usize lane = 0; lane < lanes; ++lane) {
+            const f64 dx = sx[j + lane] - at.x;
+            const f64 dy = sy[j + lane] - at.y;
+            const f64 dz = sz[j + lane] - at.z;
+            const f64 r2 = ((dx * dx + dy * dy) + dz * dz) + eps2;
+            u[lane] += r2 != 0.0 ? gm[lane] / std::sqrt(r2) : 0.0;
+        }
+    }
+    return -((u[0] + u[1]) + (u[2] + u[3]));
+}
+
 #if PLATO_GRAVITY_SSE2
 
 f64 lane_sum(__m128d low, __m128d high) {
@@ -95,6 +127,38 @@ dvec3 accelerate_sse2(const GravitySources& sources, const dvec3& at, f64 eps2) 
     return {lane_sum(ax01, ax23), lane_sum(ay01, ay23), lane_sum(az01, az23)};
 }
 
+/// Two lanes of a potential: the sources at sx, sy, sz, their gms at `gm`.
+inline __m128d potential_pair(const f64* sx, const f64* sy, const f64* sz, const f64* gm,
+                              __m128d px, __m128d py, __m128d pz, __m128d eps2) {
+    const __m128d dx = _mm_sub_pd(_mm_loadu_pd(sx), px);
+    const __m128d dy = _mm_sub_pd(_mm_loadu_pd(sy), py);
+    const __m128d dz = _mm_sub_pd(_mm_loadu_pd(sz), pz);
+    const __m128d r2 = _mm_add_pd(
+        _mm_add_pd(_mm_add_pd(_mm_mul_pd(dx, dx), _mm_mul_pd(dy, dy)), _mm_mul_pd(dz, dz)), eps2);
+    return _mm_and_pd(_mm_div_pd(_mm_loadu_pd(gm), _mm_sqrt_pd(r2)),
+                      _mm_cmpneq_pd(r2, _mm_setzero_pd()));
+}
+
+f64 potential_sse2(const GravitySources& sources, const dvec3& at, i64 self, f64 eps2) {
+    const __m128d px = _mm_set1_pd(at.x);
+    const __m128d py = _mm_set1_pd(at.y);
+    const __m128d pz = _mm_set1_pd(at.z);
+    const __m128d e2 = _mm_set1_pd(eps2);
+    __m128d u01 = _mm_setzero_pd();
+    __m128d u23 = _mm_setzero_pd();
+    f64 copy[lanes];
+    const f64* sx = sources.x();
+    const f64* sy = sources.y();
+    const f64* sz = sources.z();
+    for (usize j = 0; j < sources.padded_size(); j += lanes) {
+        const f64* gm = gms_without(sources.gm(), j, self, copy);
+        u01 = _mm_add_pd(u01, potential_pair(sx + j, sy + j, sz + j, gm, px, py, pz, e2));
+        u23 = _mm_add_pd(
+            u23, potential_pair(sx + j + 2, sy + j + 2, sz + j + 2, gm + 2, px, py, pz, e2));
+    }
+    return -lane_sum(u01, u23);
+}
+
 #endif
 
 void accelerate_range(const GravitySources& sources, std::span<const dvec3> targets,
@@ -112,6 +176,34 @@ void accelerate_range(const GravitySources& sources, std::span<const dvec3> targ
     for (usize i = begin; i < end; ++i) {
         out[i] = accelerate_scalar(sources, targets[i], eps2);
     }
+}
+
+void potential_range(const GravitySources& sources, std::span<const dvec3> targets,
+                     std::span<const i64> self, std::span<f64> out, f64 eps2, GravityKernel kernel,
+                     usize begin, usize end) {
+#if PLATO_GRAVITY_SSE2
+    if (kernel == GravityKernel::Best) {
+        for (usize i = begin; i < end; ++i) {
+            out[i] = potential_sse2(sources, targets[i], self.empty() ? -1 : self[i], eps2);
+        }
+        return;
+    }
+#endif
+    (void)kernel;
+    for (usize i = begin; i < end; ++i) {
+        out[i] = potential_scalar(sources, targets[i], self.empty() ? -1 : self[i], eps2);
+    }
+}
+
+/// Runs `range(begin, end)` over all the targets: across `jobs` if there is enough work.
+template <class Range>
+void over_targets(usize targets, usize sources, JobSystem* jobs, const Range& range) {
+    if (jobs != nullptr && targets * sources >= parallel_pairs && targets > targets_per_job) {
+        jobs->parallel_for(static_cast<u32>(targets), targets_per_job,
+                           [&](u32 begin, u32 end, u32) { range(begin, end); });
+        return;
+    }
+    range(usize{0}, targets);
 }
 
 } // namespace
@@ -151,15 +243,20 @@ void gravity_accelerations(const GravitySources& sources, std::span<const dvec3>
                            GravityKernel kernel) {
     PLATO_ASSERT(out.size() == targets.size());
     const f64 eps2 = softening * softening;
-    if (jobs != nullptr && targets.size() * sources.padded_size() >= parallel_pairs &&
-        targets.size() > targets_per_job) {
-        jobs->parallel_for(static_cast<u32>(targets.size()), targets_per_job,
-                           [&](u32 begin, u32 end, u32) {
-                               accelerate_range(sources, targets, out, eps2, kernel, begin, end);
-                           });
-        return;
-    }
-    accelerate_range(sources, targets, out, eps2, kernel, 0, targets.size());
+    over_targets(targets.size(), sources.padded_size(), jobs, [&](usize begin, usize end) {
+        accelerate_range(sources, targets, out, eps2, kernel, begin, end);
+    });
+}
+
+void gravity_potentials(const GravitySources& sources, std::span<const dvec3> targets,
+                        std::span<const i64> self, std::span<f64> out, f64 softening,
+                        JobSystem* jobs, GravityKernel kernel) {
+    PLATO_ASSERT(out.size() == targets.size());
+    PLATO_ASSERT(self.empty() || self.size() == targets.size());
+    const f64 eps2 = softening * softening;
+    over_targets(targets.size(), sources.padded_size(), jobs, [&](usize begin, usize end) {
+        potential_range(sources, targets, self, out, eps2, kernel, begin, end);
+    });
 }
 
 bool gravity_simd() noexcept {

@@ -51,6 +51,44 @@ bool gather_members(const ecs::Registry& registry, ecs::Entity system, GravityRu
     return true;
 }
 
+/// Puts the sources that move where their bodies are.
+void move_sources(GravityRun& run, std::span<const dvec3> x) {
+    for (usize k = 0; k < run.source_body.size(); ++k) {
+        if (const i64 body = run.source_body[k]; body >= 0) {
+            run.field.set_position(k, x[static_cast<usize>(body)]);
+        }
+    }
+}
+
+SystemTotals measure(GravityRun& run, JobSystem* jobs) {
+    move_sources(run, run.state.position);
+    return measure_system(run.state, run.field, run.source_body, run.softening, run.measuring,
+                          jobs);
+}
+
+/// Reads the bodies from the world: something else (an editor, a teleport) may have moved
+/// them since the last tick. Returns whether anything did, or changed a source.
+bool read_bodies(const ecs::Registry& registry, GravityRun& run) {
+    bool changed = false;
+    for (usize i = 0; i < run.affected.size(); ++i) {
+        const dvec3& position = registry.get<ecs::Transform>(run.affected[i]).position;
+        const dvec3& velocity = registry.get<GravityAffected>(run.affected[i]).velocity;
+        changed |= position != run.state.position[i] || velocity != run.state.velocity[i];
+        run.state.position[i] = position;
+        run.state.velocity[i] = velocity;
+    }
+    for (usize k = 0; k < run.sources.size(); ++k) {
+        const dvec3& position = registry.get<ecs::Transform>(run.sources[k]).position;
+        const f64 gm = registry.get<GravitySource>(run.sources[k]).gm;
+        changed |= gm != run.field.gm()[k];
+        if (run.source_body[k] < 0) { // the others were compared as bodies
+            changed |= position != dvec3(run.field.x()[k], run.field.y()[k], run.field.z()[k]);
+        }
+        run.field.set(k, position, gm);
+    }
+    return changed;
+}
+
 void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySystem& system,
                  GravityRun& run, f64 time, f64 dt, JobSystem* jobs) {
     if (run.def != system.integrator || (run.error.empty() && run.integrator.def() != run.def)) {
@@ -67,32 +105,34 @@ void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySyste
     if (!run.error.empty()) {
         return;
     }
-    gather_members(registry, entity, run);
+    bool changed = gather_members(registry, entity, run);
+    changed |= read_bodies(registry, run);
+    changed |= run.softening != system.softening;
+    run.softening = system.softening;
+    if (changed) {
+        ++run.epoch;
+    }
     run.last = {};
+    const auto* probe = registry.try_get<GravityProbe>(entity);
+    if (probe == nullptr || run.affected.empty()) {
+        run.probe.reset();
+    }
     if (run.affected.empty()) {
         return;
     }
-
-    // Read the bodies: something else (an editor, a teleport) may have moved them.
-    for (usize i = 0; i < run.affected.size(); ++i) {
-        run.state.position[i] = registry.get<ecs::Transform>(run.affected[i]).position;
-        run.state.velocity[i] = registry.get<GravityAffected>(run.affected[i]).velocity;
-    }
-    for (usize k = 0; k < run.sources.size(); ++k) {
-        const ecs::Entity source = run.sources[k];
-        run.field.set(k, registry.get<ecs::Transform>(source).position,
-                      registry.get<GravitySource>(source).gm);
-    }
     run.state.time = time;
+    if (probe != nullptr &&
+        (!run.probe || run.probe->epoch != run.epoch || run.probe->settings != *probe)) {
+        if (!run.probe) {
+            run.probe.emplace();
+        }
+        run.probe->begin(*probe, run.epoch, measure(run, jobs));
+    }
 
     const f64 softening = system.softening;
     const auto pull = [&run, softening, jobs](f64, std::span<const dvec3> x, std::span<const dvec3>,
                                               std::span<dvec3> a) {
-        for (usize k = 0; k < run.source_body.size(); ++k) {
-            if (const i64 body = run.source_body[k]; body >= 0) {
-                run.field.set_position(k, x[static_cast<usize>(body)]);
-            }
-        }
+        move_sources(run, x);
         gravity_accelerations(run.field, x, a, softening, jobs);
     };
     run.last = run.integrator.advance(run.state, dt, pull);
@@ -110,6 +150,9 @@ void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySyste
     for (usize i = 0; i < run.affected.size(); ++i) {
         registry.get<ecs::Transform>(run.affected[i]).position = run.state.position[i];
         registry.get<GravityAffected>(run.affected[i]).velocity = run.state.velocity[i];
+    }
+    if (run.probe && run.probe->due(run.state.time, dt)) {
+        run.probe->add(measure(run, jobs));
     }
 }
 
@@ -157,7 +200,7 @@ Result<> register_gravity_types(reflect::TypeRegistry& types) {
 
 Result<> add_gravity_components(ecs::ComponentTypes& components) {
     for (auto added : {components.add<GravitySystem>(), components.add<GravitySource>(),
-                       components.add<GravityAffected>()}) {
+                       components.add<GravityAffected>(), components.add<GravityProbe>()}) {
         if (!added) {
             return added;
         }
@@ -186,7 +229,7 @@ void step_gravity(ecs::World& world, f64 time, f64 dt, JobSystem* jobs) {
 void add_gravity_systems(ecs::Schedule& schedule) {
     schedule.add(ecs::Phase::Sim, "Gravity", gravity_system,
                  ecs::Access()
-                     .read<GravitySystem, GravitySource, ecs::Hierarchy>()
+                     .read<GravitySystem, GravitySource, GravityProbe, ecs::Hierarchy>()
                      .write<GravityAffected, ecs::Transform>()
                      .write_resource<GravityRuns>());
 }
