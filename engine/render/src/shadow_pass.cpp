@@ -37,7 +37,7 @@ Result<ShadowPass> ShadowPass::create(const rhi::Device& device, ShaderLibrary& 
     if (!pipeline) {
         return std::unexpected(pipeline.error());
     }
-    ShadowPass pass(device, std::move(*pipeline));
+    ShadowPass pass(std::move(*pipeline));
 
     const u32 size = std::max(map_size, 1U);
     auto map = rhi::Image::create(

@@ -44,10 +44,12 @@ function(plato_set_compile_options target)
             -Wunused
         )
         if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            # -Wduplicated-branches crashes GCC 14 on glaze (`x ? void() : void()` in a
+            # template). 16 is the oldest version known to manage.
             target_compile_options(${target} PRIVATE
                 -Wmisleading-indentation
                 -Wduplicated-cond
-                -Wduplicated-branches
+                $<$<VERSION_GREATER_EQUAL:${CMAKE_CXX_COMPILER_VERSION},16>:-Wduplicated-branches>
                 -Wlogical-op
                 -Wuseless-cast
             )

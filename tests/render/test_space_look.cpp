@@ -91,14 +91,14 @@ TEST_CASE("each cascade holds its whole slice of the view, inside its depth rang
             CAPTURE(c);
             const ShadowCascade& cascade = set.cascades[c];
             CHECK(cascade.texel == doctest::Approx(2.0F * cascade.radius / 2048.0F));
-            for (const dvec3& corner : slice_corners(camera, near, cascade.far)) {
+            for (const dvec3& corner : slice_corners(camera, near, static_cast<f64>(cascade.far))) {
                 const vec4 clip = cascade.clip_from_world * vec4(vec3(corner), 1.0F);
                 CHECK(std::abs(clip.x) <= 1.0F);
                 CHECK(std::abs(clip.y) <= 1.0F);
                 CHECK(clip.z >= -1e-5F);
                 CHECK(clip.z <= 1.0F);
             }
-            near = cascade.far;
+            near = static_cast<f64>(cascade.far);
         }
         CHECK(set.cascades[3].far == 200.0F);
     }

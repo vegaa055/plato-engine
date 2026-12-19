@@ -37,11 +37,9 @@ public:
     [[nodiscard]] ShaderPipeline& pipeline() noexcept { return pipeline_; }
 
 private:
-    ShadowPass(const rhi::Device& device, ShaderPipeline pipeline) noexcept
-        : device_(&device)
-        , pipeline_(std::move(pipeline)) {}
+    explicit ShadowPass(ShaderPipeline pipeline) noexcept
+        : pipeline_(std::move(pipeline)) {}
 
-    const rhi::Device* device_;
     ShaderPipeline pipeline_;
     rhi::Image map_;
     rhi::Sampler sampler_;
