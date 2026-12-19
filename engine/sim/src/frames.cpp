@@ -7,6 +7,7 @@
 #include <plato/sim/frames.hpp>
 #include <plato/sim/integrators.hpp>
 #include <plato/sim/nbody.hpp>
+#include <plato/sim/rails.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -153,11 +154,17 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto added = register_gravity_types(types); !added) {
         return added;
     }
+    if (auto added = register_rail_types(types); !added) {
+        return added;
+    }
     return register_diagnostic_types(types);
 }
 
 Result<> add_components(ecs::ComponentTypes& components) {
     if (auto added = components.add<ReferenceFrame>(); !added) {
+        return added;
+    }
+    if (auto added = add_rail_components(components); !added) {
         return added;
     }
     return add_gravity_components(components);
@@ -172,6 +179,9 @@ void init_frames(ecs::World& world) {
     }
     if (!world.resources().contains<Frames>()) {
         world.resources().emplace<Frames>();
+    }
+    if (!world.resources().contains<Celestials>()) {
+        world.resources().emplace<Celestials>();
     }
 }
 

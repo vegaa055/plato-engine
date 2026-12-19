@@ -5,6 +5,7 @@
 #include <plato/ecs/transform.hpp>
 #include <plato/reflect/registry.hpp>
 #include <plato/sim/nbody.hpp>
+#include <plato/sim/rails.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -17,8 +18,8 @@ bool finite(const dvec3& v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
-/// Who is in the system now: its children with a Transform that are affected, and those
-/// that pull. Returns whether that changed since the last tick.
+/// Who is in the system now: its children with a Transform that are affected (and not on
+/// rails), and those that pull. Returns whether that changed since the last tick.
 bool gather_members(const ecs::Registry& registry, ecs::Entity system, GravityRun& run) {
     run.scratch_affected.clear();
     run.scratch_sources.clear();
@@ -26,7 +27,7 @@ bool gather_members(const ecs::Registry& registry, ecs::Entity system, GravityRu
         if (!registry.all_of<ecs::Transform>(child)) {
             continue;
         }
-        if (registry.all_of<GravityAffected>(child)) {
+        if (registry.all_of<GravityAffected>(child) && !registry.all_of<Orbit>(child)) {
             run.scratch_affected.push_back(child);
         }
         if (registry.all_of<GravitySource>(child)) {
@@ -51,8 +52,12 @@ bool gather_members(const ecs::Registry& registry, ecs::Entity system, GravityRu
     return true;
 }
 
-/// Puts the sources that move where their bodies are.
-void move_sources(GravityRun& run, std::span<const dvec3> x) {
+/// Puts the sources that move where their bodies are, or their orbits are at `time`.
+void move_sources(GravityRun& run, f64 time, std::span<const dvec3> x) {
+    for (const GravityRun::Rail& rail : run.rails) {
+        run.field.set_position(rail.source,
+                               state_of(rail.elements, rail.gm, time - rail.epoch).position);
+    }
     for (usize k = 0; k < run.source_body.size(); ++k) {
         if (const i64 body = run.source_body[k]; body >= 0) {
             run.field.set_position(k, x[static_cast<usize>(body)]);
@@ -61,7 +66,7 @@ void move_sources(GravityRun& run, std::span<const dvec3> x) {
 }
 
 SystemTotals measure(GravityRun& run, JobSystem* jobs) {
-    move_sources(run, run.state.position);
+    move_sources(run, run.state.time, run.state.position);
     return measure_system(run.state, run.field, run.source_body, run.softening, run.measuring,
                           jobs);
 }
@@ -69,7 +74,20 @@ SystemTotals measure(GravityRun& run, JobSystem* jobs) {
 /// Reads the bodies from the world: something else (an editor, a teleport) may have moved
 /// them since the last tick. Returns whether anything did, or changed a source.
 bool read_bodies(const ecs::Registry& registry, GravityRun& run) {
-    bool changed = false;
+    run.scratch_rails.clear();
+    for (usize k = 0; k < run.sources.size(); ++k) {
+        const auto* orbit = registry.try_get<Orbit>(run.sources[k]);
+        const f64 gm = orbit != nullptr ? orbit_gm(registry, run.sources[k]) : 0.0;
+        if (gm > 0.0) {
+            run.scratch_rails.push_back(
+                {.source = k, .elements = orbit->elements, .gm = gm, .epoch = orbit->epoch});
+        }
+    }
+    bool changed = run.scratch_rails != run.rails;
+    run.rails.swap(run.scratch_rails);
+    const auto on_rails = [&run](usize k) {
+        return std::ranges::contains(run.rails, k, &GravityRun::Rail::source);
+    };
     for (usize i = 0; i < run.affected.size(); ++i) {
         const dvec3& position = registry.get<ecs::Transform>(run.affected[i]).position;
         const dvec3& velocity = registry.get<GravityAffected>(run.affected[i]).velocity;
@@ -81,7 +99,7 @@ bool read_bodies(const ecs::Registry& registry, GravityRun& run) {
         const dvec3& position = registry.get<ecs::Transform>(run.sources[k]).position;
         const f64 gm = registry.get<GravitySource>(run.sources[k]).gm;
         changed |= gm != run.field.gm()[k];
-        if (run.source_body[k] < 0) { // the others were compared as bodies
+        if (run.source_body[k] < 0 && !on_rails(k)) { // the others are bodies, or move
             changed |= position != dvec3(run.field.x()[k], run.field.y()[k], run.field.z()[k]);
         }
         run.field.set(k, position, gm);
@@ -130,9 +148,9 @@ void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySyste
     }
 
     const f64 softening = system.softening;
-    const auto pull = [&run, softening, jobs](f64, std::span<const dvec3> x, std::span<const dvec3>,
-                                              std::span<dvec3> a) {
-        move_sources(run, x);
+    const auto pull = [&run, softening, jobs](f64 t, std::span<const dvec3> x,
+                                              std::span<const dvec3>, std::span<dvec3> a) {
+        move_sources(run, t, x);
         gravity_accelerations(run.field, x, a, softening, jobs);
     };
     run.last = run.integrator.advance(run.state, dt, pull);
@@ -176,6 +194,9 @@ Result<> GravitySystem::validate() const {
 Result<> GravitySource::validate() const {
     if (!(gm >= 0.0) || !std::isfinite(gm)) {
         return fail(ErrorCode::InvalidData, "gm must be 0 or more m^3/s^2, not {}", gm);
+    }
+    if (!(radius >= 0.0) || !std::isfinite(radius)) {
+        return fail(ErrorCode::InvalidData, "radius must be 0 or more metres, not {}", radius);
     }
     return {};
 }
@@ -229,7 +250,7 @@ void step_gravity(ecs::World& world, f64 time, f64 dt, JobSystem* jobs) {
 void add_gravity_systems(ecs::Schedule& schedule) {
     schedule.add(ecs::Phase::Sim, "Gravity", gravity_system,
                  ecs::Access()
-                     .read<GravitySystem, GravitySource, GravityProbe, ecs::Hierarchy>()
+                     .read<GravitySystem, GravitySource, GravityProbe, Orbit, ecs::Hierarchy>()
                      .write<GravityAffected, ecs::Transform>()
                      .write_resource<GravityRuns>());
 }

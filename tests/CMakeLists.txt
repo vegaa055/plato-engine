@@ -154,7 +154,7 @@ target_link_libraries(plato_ecs_tests PRIVATE plato::ecs doctest::doctest)
 plato_set_compile_options(plato_ecs_tests)
 add_test(NAME plato_ecs_tests COMMAND plato_ecs_tests)
 
-# --- sim: reference frames, integrators, N-body gravity, diagnostics --------------
+# --- sim: reference frames, integrators, N-body gravity, diagnostics, orbits ------
 add_executable(plato_sim_tests
     main.cpp
     sim/test_diagnostics.cpp
@@ -162,6 +162,9 @@ add_executable(plato_sim_tests
     sim/test_frames.cpp
     sim/test_gravity.cpp
     sim/test_integrators.cpp
+    sim/test_orbit.cpp
+    sim/test_patched_conics.cpp
+    sim/test_rails.cpp
 )
 target_link_libraries(plato_sim_tests PRIVATE plato::sim doctest::doctest)
 plato_set_compile_options(plato_sim_tests)

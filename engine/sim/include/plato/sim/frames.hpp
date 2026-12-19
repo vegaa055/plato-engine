@@ -15,8 +15,8 @@
 //         "children": [ { "name": "outpost", ... } ] } ] }
 //
 // A frame's own motion is part of the component: "Move frames" moves it by `velocity`
-// and spins it by `angular_velocity` each tick (later phases will move frames with
-// their bodies instead). Each tick "Build frames" snapshots the tree into the Frames
+// and spins it by `angular_velocity` each tick, unless the frame is a body's on rails: then
+// its plato.Orbit moves it (rails.hpp). Each tick "Build frames" snapshots the tree into the Frames
 // resource; for drawing, Frames::build(registry, alpha) gives one interpolated
 // between ticks like everything else.
 //
@@ -101,14 +101,14 @@ private:
     std::unordered_map<ecs::Entity, FrameId> ids_;
 };
 
-/// Registers plato.ReferenceFrame, plato.IntegratorDef and the gravity components
-/// (nbody.hpp).
+/// Registers plato.ReferenceFrame, plato.IntegratorDef, and the gravity (nbody.hpp) and
+/// rail (rails.hpp) components.
 [[nodiscard]] Result<> register_types(reflect::TypeRegistry& types);
-/// Lets world files hold plato.ReferenceFrame and the gravity components (register_types
-/// first).
+/// Lets world files hold plato.ReferenceFrame and the gravity and rail components
+/// (register_types first).
 [[nodiscard]] Result<> add_components(ecs::ComponentTypes& components);
 /// Makes every ReferenceFrame entity an ecs::FrameOrigin (now and as they are added or
-/// removed) and adds the Frames resource. Call once per world, before loading one.
+/// removed) and adds the Frames and Celestials resources. Call once per world, before loading one.
 void init_frames(ecs::World& world);
 
 /// Moves and turns every frame by its ReferenceFrame over `dt` seconds.

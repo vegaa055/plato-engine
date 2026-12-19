@@ -4,8 +4,9 @@
 // the bodies, in its coordinates (their Transform positions). A child with
 // plato.GravitySource pulls the others; one with plato.GravityAffected is moved by them,
 // carrying its velocity there. A body with both is a full member (stars in a cluster);
-// a source alone stays where it is (a planet held on rails, for now); an affected body
-// alone is a test particle (a spacecraft, a ring particle) that feels but does not pull.
+// a source alone is held where it is, or goes round on rails if it has a plato.Orbit
+// (rails.hpp); an affected body alone is a test particle (a spacecraft, a ring particle)
+// that feels but does not pull.
 //
 // Each tick, "Gravity" (Sim) gathers each system's bodies, advances them with the
 // system's integrator (plato.IntegratorDef, inline) and writes their positions and
@@ -26,6 +27,7 @@
 #include <plato/sim/diagnostics.hpp>
 #include <plato/sim/gravity.hpp>
 #include <plato/sim/integrators.hpp>
+#include <plato/sim/orbit.hpp>
 
 #include <optional>
 #include <string>
@@ -57,8 +59,11 @@ struct GravitySystem {
 /// plato.GravitySource: pulls its system's other bodies.
 struct GravitySource {
     f64 gm = 0.0; ///< m^3/s^2 (G times the mass): constants::gm_earth, say
+    /// Of its surface, m: where the path of something coasting (plato.Coast) ends. 0: a
+    /// point. Gravity itself takes every source as a point.
+    f64 radius = 0.0;
 
-    /// gm finite and not negative.
+    /// Both finite and not negative.
     [[nodiscard]] Result<> validate() const;
 };
 
@@ -78,18 +83,30 @@ struct GravityRun {
     std::string error;                 ///< why the system does not move, if it does not
     std::vector<ecs::Entity> affected; ///< the state's bodies, in child order
     std::vector<ecs::Entity> sources;  ///< the field's sources, in child order
-    std::vector<i64> source_body;      ///< each source's index in the state, or -1 (fixed)
+    std::vector<i64> source_body;      ///< each source's index in the state, or -1 (held)
+    /// A held source on rails: its orbit is evaluated at each stage of a step, so the bodies
+    /// feel it where it is then.
+    struct Rail {
+        usize source = 0;
+        OrbitalElements elements;
+        f64 gm = 0.0;
+        f64 epoch = 0.0;
+
+        bool operator==(const Rail&) const = default;
+    };
+    std::vector<Rail> rails;
     ParticleState state;
     GravitySources field;
     StepStats last; ///< the latest tick's steps
     f64 softening = 0.0;
     /// Counts the times something other than gravity changed the system: a body joining,
-    /// leaving or moved by hand, a gm or the softening edited. What gravity keeps is only
+    /// leaving or moved by hand, a gm, a rail or the softening edited. What gravity keeps is only
     /// kept within one epoch. (Another integrator is not a change: its error is.)
     u64 epoch = 0;
     std::optional<ProbeRun> probe; ///< if the system has a plato.GravityProbe
     MeasureMemory measuring;
     std::vector<ecs::Entity> scratch_affected, scratch_sources;
+    std::vector<Rail> scratch_rails;
 };
 
 /// Every system's run, by system entity (a resource).

@@ -69,6 +69,7 @@
 #include <plato/render/renderer.hpp>
 #include <plato/sim/frames.hpp>
 #include <plato/sim/nbody.hpp>
+#include <plato/sim/rails.hpp>
 
 #include <filesystem>
 #include <map>
@@ -153,6 +154,7 @@ struct Environment {
 /// the ship resets.
 struct TraceHistory {
     render::Trail trail;
+    ecs::Entity frame = ecs::null_entity; ///< the one its points are in: it starts again in another
 };
 
 /// A constant angular velocity, rad/s, in the parent's frame.
@@ -286,6 +288,7 @@ struct DebugView {
     bool grid = true;
     bool vectors = true; ///< the ship's velocity and acceleration
     bool trails = true;
+    bool orbits = true;    ///< orbits on rails, coasting paths, spheres, Lagrange points
     bool bounds = false;   ///< a bounding sphere around every model
     bool axes = false;     ///< every model's local axes
     bool chunks = false;   ///< the bounds of every voxel chunk with a mesh
@@ -333,8 +336,9 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
 
 /// Replaces the world's entities with a world file's. Returns the ship: the scene must
 /// have exactly one entity with ShipTuning, and its definition must load. On failure
-/// the world is unchanged.
-[[nodiscard]] Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene);
+/// the world is unchanged. What is on rails is put where it is at `time`, s.
+[[nodiscard]] Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene,
+                                             f64 time = 0.0);
 
 /// `scripted`: full thrust along +x instead of reading input (the headless check).
 /// `rendering`: add the Extract and Render systems.

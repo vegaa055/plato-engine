@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "orbit_lab.hpp"
+#include "orbits.hpp"
 #include "voxels.hpp"
 
 namespace sandbox {
@@ -190,7 +191,8 @@ void record_traces(ecs::World& world, const ecs::SystemContext& context) {
     for (auto [entity, traced, transform] : registry.view<Traced, ecs::WorldTransform>().each()) {
         auto* history = world.registry().try_get<TraceHistory>(entity);
         if (history == nullptr) {
-            TraceHistory added{.trail = render::Trail(traced.points, traced.spacing)};
+            TraceHistory added{.trail = render::Trail(traced.points, traced.spacing),
+                               .frame = ecs::frame_of(registry, entity)};
             added.trail.add(transform.value.position);
             context.commands().emplace<TraceHistory>(entity, std::move(added));
             continue;
@@ -199,9 +201,10 @@ void record_traces(ecs::World& world, const ecs::SystemContext& context) {
             history->trail.min_spacing() != traced.spacing) {
             // Edited (in the inspector): start a trail with the new settings.
             history->trail = render::Trail(traced.points, traced.spacing);
-        } else if (reset) {
-            history->trail.clear();
+        } else if (reset || history->frame != ecs::frame_of(registry, entity)) {
+            history->trail.clear(); // it jumped, or is measured from somewhere else now
         }
+        history->frame = ecs::frame_of(registry, entity);
         history->trail.add(transform.value.position);
     }
 }
@@ -674,7 +677,7 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
     init_voxels(world);
 }
 
-Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
+Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene, f64 time) {
     SceneServices& services = world.resources().get<SceneServices>();
     const ecs::SpawnContext context = services.spawn_context();
 
@@ -709,6 +712,7 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
     if (!spawned) {
         return std::unexpected(std::move(spawned.error())); // a prefab changed in between
     }
+    sim::place_on_rails(world, time);
     ecs::Entity ship = ecs::null_entity;
     for (auto [entity, tuning] : world.registry().view<ShipTuning>().each()) {
         ship = entity;
@@ -744,6 +748,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
     using ecs::Phase;
     ecs::add_transform_systems(schedule);
     sim::add_frame_systems(schedule); // after the transform systems: it reads them
+    sim::add_rail_systems(schedule);
     sim::add_gravity_systems(schedule);
     if (scripted) {
         schedule.add(Phase::Input, "Scripted thrust", scripted_thrust,
@@ -777,7 +782,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
         // Trails are for looking at: a headless run does not keep them.
         schedule.add(Phase::PostSim, "Record traces", record_traces,
                      Access()
-                         .read<Traced, ecs::WorldTransform>()
+                         .read<Traced, ecs::WorldTransform, ecs::Hierarchy, ecs::FrameOrigin>()
                          .write<TraceHistory>()
                          .read_events<ShipCommand>());
         schedule.add(Phase::Extract, "Debug shapes", debug_shapes,
@@ -794,6 +799,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
                          .write_resource<DrawRequest>());
         // The renderer is not thread-safe: these two run alone (no Access).
         schedule.add(Phase::Extract, "Collect meshes", collect_meshes);
+        add_orbit_drawing(schedule);
         add_voxel_systems(schedule); // after Collect meshes: it adds to the RenderList
         schedule.add(Phase::Render, "Draw", draw);
     }

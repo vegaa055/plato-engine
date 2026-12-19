@@ -78,6 +78,11 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 - **Star cluster:** 512 stars pull each other (direct N-body, SSE2 across jobs), some
   leaving trails; the stats panel's Gravity section shows the steps and pairs a tick
   (ADR 0021). `--camera-frame "star cluster"` starts there.
+- **Orbits:** a planet, its moon and a relay on rails, and a courier coasting between the
+  two on patched conics. Debug drawing shows the orbits, the moon's sphere of influence, the
+  Lagrange points (green: stable) and where the courier will go; the stats panel's Orbits
+  section says what it meets next and has buttons to burn (ADR 0023).
+  `--camera-frame planet` or `--camera-frame "planet's moon"` starts there.
 - **Diagnostics (F4):** live graphs of how far each probed gravity system's energy, momentum
   and angular momentum have drifted (`plato.GravityProbe`), and of the orbit lab's energy
   errors, integrator by integrator (ADR 0022). `--diagnostics` opens it at start. Export the
@@ -85,8 +90,8 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   `--headless`.
 - **Screenshots:** F12 saves the frame as a PNG in `bin/screenshots/`;
   `--screenshot FILE` saves one near the end of a `--frames N` run (frame 120 otherwise).
-- **Debug drawing (F3):** a grid, the ship's velocity and acceleration, trails, bounding
-  spheres and axes, switched in the stats panel; the inspector's selection is outlined
+- **Debug drawing (F3):** a grid, the ship's velocity and acceleration, trails, orbits,
+  bounding spheres and axes, switched in the stats panel; the inspector's selection is outlined
   over everything. Engine code draws with `render::DebugDraw` (ADR 0015).
 - **Inspector (F2):** every entity, as a tree, with its components' fields; every loaded
   definition, edited as a copy and applied or saved to its file. "Save over the scene

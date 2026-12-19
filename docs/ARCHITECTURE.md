@@ -53,8 +53,8 @@ plato-engine/
 │  ├─ geometry/   CPU meshes: primitives, asteroids, shapes as definitions, optimising,
 │  │              cooked .pmesh files
 │  ├─ cook/       asset import (glTF) and the cooker: source files into cooked files
-│  ├─ sim/        reference frames, integrators, N-body gravity, diagnostics (so far);
-│  │              orbital mechanics, time control to come
+│  ├─ sim/        reference frames, integrators, N-body gravity, diagnostics, orbits
+│  │              (so far); time control to come
 │  ├─ physics/    Jolt bridge (rigid bodies, collision), gravity coupling
 │  ├─ voxel/      chunk storage, meshing, generation, voxel collision
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
@@ -84,7 +84,7 @@ ui ──► render ──► rhi ──► platform ──► core
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
 cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
-sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022)
+sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
@@ -311,7 +311,8 @@ list is cleared. Trails are the one thing kept, by whoever moves (`render::Trail
 | Sparse set (EnTT) | Component storage | 2 |
 | Command buffer (deferred ops) | Structural ECS changes during iteration; undo/redo | 2 |
 | SoA body arrays (`x[], y[], z[], vx[]…`) | N-body hot loops, SIMD, GPU upload | 4 |
-| Timeline buffer (time-indexed samples) | Orbit prediction lines, replay, probes | 4 |
+| Conic path (`sim::ConicPath`: solved segments, each about one body) | Coasting craft and their prediction lines (ADR 0023) | 4 |
+| Timeline buffer (time-indexed samples) | Replay, probes | 4 |
 | Reference-frame tree (`sim::FrameTree`, frames as entities) | Barycentric → body-inertial → body-fixed → ship-local (ADR 0019) | 4 |
 | Chunk hash map (`ivec3 → Chunk`) + palette compression | Voxel bodies (`voxel::VoxelVolume`, ADR 0016) | 3 |
 | BVH | Render culling (Jolt has its own for collision) | 3–7 |
@@ -394,7 +395,8 @@ Compiler baseline: **C++23** (GCC 14+, Clang 18+, MSVC 17.10+), 64-bit only. Avo
   before running the destructors in it, so a `thread_local std::vector` corrupts the heap when its
   thread exits, now and then. Use a local, or one per job-system thread, owned by whoever owns the
   jobs. A `thread_local` that is trivially destructible is fine.
-- **Coordinate convention:** pick right-handed, Y-up or Z-up, and write it down. Astronomy data
-  is usually Z-up (ecliptic/equatorial), and glTF is Y-up. Convert at import time, never at runtime.
+- **Coordinate convention:** right-handed and Y-up, as glTF is. Astronomy data is usually Z-up
+  (ecliptic/equatorial): convert at import time, never at runtime. A vector (x, y, z) becomes
+  (x, z, -y); orbital elements need no change, being measured from the frame's x-z plane (ADR 0023).
 - **Units:** SI everywhere inside the engine. Use helper literals (`1.0_km`, `1.0_AU`, `1.0_day`)
   for readability, but never store anything in non-SI units.

@@ -1,9 +1,9 @@
 # plato::sim: the simulation's own model of space and time. So far: reference frames
 # (a tree of frames, conversions between them, frames as ECS entities), integrators
 # (five methods behind one IntegratorDef), N-body gravity (a SIMD, job-parallel kernel;
-# GravitySystem entities) and diagnostics (probes of energy and momentum). Orbits follow
-# (Phase 4). Never depends on render,
-# rhi, platform or ui: headless runs and tests use it as it is.
+# GravitySystem entities), diagnostics (probes of energy and momentum) and orbits (conics,
+# patched conics, bodies on rails). Never depends on render, rhi, platform or ui: headless
+# runs and tests use it as it is.
 
 add_library(plato_sim
     src/diagnostics.cpp
@@ -12,6 +12,9 @@ add_library(plato_sim
     src/gravity.cpp
     src/integrators.cpp
     src/nbody.cpp
+    src/orbit.cpp
+    src/patched_conics.cpp
+    src/rails.cpp
 )
 add_library(plato::sim ALIAS plato_sim)
 

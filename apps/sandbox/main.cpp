@@ -124,6 +124,7 @@
 
 #include "diagnostics.hpp"
 #include "orbit_lab.hpp"
+#include "orbits.hpp"
 #include "scene.hpp"
 #include "screenshot.hpp"
 #include "voxels.hpp"
@@ -632,7 +633,7 @@ private:
 
     /// Swaps in a scene; if it fails, the running one stays.
     void replace_scene(const ecs::WorldDef& scene, const std::string& what, const Frame& frame) {
-        auto ship = load_scene(world_, scene);
+        auto ship = load_scene(world_, scene, frame.loop.clock().sim_time());
         if (!ship) {
             if (world_.alive(ship_)) {
                 PLATO_LOG_ERROR("{}, but not loaded: {}; the running scene stays", what,
@@ -831,6 +832,10 @@ private:
                                   "acceleration (orange: what it gains in a second)");
             ImGui::SameLine();
             ImGui::Checkbox("trails", &view.trails);
+            ImGui::SameLine();
+            ImGui::Checkbox("orbits", &view.orbits);
+            ImGui::SetItemTooltip("Orbits on rails, spheres of influence, Lagrange points "
+                                  "(green: stable) and where coasting craft will go");
             ImGui::Checkbox("bounds", &view.bounds);
             ImGui::SameLine();
             ImGui::Checkbox("axes", &view.axes);
@@ -851,6 +856,7 @@ private:
             ImGui::TextDisabled("Edit assets/sandbox/environment.env.json to change them");
         }
         voxel_stats_ui(world_);
+        orbits_ui(world_, frame.loop.clock().sim_time());
         orbit_lab_ui(world_);
         gravity_ui(world_);
         ImGui::Checkbox("ImGui demo window", &show_demo_);
@@ -981,6 +987,9 @@ private:
             radius = std::max(radius, lab->semi_major_axis);
         }
         const f64 extent = frames.tree().extent(frames.id(frame));
+        if (registry.all_of<sim::Orbit>(frame)) {
+            radius = std::max(radius, extent); // a moon: with its sphere of influence
+        }
         f64 distance = radius > 0.0 ? radius * 2.5 : 40.0;
         if (extent > 0.0) {
             distance = std::min(distance, extent * 0.9);
