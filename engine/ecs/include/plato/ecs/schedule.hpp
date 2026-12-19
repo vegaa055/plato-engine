@@ -183,12 +183,11 @@ private:
                 return;
             }
         }
-        items_.push_back(
-            {.type = type,
-             .write = write,
-             .prepare = component
-                            ? [](Registry& registry) { static_cast<void>(registry.storage<T>()); }
-                            : nullptr});
+        Item item{.type = type, .write = write};
+        if (component) { // not `? :`, which GCC 14 rejects for a lambda and nullptr
+            item.prepare = [](Registry& registry) { static_cast<void>(registry.storage<T>()); };
+        }
+        items_.push_back(item);
     }
 
     std::vector<Item> items_;

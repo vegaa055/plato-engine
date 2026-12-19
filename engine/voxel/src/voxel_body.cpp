@@ -34,16 +34,16 @@ Result<> VoxelBodyDef::validate() const {
     for (const VoxelType& type : types) {
         if (type.name.empty() || !names.insert(type.name).second) {
             return fail(ErrorCode::InvalidData,
-                        "voxel type names must be unique and not empty ({:?})", type.name);
+                        "voxel type names must be unique and not empty ('{}')", type.name);
         }
     }
     for (const auto& [role, name] : {std::pair{"surface", &surface}, {"interior", &interior}}) {
         if (id_of(*name) == empty_voxel) {
-            return fail(ErrorCode::InvalidData, "{} {:?} is not one of the types", role, *name);
+            return fail(ErrorCode::InvalidData, "{} '{}' is not one of the types", role, *name);
         }
     }
     if (!vein.empty() && id_of(vein) == empty_voxel) {
-        return fail(ErrorCode::InvalidData, "vein {:?} is not one of the types", vein);
+        return fail(ErrorCode::InvalidData, "vein '{}' is not one of the types", vein);
     }
     return {};
 }

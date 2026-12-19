@@ -50,6 +50,7 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }} -- -k 0
 
       - name: Test
+        if: ${{ !cancelled() }} # after a failed build too: test what did build
         run: ctest --preset ${{ matrix.preset }}
 
   format:
