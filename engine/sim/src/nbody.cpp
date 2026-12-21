@@ -175,10 +175,12 @@ void advance(const GravitySystem& system, GravityRun& run, f64 time, f64 dt, f64
     }
 }
 
-void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySystem& system,
-                 GravityRun& run, f64 time, f64 dt, f64 normal_dt, JobSystem* jobs) {
+/// Brings the run up to date with the system's components at `time`, its probe started
+/// if it needs to be. Whether there is anything to move.
+bool prepare_system(ecs::Registry& registry, ecs::Entity entity, const GravitySystem& system,
+                    GravityRun& run, f64 time, JobSystem* jobs) {
     if (!make_integrators(system, run)) {
-        return;
+        return false;
     }
     bool changed = gather_members(registry, entity, run);
     changed |= read_bodies(registry, run);
@@ -193,7 +195,7 @@ void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySyste
         run.probe.reset();
     }
     if (run.affected.empty()) {
-        return;
+        return false;
     }
     run.state.time = time;
     if (probe != nullptr &&
@@ -202,6 +204,14 @@ void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySyste
             run.probe.emplace();
         }
         run.probe->begin(*probe, run.epoch, measure(run, jobs));
+    }
+    return true;
+}
+
+void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySystem& system,
+                 GravityRun& run, f64 time, f64 dt, f64 normal_dt, JobSystem* jobs) {
+    if (!prepare_system(registry, entity, system, run, time, jobs)) {
+        return;
     }
 
     const f64 softening = system.softening;
@@ -345,17 +355,40 @@ void init_gravity(ecs::World& world) {
     }
 }
 
-void step_gravity(ecs::World& world, f64 time, f64 dt, JobSystem* jobs, f64 normal_dt) {
+namespace {
+
+/// Every system's run, those of systems that are gone dropped.
+std::unordered_map<ecs::Entity, GravityRun>& current_runs(ecs::World& world) {
     init_gravity(world);
-    ecs::Registry& registry = world.registry();
+    const ecs::Registry& registry = world.registry();
     auto& runs = world.resources().get<GravityRuns>().runs;
     std::erase_if(runs, [&registry](const auto& entry) {
         return !registry.valid(entry.first) || !registry.all_of<GravitySystem>(entry.first);
     });
+    return runs;
+}
+
+} // namespace
+
+void start_gravity(ecs::World& world, f64 time, JobSystem* jobs) {
+    auto& runs = current_runs(world);
+    ecs::Registry& registry = world.registry();
+    for (auto [entity, system] : registry.view<GravitySystem>().each()) {
+        static_cast<void>(prepare_system(registry, entity, system, runs[entity], time, jobs));
+    }
+}
+
+void step_gravity(ecs::World& world, f64 time, f64 dt, JobSystem* jobs, f64 normal_dt) {
+    auto& runs = current_runs(world);
+    ecs::Registry& registry = world.registry();
     for (auto [entity, system] : registry.view<GravitySystem>().each()) {
         step_system(registry, entity, system, runs[entity], time, dt,
                     normal_dt > 0.0 ? normal_dt : dt, jobs);
     }
+}
+
+SystemTotals measure_gravity(GravityRun& run, JobSystem* jobs) {
+    return measure(run, jobs);
 }
 
 WarpLimit gravity_warp_limit(const ecs::World& world, f64 normal_dt) {

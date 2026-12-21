@@ -170,11 +170,18 @@ add_executable(plato_sim_tests
     sim/test_orbit.cpp
     sim/test_patched_conics.cpp
     sim/test_rails.cpp
+    sim/test_scenario.cpp
     sim/test_time_warp.cpp
 )
 target_link_libraries(plato_sim_tests PRIVATE plato::sim doctest::doctest)
+target_compile_definitions(plato_sim_tests PRIVATE PLATO_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets")
 plato_set_compile_options(plato_sim_tests)
 add_test(NAME plato_sim_tests COMMAND plato_sim_tests)
+
+# --- simrun: the shipped scenario, a month of it, as a program run ----------------
+add_test(NAME simrun_sun_earth_moon
+         COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/sun_earth_moon.scenario.json
+                 --duration 2592000 --quiet --assets ${PROJECT_SOURCE_DIR}/assets)
 
 # --- ui: stats widgets (ImGui without a window or GPU) ---------------------------
 add_executable(plato_ui_tests

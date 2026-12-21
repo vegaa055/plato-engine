@@ -620,6 +620,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto registered = sim::register_types(types); !registered) {
         return registered;
     }
+    if (auto registered = sim::register_scenario_types(types); !registered) {
+        return registered;
+    }
     if (auto registered = register_orbit_lab_types(types); !registered) {
         return registered;
     }
@@ -631,7 +634,8 @@ Result<> add_components(ecs::ComponentTypes& components) {
          {components.add<ecs::Transform>(), components.add<Velocity>(), components.add<Spin>(),
           components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
           components.add<Traced>(), components.add<Environment>(), add_voxel_components(components),
-          sim::add_components(components), add_orbit_lab_components(components)}) {
+          sim::add_components(components), sim::add_scenario_components(components),
+          add_orbit_lab_components(components)}) {
         if (!added) {
             return added;
         }
@@ -691,9 +695,12 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
         if (!spawned) {
             return std::unexpected(std::move(spawned.error()));
         }
+        if (auto placed = sim::apply_initial_orbits(trial); !placed) {
+            return std::unexpected(std::move(placed.error()));
+        }
         const auto ships = trial.registry().view<ShipTuning>();
-        if (ships.size() != 1) {
-            return fail(ErrorCode::InvalidData, "the scene needs exactly one ship, not {}",
+        if (ships.size() > 1) {
+            return fail(ErrorCode::InvalidData, "the scene can have one ship, not {}",
                         ships.size());
         }
         for (auto [entity, tuning] : ships.each()) {
@@ -713,6 +720,9 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
         return std::unexpected(std::move(spawned.error())); // a prefab changed in between
     }
     sim::place_on_rails(world, scene.time);
+    if (auto placed = sim::apply_initial_orbits(world); !placed) {
+        return std::unexpected(std::move(placed.error()));
+    }
     ecs::Entity ship = ecs::null_entity;
     for (auto [entity, tuning] : world.registry().view<ShipTuning>().each()) {
         ship = entity;

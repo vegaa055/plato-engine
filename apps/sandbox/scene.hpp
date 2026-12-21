@@ -70,6 +70,7 @@
 #include <plato/sim/frames.hpp>
 #include <plato/sim/nbody.hpp>
 #include <plato/sim/rails.hpp>
+#include <plato/sim/scenario.hpp>
 
 #include <filesystem>
 #include <map>
@@ -334,9 +335,10 @@ usize refresh_render_library(RenderLibrary& library, render::Renderer& renderer)
 void init_world(ecs::World& world, ActionMap actions, SceneServices services,
                 RenderLibrary library);
 
-/// Replaces the world's entities with a world file's. Returns the ship: the scene must
-/// have exactly one entity with ShipTuning, and its definition must load. On failure
-/// the world is unchanged. Set the clock to the scene's time.
+/// Replaces the world's entities with a world file's, its initial orbits placed
+/// (plato.InitialOrbit). Returns the ship, or null if it has none (a scenario): the scene
+/// can have one entity with ShipTuning, and its definition must load. On failure the
+/// world is unchanged. Set the clock to the scene's time.
 [[nodiscard]] Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene);
 
 /// `scripted`: full thrust along +x instead of reading input (the headless check).

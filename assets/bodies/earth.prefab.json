@@ -1,0 +1,11 @@
+{
+  "$type": "plato.Prefab@1",
+  "$id": "body.earth",
+  "root": {
+    "name": "Earth",
+    "components": {
+      "plato.Transform": {},
+      "plato.GravitySource": { "gm": 3.986004418e14, "radius": 6.3710e6 }
+    }
+  }
+}

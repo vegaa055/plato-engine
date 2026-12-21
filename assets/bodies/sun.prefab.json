@@ -1,0 +1,11 @@
+{
+  "$type": "plato.Prefab@1",
+  "$id": "body.sun",
+  "root": {
+    "name": "Sun",
+    "components": {
+      "plato.Transform": {},
+      "plato.GravitySource": { "gm": 1.32712440018e20, "radius": 6.957e8 }
+    }
+  }
+}

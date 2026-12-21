@@ -1,0 +1,11 @@
+{
+  "$type": "plato.Prefab@1",
+  "$id": "body.moon",
+  "root": {
+    "name": "Moon",
+    "components": {
+      "plato.Transform": {},
+      "plato.GravitySource": { "gm": 4.9028000661e12, "radius": 1.7374e6 }
+    }
+  }
+}

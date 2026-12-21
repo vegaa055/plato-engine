@@ -54,7 +54,7 @@ plato-engine/
 │  │              cooked .pmesh files
 │  ├─ cook/       asset import (glTF) and the cooker: source files into cooked files
 │  ├─ sim/        reference frames, integrators, N-body gravity, diagnostics, orbits,
-│  │              time warp limits
+│  │              time warp limits, scenarios and their runs
 │  ├─ physics/    Jolt bridge (rigid bodies, collision), gravity coupling
 │  ├─ voxel/      chunk storage, meshing, generation, voxel collision
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
@@ -64,7 +64,7 @@ plato-engine/
 ├─ apps/
 │  ├─ cook/       plato-cook: cooks every asset that needs it (run by the build)
 │  ├─ sandbox/    the interactive test-bed
-│  ├─ simrun/     headless CLI: runs a ScenarioDef, writes CSV/binary output
+│  ├─ simrun/     headless CLI: runs a ScenarioDef, writes CSV
 │  └─ editor/     (later) the full editor
 ├─ assets/        source assets (JSON defs, glTF, textures)
 ├─ tools/         scripts that make source assets (tools/models/make_station.py)
@@ -84,7 +84,7 @@ ui ──► render ──► rhi ──► platform ──► core
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
 cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
-sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023. Time warp: ADR 0024)
+sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023. Time warp: ADR 0024. Scenarios: ADR 0025)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
@@ -162,13 +162,16 @@ is exact at any `dt`; stepped motion splits it, and gravity switches to its
 | **Component** | Yes, per entity | ECS storage | `SimPosition`, `SimVelocity`, `Mass`, `FuelTank`, `DefLink<ShipDef>` |
 | **Snapshot** | No (once published) | Ring/triple buffer, replay file | `SimSnapshot` (time + SoA arrays of body states) |
 
-A **Scenario** is itself a definition asset. It describes a whole simulation setup: bodies,
-initial conditions, integrator, duration and output probes. The sandbox, the editor and the
-headless `simrun` CLI all load the same scenario files.
+A **Scenario** is itself a definition (`sim::ScenarioDef`; ADR 0025): a world, as in a world
+file, and how to run it: its duration, its tick, and what to record. Bodies are prefabs,
+started on orbits given as elements (`plato.InitialOrbit`). The sandbox and the headless
+`simrun` CLI load the same scenario files; `simrun` skips the components only the sandbox
+needs, such as its models.
 
 ### 4.2 Example: definition assets
 
-`assets/bodies/earth.def.json`
+`assets/bodies/earth.def.json` (planned: today the bodies are prefabs,
+`assets/bodies/earth.prefab.json`, with a gm and a radius)
 ```json
 {
   "$type": "plato.CelestialBodyDef@1",
@@ -181,21 +184,33 @@ headless `simrun` CLI all load the same scenario files.
 }
 ```
 
-`assets/scenarios/sun_earth_moon.scenario.json`
+`assets/scenarios/sun_earth_moon.scenario.json` (abridged; the sandbox's models and trails
+left out)
 ```json
 {
-  "$type": "plato.ScenarioDef@1",
-  "$id": "scn.sun_earth_moon",
-  "epoch": "2026-12-15T00:00:00 TDB",
-  "frame": "ssb_inertial",
-  "integrator": { "def": "int.yoshida4", "dt": 60.0 },
-  "bodies": [
-    { "def": "body.sun" },
-    { "def": "body.earth", "orbit": { "parent": "body.sun",   "a": 1.495978707e11, "e": 0.0167 } },
-    { "def": "body.moon",  "orbit": { "parent": "body.earth", "a": 3.844e8,        "e": 0.0549 } }
-  ],
-  "probes": [ { "kind": "total_energy", "every_s": 3600 } ],
-  "duration_s": 31557600
+  "$type": "plato.Scenario@1",
+  "$id": "scenarios.sun_earth_moon",
+  "duration": 31557600,
+  "tick": 3600,
+  "record": { "every": 86400, "bodies": ["Earth", "Moon"], "relative_to": "Sun",
+              "systems": ["solar system"] },
+  "world": { "entities": [ {
+    "name": "solar system",
+    "components": {
+      "plato.Transform": {}, "plato.ReferenceFrame": { "extent": 1e12 },
+      "plato.GravitySystem": { "integrator": { "method": "yoshida4", "max_step": 600 },
+                               "warp_integrator": { "method": "yoshida4", "max_step": 3600 } },
+      "plato.GravityProbe": { "every_s": 3600 }
+    },
+    "children": [
+      { "prefab": "body.sun", "components": { "plato.GravityAffected": {} } },
+      { "prefab": "body.earth", "components": { "plato.GravityAffected": {},
+          "plato.InitialOrbit": { "around": "Sun",
+            "elements": { "semi_major_axis": 1.495978707e11, "eccentricity": 0.0167086 } } } },
+      { "prefab": "body.moon", "components": { "plato.GravityAffected": {},
+          "plato.InitialOrbit": { "around": "Earth",
+            "elements": { "semi_major_axis": 3.84399e8, "eccentricity": 0.0549 } } } }
+    ] } ] }
 }
 ```
 

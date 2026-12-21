@@ -144,6 +144,12 @@ struct GravityRuns {
 [[nodiscard]] Result<> add_gravity_components(ecs::ComponentTypes& components);
 /// Adds the GravityRuns resource.
 void init_gravity(ecs::World& world);
+/// Brings every system's run up to date with its components at `time`, without moving
+/// anything: what step_gravity() does first. For measuring a world just loaded.
+void start_gravity(ecs::World& world, f64 time, JobSystem* jobs = nullptr);
+/// A system's energy and momenta now (start_gravity() or step_gravity() first), as its
+/// probe would measure them.
+[[nodiscard]] SystemTotals measure_gravity(GravityRun& run, JobSystem* jobs = nullptr);
 /// Advances every system by `dt` from `time` (the tick's start), as "Gravity" does.
 /// Adds GravityRuns if it is missing. `normal_dt`: the normal tick length, of which `dt`
 /// is a whole multiple at high time warp; 0: `dt` is normal.

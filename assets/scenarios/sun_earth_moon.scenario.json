@@ -1,0 +1,56 @@
+{
+  "$type": "plato.Scenario@1",
+  "$id": "scenarios.sun_earth_moon",
+  "duration": 31557600,
+  "tick": 3600,
+  "record": {
+    "every": 86400,
+    "bodies": ["Earth", "Moon"],
+    "relative_to": "Sun",
+    "systems": ["solar system"]
+  },
+  "world": {
+    "entities": [
+      {
+        "name": "solar system",
+        "components": {
+          "plato.Transform": {},
+          "plato.ReferenceFrame": { "extent": 1e12 },
+          "plato.GravitySystem": {
+            "integrator": { "method": "yoshida4", "max_step": 600 },
+            "warp_integrator": { "method": "yoshida4", "max_step": 3600 }
+          },
+          "plato.GravityProbe": { "every_s": 3600 }
+        },
+        "children": [
+          { "prefab": "body.sun",
+            "components": {
+              "plato.Transform": { "scale": [1.3914e9, 1.3914e9, 1.3914e9] },
+              "plato.GravityAffected": {},
+              "sandbox.Model": { "mesh": "sandbox.meshes.planet", "material": "sandbox.materials.glow",
+                                 "tint": [1, 0.8, 0.45] } } },
+          { "prefab": "body.earth",
+            "components": {
+              "plato.Transform": { "scale": [1.2742e7, 1.2742e7, 1.2742e7] },
+              "plato.GravityAffected": {},
+              "plato.InitialOrbit": { "around": "Sun",
+                "elements": { "semi_major_axis": 1.495978707e11, "eccentricity": 0.0167086,
+                              "argument_of_periapsis": 1.9933 } },
+              "sandbox.Model": { "mesh": "sandbox.meshes.planet", "material": "sandbox.materials.planet",
+                                 "tint": [0.35, 0.55, 1] },
+              "sandbox.Traced": { "points": 1200, "spacing": 8e8, "color": [0.4, 0.7, 1] } } },
+          { "prefab": "body.moon",
+            "components": {
+              "plato.Transform": { "scale": [3.4748e6, 3.4748e6, 3.4748e6] },
+              "plato.GravityAffected": {},
+              "plato.InitialOrbit": { "around": "Earth",
+                "elements": { "semi_major_axis": 3.84399e8, "eccentricity": 0.0549,
+                              "inclination": 0.0898 } },
+              "sandbox.Model": { "mesh": "sandbox.meshes.moon", "material": "sandbox.materials.chalk",
+                                 "tint": [0.8, 0.8, 0.85] },
+              "sandbox.Traced": { "points": 6000, "spacing": 1.5e8, "color": [0.85, 0.85, 0.9] } } }
+        ]
+      }
+    ]
+  }
+}

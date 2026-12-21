@@ -51,6 +51,25 @@ The sandbox cooks a missing or stale mesh before loading it, and with hot reload
 re-exporting the `.glb` (or editing its definition) cooks it and swaps it in while it
 runs. `--cooked-only` loads the cooked files as they are, as a shipped program would.
 
+### Scenarios and `simrun`
+
+A scenario (`assets/scenarios/sun_earth_moon.scenario.json`) is a world and how to run it:
+how long, in what ticks, and what to record. Bodies come from prefabs in `assets/bodies/`
+and start on orbits given as elements (`plato.InitialOrbit`; ADR 0025). `simrun` runs one
+without a window:
+
+```powershell
+build\release\bin\simrun.exe assets\scenarios\sun_earth_moon.scenario.json --out run.csv
+```
+
+It writes the recorded bodies' states and the drift of each gravity system as CSV, one row
+per `record.every`, and prints the worst drift and a hash of the final state: two runs that
+agree bit for bit have the same hash. `--duration S` runs another length, `--no-parallel`
+runs on one thread (the same bits), `--threads N`, `--assets DIR`, `--quiet`. Components it
+does not simulate, such as the sandbox's models, are skipped and named. The sandbox shows
+the same file: `sandbox --scenario assets\scenarios\sun_earth_moon.scenario.json
+--camera-frame "solar system" --time-scale 1048576` (F4 for the energy graph).
+
 ### Shader hot reload
 
 Shaders are written in [Slang](https://shader-slang.org) (`engine/render/shaders/`, shared
@@ -192,6 +211,7 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--no-vsync`, `--frames-in-flight N`, `--resize-stress`, `--voxel-stress`,
                `--screenshot FILE`, `--no-hot-reload`, `--cooked-only`,
                `--no-ui`, `--world FILE` (start from a save), `--save-world FILE`,
+               `--scenario FILE` (start from a scenario's world; it may have no ship),
                `--no-parallel` (every system on the main thread), `--threads N`,
                `--inspector` (open the inspector on the ship),
                `--camera-frame NAME` (start the camera in a reference frame);
@@ -210,6 +230,8 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
                sandbox/environment.env.json the sun, shadows and sky; edit any of them while
                the sandbox runs
 apps/cook/      plato-cook: cooks every imported mesh that needs it (run by the build)
+apps/simrun/   simrun: runs a scenario without a window and writes what it records as CSV
+               (scenarios in assets/scenarios/, the bodies they use in assets/bodies/)
 tools/         scripts that make source assets
 tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions

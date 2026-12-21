@@ -36,10 +36,12 @@
 #include <plato/ecs/component_types.hpp>
 #include <plato/ecs/world.hpp>
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace plato::ecs {
@@ -88,6 +90,10 @@ struct SpawnContext {
     const ComponentTypes* components = nullptr;
     /// Where "prefab" names are looked up. Null: entities that use a prefab are refused.
     assets::AssetRegistry* assets = nullptr;
+    /// Asked about a component of a type `components` does not know: true skips it (a
+    /// program that does not draw can leave out what only drawing needs). Unset, or false:
+    /// spawning fails.
+    std::function<bool(std::string_view type)> skip_unknown = {};
 };
 
 /// Prefabs used inside prefabs, at most this deep (a prefab that uses itself stops here).

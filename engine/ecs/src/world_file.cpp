@@ -100,6 +100,9 @@ private:
         for (const auto& [type_name, value] : def.components) {
             const ComponentType* type = context_.components->find(type_name);
             if (type == nullptr) {
+                if (context_.skip_unknown && context_.skip_unknown(type_name)) {
+                    continue;
+                }
                 return fail(ErrorCode::InvalidData, "{}: unknown component type '{}'", path,
                             type_name);
             }

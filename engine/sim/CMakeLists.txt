@@ -15,11 +15,12 @@ add_library(plato_sim
     src/orbit.cpp
     src/patched_conics.cpp
     src/rails.cpp
+    src/scenario.cpp
 )
 add_library(plato::sim ALIAS plato_sim)
 
 target_include_directories(plato_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(plato_sim PUBLIC plato::core plato::reflect plato::ecs)
+target_link_libraries(plato_sim PUBLIC plato::core plato::reflect plato::ecs plato::assets)
 
 plato_set_compile_options(plato_sim)
 # Determinism (ADR 0021): never fuse a multiply and an add, which would round differently

@@ -102,7 +102,7 @@ against a starfield.
 | 4.4 ✅ | Diagnostics | Probes for total energy, linear and angular momentum (`plato.GravityProbe`); ImPlot live graphs (F4), the orbit lab's integrators compared; CSV export, headless too (`--probe-csv`) (ADR 0022) |
 | 4.5 ✅ | Orbital toolkit | State vector ↔ Keplerian elements, Kepler's-equation solver, conics of every kind (`sim::Conic`); bodies **on rails** (`plato.Orbit`), craft coasting on patched conics between spheres of influence (`plato.Coast`), Lagrange points; the path drawn is the path flown (ADR 0023) |
 | 4.6 ✅ | Time control | Pause, single-step; time warp by longer ticks, never larger steps (`FixedStepClock`); gravity switches integrator by the tick's length (`warp_integrator`); what cannot keep up holds the warp back and is named (`sim::WarpLimit`); world files hold their time (ADR 0024) |
-| 4.7 | `simrun` CLI | Headless runner: `simrun scenario.json --out run.csv`. Same scenario files as the sandbox |
+| 4.7 ✅ | `simrun` CLI | Headless runner: `simrun scenario.json --out run.csv`. Same scenario files as the sandbox (`--scenario`); bodies as prefabs, starting orbits as elements of centres of mass (`plato.InitialOrbit`), state hashes; the Sun–Earth–Moon year checked against the sky (ADR 0025) |
 
 **Physics truth tests (in CI):**
 - A two-body circular orbit returns to its start within tolerance after 1,000 periods (symplectic integrators).

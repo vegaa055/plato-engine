@@ -35,6 +35,10 @@
 //   sandbox --ticks N | --frames N stop after N ticks / frames
 //   sandbox --world FILE           start from a world file (a save) instead of the
 //                                  asset sandbox.scene
+//   sandbox --scenario FILE        start from a scenario's world (what simrun runs; it
+//                                  may have no ship): sandbox --scenario
+//                                  assets/scenarios/sun_earth_moon.scenario.json
+//                                  --camera-frame "solar system" --time-scale 262144
 //   sandbox --save-world FILE      save the world to FILE on the way out
 //   sandbox --probe-csv FILE       write the gravity probes' samples (energy, momentum,
 //                                  their drift) to FILE on the way out
@@ -166,6 +170,7 @@ struct Options {
     std::string camera_frame; ///< start the camera in this frame (by name)
     std::string gpu;
     std::string world;      ///< a world file to start from, instead of sandbox.scene
+    std::string scenario;   ///< a scenario, whose world to start from
     std::string save_world; ///< where to save the world at exit
     std::string probe_csv;  ///< where to write the gravity probes' samples at exit
     f64 time_scale = 1.0;
@@ -220,6 +225,8 @@ Options parse_options(std::span<char*> args) {
             options.gpu = args[++i];
         } else if (arg == "--world" && has_value) {
             options.world = args[++i];
+        } else if (arg == "--scenario" && has_value) {
+            options.scenario = args[++i];
         } else if (arg == "--save-world" && has_value) {
             options.save_world = args[++i];
         } else if (arg == "--probe-csv" && has_value) {
@@ -538,7 +545,9 @@ public:
         // Interpolated between the last two ticks for smooth display at any frame rate.
         const ShipState ship = state();
         const dvec3 shown = // in the ship's frame
-            ecs::interpolated_world_transform(world_.registry(), ship_, frame.alpha).position;
+            has_ship()
+                ? ecs::interpolated_world_transform(world_.registry(), ship_, frame.alpha).position
+                : dvec3(0.0);
         ship_shown_ = shown;
 
         if (renderer_ != nullptr) {
@@ -600,16 +609,25 @@ public:
         const std::string status =
             clock.paused() ? " [paused]" : std::format(" x{:.4g}", clock.running_scale());
         const dvec3 eye = follow_ ? camera_.position + shown : camera_.position;
+        const std::string ship_text =
+            has_ship() ? std::format(" | ship ({:+.1f}, {:+.1f}) m, ({:+.1f}, {:+.1f}) m/s",
+                                     shown.x, shown.y, ship.velocity.x, ship.velocity.y)
+                       : std::string();
         window_->set_title(std::format(
-            "Plato sandbox | t {:.2f} s{} | ship ({:+.1f}, {:+.1f}) m, ({:+.1f}, {:+.1f}) m/s "
-            "| camera ({:+.0f}, {:+.0f}, {:+.0f}) in {} {:.0f} m/s{} | {:.0f} fps",
-            clock.sim_time(), status, shown.x, shown.y, ship.velocity.x, ship.velocity.y, eye.x,
-            eye.y, eye.z, camera_frame_name(), controller_.speed, follow_ ? " following" : "",
+            "Plato sandbox | t {:.2f} s ({:.2f} days){}{} | camera ({:+.4g}, {:+.4g}, {:+.4g}) "
+            "in {} {:.4g} m/s{} | {:.0f} fps",
+            clock.sim_time(), clock.sim_time() / 86'400.0, status, ship_text, eye.x, eye.y, eye.z,
+            camera_frame_name(), controller_.speed, follow_ ? " following" : "",
             stats.frames_per_second));
     }
 
-    /// The ship at the latest tick.
+    /// Whether the scene has a ship (a scenario may not).
+    [[nodiscard]] bool has_ship() const { return world_.alive(ship_); }
+    /// The ship at the latest tick; zero without one.
     [[nodiscard]] ShipState state() const {
+        if (!has_ship()) {
+            return {};
+        }
         const ecs::Registry& registry = world_.registry();
         return {.position = registry.get<ecs::Transform>(ship_).position,
                 .velocity = registry.get<Velocity>(ship_).linear};
@@ -706,6 +724,9 @@ private:
             PLATO_LOG_FATAL("{}, and the world lost: {}", what, ship.error());
             frame.loop.request_quit();
             return;
+        }
+        if (!world_.alive(*ship)) {
+            set_follow(false); // nothing to follow
         }
         ship_ = *ship;
         frame.loop.clock().set_sim_time(scene.time);
@@ -836,11 +857,13 @@ private:
             }
             ImGui::EndDisabled();
             time_warp_ui(clock, loop);
-            const dvec3 velocity = world_.registry().get<Velocity>(ship_).linear;
-            ImGui::Text("ship  (%+.2f, %+.2f) m  (%+.2f, %+.2f) m/s", ship.x, ship.y, velocity.x,
-                        velocity.y);
-            if (ImGui::Button("reset ship (R)")) {
-                ecs::send_event(world_, ShipCommand::Reset);
+            if (has_ship()) {
+                const dvec3 velocity = world_.registry().get<Velocity>(ship_).linear;
+                ImGui::Text("ship  (%+.2f, %+.2f) m  (%+.2f, %+.2f) m/s", ship.x, ship.y,
+                            velocity.x, velocity.y);
+                if (ImGui::Button("reset ship (R)")) {
+                    ecs::send_event(world_, ShipCommand::Reset);
+                }
             }
             if (const auto* library = world_.resources().find<RenderLibrary>();
                 library != nullptr && library->imported > 0) {
@@ -978,7 +1001,7 @@ private:
     }
 
     void set_follow(bool follow) {
-        if (follow == follow_) {
+        if (follow == follow_ || (follow && !has_ship())) {
             return;
         }
         follow_ = follow;
@@ -1307,11 +1330,25 @@ int main(int argc, char** argv) {
         PLATO_LOG_FATAL("Could not list the saved components: {}", added.error());
         return EXIT_FAILURE;
     }
-    // The scene: the asset (rebuilt when its file changes), or a world file named on
-    // the command line.
+    // The scene: the asset (rebuilt when its file changes), or a world file or scenario
+    // named on the command line.
     assets::AssetHandle<ecs::WorldDef> scene_asset;
     std::optional<ecs::WorldDef> scene_file;
-    if (options.world.empty()) {
+    if (!options.world.empty() && !options.scenario.empty()) {
+        PLATO_LOG_FATAL("--world or --scenario, not both");
+        return EXIT_FAILURE;
+    }
+    if (!options.scenario.empty()) {
+        auto read = files::read_text(options.scenario).and_then([&](const std::string& text) {
+            return reflect::from_json<sim::ScenarioDef>(types, text);
+        });
+        if (!read) {
+            PLATO_LOG_FATAL("Could not read the scenario {}: {}", options.scenario, read.error());
+            return EXIT_FAILURE;
+        }
+        // Its world; the run's length and record are simrun's.
+        scene_file = std::move(read->world);
+    } else if (options.world.empty()) {
         auto loaded = asset_registry->load_now<ecs::WorldDef>("sandbox.scene");
         if (!loaded) {
             PLATO_LOG_FATAL("Could not load the scene: {}", loaded.error());
@@ -1329,7 +1366,9 @@ int main(int argc, char** argv) {
         scene_file = std::move(*read);
     }
     const ecs::WorldDef& scene = scene_file ? *scene_file : *scene_asset;
-    const std::string scene_name = scene_file ? options.world : std::string(scene_asset.name());
+    const std::string scene_name =
+        !options.scenario.empty() ? options.scenario
+                                  : (scene_file ? options.world : std::string(scene_asset.name()));
     // Optional: without it, a boost leaves no puff.
     auto puff = asset_registry->load_now<ecs::PrefabDef>("sandbox.prefabs.puff");
     if (!puff) {
@@ -1410,9 +1449,15 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
     // The ship's definition, kept for the headless check.
-    const ShipDef ship_def = *world.registry().get<ShipTuning>(*ship).def;
-    PLATO_LOG_INFO("{} types registered; scene {}: {} entities; ship {} kg, {} N", types.size(),
-                   scene_name, world.size(), ship_def.mass, ship_def.max_thrust);
+    std::optional<ShipDef> ship_def;
+    if (world.alive(*ship)) {
+        ship_def = *world.registry().get<ShipTuning>(*ship).def;
+        PLATO_LOG_INFO("{} types registered; scene {}: {} entities; ship {} kg, {} N", types.size(),
+                       scene_name, world.size(), ship_def->mass, ship_def->max_thrust);
+    } else {
+        PLATO_LOG_INFO("{} types registered; scene {}: {} entities, no ship", types.size(),
+                       scene_name, world.size());
+    }
 
     const MainLoopConfig config{
         .mode = options.headless ? LoopMode::Headless : LoopMode::Windowed,
@@ -1450,8 +1495,8 @@ int main(int argc, char** argv) {
     const RunSummary summary = loop.run(app);
     PLATO_LOG_INFO("Ran {} frames and {} ticks: {:.2f} simulated s in {:.3f} real s",
                    summary.frames, summary.ticks, summary.sim_seconds, summary.real_seconds);
-    if (options.headless) {
-        report_headless_check(ship_def, app.state(), summary, loop.clock().tick_seconds());
+    if (options.headless && ship_def) {
+        report_headless_check(*ship_def, app.state(), summary, loop.clock().tick_seconds());
     }
     bool ok = !app.render_failed();
     if (!options.save_world.empty()) {

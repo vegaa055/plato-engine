@@ -15,6 +15,8 @@
 #include <filesystem>
 #include <format>
 #include <string>
+#include <string_view>
+#include <vector>
 
 using namespace plato;
 using namespace plato::ecs;
@@ -278,6 +280,34 @@ TEST_CASE("Spawning is all or nothing, and the error names the entity") {
     fails_with(R"({"test.Health": {"valu": 1}})", "b/c: test.Health");
     fails_with(R"({"test.Health": {"value": -1}})", "health must not be negative");
     fails_with(R"({"plato.Transform": {"position": [1, 2]}})", "b/c: plato.Transform");
+}
+
+TEST_CASE("A program can skip the components it does not know, if it chooses") {
+    const Fixture fixture;
+    const WorldDef def = fixture.parse(R"json({"$type": "plato.World@1", "entities": [
+        {"name": "a", "components": {"plato.Transform": {}, "other.Model": {"mesh": 3},
+                                     "other.Glow": {}}}]})json");
+    std::vector<std::string> asked;
+    SpawnContext context = fixture.context();
+    context.skip_unknown = [&](std::string_view type) {
+        asked.emplace_back(type);
+        return type != "other.Glow";
+    };
+    World world;
+    auto refused = spawn_world(world, def, context);
+    REQUIRE_FALSE(refused); // other.Glow is not skipped
+    CHECK(refused.error().message.contains("unknown component type 'other.Glow'"));
+    CHECK(world.size() == 0);
+    CHECK(asked == std::vector<std::string>{"other.Glow"}); // in name order; it stopped there
+
+    asked.clear();
+    context.skip_unknown = [&](std::string_view type) {
+        asked.emplace_back(type);
+        return true;
+    };
+    REQUIRE(spawn_world(world, def, context));
+    CHECK(world.registry().all_of<Transform>(find_named(world, "a")));
+    CHECK(asked == std::vector<std::string>{"other.Glow", "other.Model"}); // known: not asked
 }
 
 TEST_CASE("Components written at an older version are migrated") {
