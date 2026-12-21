@@ -352,13 +352,17 @@ endif()
 # links it, so only plato::physics links it, privately, and no public header of ours
 # includes Jolt: every file that sees Jolt sees the same defines (ADR 0026).
 #
-# The static MSVC runtime is Jolt's default and would not link with ours. MinGW's GCC
-# cannot align the stack for 256-bit AVX values (double precision's vectors), so there
-# Jolt keeps to SSE4.2, without F16C, whose flag turns AVX on. Determinism makes that a matter of speed
-# only. Its GPU compute, debug renderer, profiler, object streams, install rules and
-# warnings-as-errors are off.
+# The static MSVC runtime is Jolt's default and would not link with ours. Jolt builds
+# without RTTI by default, but our classes derive from its (the job adapter, later
+# contact listeners), and with RTTI on they need its classes' type info, which only
+# Jolt's library holds: Linux linkers refuse them without it. MinGW's GCC cannot align
+# the stack for 256-bit AVX values (double precision's vectors), so there Jolt keeps to
+# SSE4.2, without F16C, whose flag turns AVX on. Determinism makes that a matter of
+# speed only. Its GPU compute, debug renderer, profiler, object streams, install rules
+# and warnings-as-errors are off.
 set(DOUBLE_PRECISION                   ON  CACHE BOOL "" FORCE)
 set(CROSS_PLATFORM_DETERMINISTIC       ON  CACHE BOOL "" FORCE)
+set(CPP_RTTI_ENABLED                   ON  CACHE BOOL "" FORCE)
 set(USE_STATIC_MSVC_RUNTIME_LIBRARY    OFF CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION       OFF CACHE BOOL "" FORCE)
 set(GENERATE_DEBUG_SYMBOLS             OFF CACHE BOOL "" FORCE)
