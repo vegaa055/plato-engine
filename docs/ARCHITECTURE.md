@@ -55,8 +55,8 @@ plato-engine/
 │  ├─ cook/       asset import (glTF) and the cooker: source files into cooked files
 │  ├─ sim/        reference frames, integrators, N-body gravity, diagnostics, orbits,
 │  │              time warp limits, scenarios and their runs
-│  ├─ physics/    Jolt bridge: rigid bodies and colliders, one space per frame;
-│  │              later gravity coupling
+│  ├─ physics/    Jolt bridge: rigid bodies and colliders, one space per frame,
+│  │              gravity in falling bubbles (tides, turning frames)
 │  ├─ voxel/      chunk storage, meshing, generation, voxel collision
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
 │  ├─ render/     render graph, passes, materials, camera, debug draw
@@ -86,7 +86,7 @@ physics ──► sim ──► ecs ──► assets ──► reflect ──►
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
 cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
 sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023. Time warp: ADR 0024. Scenarios: ADR 0025)
-physics ──► sim, ecs, assets, reflect, core; Jolt privately   (ADR 0026)
+physics ──► sim, ecs, assets, reflect, core; Jolt privately   (ADR 0026. Gravity: ADR 0027)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
@@ -411,7 +411,8 @@ Compiler baseline: **C++23** (GCC 14+, Clang 19+, MSVC 17.10+), 64-bit only. Avo
   `plato::physics` and no public header includes it (ADR 0026). On MinGW, Jolt keeps to SSE4.2,
   because GCC there cannot align the stack for AVX's 256-bit values.
 - **Jolt's gravity is uniform.** Set it to zero and apply gravity yourself as per-body forces
-  from `sim`, so Jolt bodies feel the same N-body field as everything else.
+  from `sim`, so Jolt bodies feel the same N-body field as everything else. Each space is a
+  bubble falling with its frame: its own sources pull in full, the rest as tides (ADR 0027).
 - **No `thread_local` with a destructor.** MinGW's GCC frees a thread's `thread_local` storage
   before running the destructors in it, so a `thread_local std::vector` corrupts the heap when its
   thread exits, now and then. Use a local, or one per job-system thread, owned by whoever owns the

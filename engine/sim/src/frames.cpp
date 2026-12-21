@@ -30,9 +30,10 @@ void on_frame_removed(ecs::Registry& registry, ecs::Entity entity) {
 }
 
 /// The world transform `alpha` of the way between ticks (the latest if there is no
-/// previous one); the identity without one.
-ecs::Transform shown(const ecs::Registry& registry, ecs::Entity entity, f64 alpha) {
-    if (!registry.all_of<ecs::WorldTransform>(entity)) {
+/// previous one), or, `now`, from the local transforms as they are; the identity without
+/// one.
+ecs::Transform shown(const ecs::Registry& registry, ecs::Entity entity, f64 alpha, bool now) {
+    if (now || !registry.all_of<ecs::WorldTransform>(entity)) {
         return ecs::compute_world_transform(registry, entity);
     }
     return alpha >= 1.0 ? registry.get<ecs::WorldTransform>(entity).value
@@ -52,6 +53,14 @@ Result<> ReferenceFrame::validate() const {
 }
 
 Frames Frames::build(const ecs::Registry& registry, f64 alpha) {
+    return build(registry, alpha, false);
+}
+
+Frames Frames::now(const ecs::Registry& registry) {
+    return build(registry, 1.0, true);
+}
+
+Frames Frames::build(const ecs::Registry& registry, f64 alpha, bool now) {
     Frames frames;
     // Parents before children: a frame's parent frame is added before it. Frames are
     // few, so walking up from each is fine.
@@ -71,12 +80,12 @@ Frames Frames::build(const ecs::Registry& registry, f64 alpha) {
     for (const auto& [depth, entity] : by_depth) {
         const ReferenceFrame& frame = registry.get<ReferenceFrame>(entity);
         const ecs::Entity enclosing = ecs::frame_of(registry, entity);
-        const ecs::Transform at = shown(registry, entity, alpha);
+        const ecs::Transform at = shown(registry, entity, alpha, now);
         // velocity and angular_velocity are in the Transform's (parent's) space; the
         // tree wants the enclosing frame's axes.
         const ecs::Entity parent = ecs::parent_of(registry, entity);
         const dquat parent_rotation = parent != ecs::null_entity && parent != enclosing
-                                          ? shown(registry, parent, alpha).rotation
+                                          ? shown(registry, parent, alpha, now).rotation
                                           : dquat(1.0, 0.0, 0.0, 0.0);
         const auto* name = registry.try_get<ecs::Name>(entity);
         const FrameId id =

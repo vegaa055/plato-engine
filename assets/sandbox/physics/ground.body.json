@@ -1,0 +1,7 @@
+{
+  "$type": "plato.RigidBodyDef@1",
+  "$id": "sandbox.bodies.ground",
+  "collider": "sandbox.colliders.ball",
+  "motion": "static",
+  "friction": 0.8
+}

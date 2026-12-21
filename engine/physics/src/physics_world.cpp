@@ -262,10 +262,69 @@ std::string describe(const ecs::Registry& registry, ecs::Entity entity) {
     return std::format("entity {}", static_cast<u32>(entity));
 }
 
+// --- Gravity in a space (ADR 0027) ------------------------------------------------------
+
+/// A source whose pull is felt in full: one in the space's bubble.
+struct NearSource {
+    dvec3 position{0.0}; ///< in the space's frame
+    f64 gm = 0.0;
+    f64 radius = 0.0; ///< within it, the pull of a uniform sphere
+};
+
+/// What moves a space's bodies besides contacts, for one tick: its bubble's sources in
+/// full, the tides of everything else, and its frame's turning.
+struct Pull {
+    std::vector<NearSource> near;
+    dmat3 tide{0.0}; ///< 1/s^2: the acceleration of the far sources at x is tide * x
+    dvec3 spin{0.0}; ///< rad/s: the frame's turning, in its own axes
+    bool any = false;
+
+    /// The change in velocity over a step of `h` for a body at `x` moving at `v`.
+    /// Everything but the Coriolis term is taken at x; the Coriolis term at the
+    /// step's mean velocity, (v + v') / 2, so it only turns the velocity, as it does,
+    /// and never grows it (a Cayley step: explicit, it would spiral outwards).
+    [[nodiscard]] dvec3 kick(const dvec3& x, const dvec3& v, f64 h) const {
+        const dvec3 y = v + h * at(x) - h * glm::cross(spin, v);
+        const dvec3 k = h * spin; // solves v' + k x v' = y
+        return (y - glm::cross(k, y) + glm::dot(k, y) * k) / (1.0 + glm::dot(k, k)) - v;
+    }
+
+    /// The acceleration at `x` without the Coriolis term.
+    [[nodiscard]] dvec3 at(const dvec3& x) const {
+        dvec3 a = tide * x - glm::cross(spin, glm::cross(spin, x));
+        for (const NearSource& source : near) {
+            const dvec3 d = source.position - x;
+            const f64 r2 = glm::dot(d, d);
+            if (r2 < source.radius * source.radius) {
+                a += source.gm / (source.radius * source.radius * source.radius) * d;
+            } else if (r2 > 0.0) {
+                a += source.gm / (r2 * std::sqrt(r2)) * d;
+            }
+        }
+        return a;
+    }
+};
+
+/// The tidal tensor of a point mass `gm` at `r` from the origin: the pull at x, less the
+/// pull at the origin, is tensor * x to first order in x.
+dmat3 tidal_tensor(const dvec3& r, f64 gm) {
+    const f64 r2 = glm::dot(r, r);
+    const dvec3 u = r / std::sqrt(r2);
+    const f64 k = gm / (r2 * std::sqrt(r2));
+    dmat3 t(0.0);
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            t[i][j] = k * (3.0 * u[i] * u[j] - (i == j ? 1.0 : 0.0));
+        }
+    }
+    return t;
+}
+
 /// One reference frame's bodies.
 struct Space {
     std::unique_ptr<JPH::PhysicsSystem> system;
     u32 bodies = 0;
+    Pull pull; ///< this tick's
 };
 
 /// A simulated body, and what was last written to its entity: anything else there now
@@ -275,6 +334,8 @@ struct Link {
     JPH::BodyID body;
     bool dynamic = false;
     bool moves = false; ///< dynamic or kinematic
+    f64 mass = 0.0;     ///< kg, if dynamic
+    dvec3 gravity{0.0}; ///< the latest step's acceleration from Pull
     u32 def_version = 0;
     u32 collider_version = 0;
     dvec3 scale{1.0};
@@ -301,6 +362,7 @@ struct PhysicsWorld::Impl {
     std::map<ecs::Entity, std::string> refusals;
     std::map<std::string, assets::AssetHandle<ColliderDef>> colliders;
     u32 last_steps = 0;
+    sim::Frames frames; ///< as they are this tick (sync_in)
 
     explicit Impl(const PhysicsDesc& d)
         : desc(d) {}
@@ -369,11 +431,20 @@ struct PhysicsWorld::Impl {
             return "it is also moved by gravity, a coast or an orbit (plato.GravityAffected, "
                    "plato.Coast, plato.Orbit): one mover at a time";
         }
+        if (registry.all_of<sim::GravitySource>(entity)) {
+            return "it is also a gravity source (plato.GravitySource): rigid bodies do not "
+                   "pull yet";
+        }
         const ecs::Entity parent = ecs::parent_of(registry, entity);
         if (parent != ecs::null_entity && !registry.all_of<sim::ReferenceFrame>(parent)) {
             return std::format("its parent {} is not a reference frame: a rigid body moves in "
                                "its frame's space, as a child of the frame",
                                describe(registry, parent));
+        }
+        if (const ecs::Entity carrier = carried_by(parent); carrier != ecs::null_entity) {
+            return std::format("its frame is carried round by {}, which turns: a space must "
+                               "fall freely, or sit at a turning frame's origin",
+                               describe(registry, carrier));
         }
         if (desc.assets == nullptr) {
             return "physics has no asset registry to find its definition in";
@@ -450,6 +521,9 @@ struct PhysicsWorld::Impl {
             .body = made->GetID(),
             .dynamic = motion == JPH::EMotionType::Dynamic,
             .moves = motion != JPH::EMotionType::Static,
+            .mass = motion == JPH::EMotionType::Dynamic
+                        ? 1.0 / static_cast<f64>(made->GetMotionProperties()->GetInverseMass())
+                        : 0.0,
             .def_version = body.def.handle.version(),
             .collider_version = collider_version,
             .scale = transform.scale,
@@ -462,9 +536,109 @@ struct PhysicsWorld::Impl {
         return {};
     }
 
+    /// The frame whose origin a space's falls with: its own, or the frame it sits at the
+    /// origin of (a body's turning surface sits at the body's), as far up as that goes.
+    /// The root for the world's space.
+    [[nodiscard]] sim::FrameId bubble_of(ecs::Entity frame) const {
+        const sim::FrameTree& tree = frames.tree();
+        sim::FrameId id = frames.id(frame);
+        while (id != sim::root_frame) {
+            const sim::Motion& motion = tree.motion(id);
+            if (motion.position != dvec3(0.0) || motion.velocity != dvec3(0.0)) {
+                break;
+            }
+            id = tree.parent(id);
+        }
+        return id;
+    }
+
+    /// The turning frame that carries `frame`'s bubble round, if one does: then the space
+    /// is not falling freely. null_entity if none.
+    [[nodiscard]] ecs::Entity carried_by(ecs::Entity frame) const {
+        const sim::FrameTree& tree = frames.tree();
+        const sim::FrameId bubble = bubble_of(frame);
+        if (bubble == sim::root_frame) {
+            return ecs::null_entity;
+        }
+        for (sim::FrameId up = tree.parent(bubble); up != sim::root_frame; up = tree.parent(up)) {
+            if (tree.motion(up).angular_velocity != dvec3(0.0)) {
+                return frames.entity(up);
+            }
+        }
+        return ecs::null_entity;
+    }
+
+    /// Each space's Pull for this tick: its bubble's sources in full, every other source's
+    /// tide at its origin, and its frame's turning (ADR 0027).
+    void prepare_gravity(const ecs::Registry& registry) {
+        const sim::FrameTree& tree = frames.tree();
+        // The sources in a fixed order, so the sums are the same every run.
+        std::vector<ecs::Entity> sources;
+        for (const ecs::Entity entity : registry.view<sim::GravitySource>()) {
+            if (registry.get<sim::GravitySource>(entity).gm > 0.0 &&
+                !registry.all_of<RigidBody>(entity)) {
+                sources.push_back(entity);
+            }
+        }
+        std::sort(sources.begin(), sources.end());
+        for (auto& [frame, space] : spaces) {
+            space.pull = {};
+            if (space.bodies == 0 || (frame != ecs::null_entity && !registry.valid(frame))) {
+                continue;
+            }
+            const sim::FrameId bubble = bubble_of(frame);
+            const ecs::Entity bubble_entity = frames.entity(bubble);
+            Pull& pull = space.pull;
+            for (const ecs::Entity entity : sources) {
+                const sim::GravitySource& source = registry.get<sim::GravitySource>(entity);
+                const ecs::Entity in = ecs::frame_of(registry, entity);
+                const dvec3 position = frames.point(
+                    ecs::compute_world_transform(registry, entity).position, in, frame);
+                bool inside = bubble == sim::root_frame;
+                for (ecs::Entity up = entity; !inside && up != ecs::null_entity;
+                     up = ecs::frame_of(registry, up)) {
+                    inside = up == bubble_entity;
+                }
+                if (inside) {
+                    pull.near.push_back(
+                        {.position = position, .gm = source.gm, .radius = source.radius});
+                } else if (position != dvec3(0.0)) {
+                    pull.tide += tidal_tensor(position, source.gm);
+                }
+            }
+            const sim::Motion turning = tree.relative(frames.id(frame), sim::root_frame);
+            pull.spin = glm::conjugate(turning.orientation) * turning.angular_velocity;
+            pull.any = !pull.near.empty() || pull.tide != dmat3(0.0) || pull.spin != dvec3(0.0);
+        }
+    }
+
+    /// Gravity and the frame's turning, as forces on the awake dynamic bodies, for the
+    /// next step of `h`. Sleeping bodies are left asleep.
+    void apply_gravity(f64 h) {
+        for (auto& [entity, link] : links) {
+            if (!link.dynamic) {
+                continue;
+            }
+            const Space& space = spaces.at(link.space);
+            if (!space.pull.any) {
+                continue;
+            }
+            JPH::BodyInterface& bodies = space.system->GetBodyInterface();
+            if (!bodies.IsActive(link.body)) {
+                continue;
+            }
+            const dvec3 x = from_jolt(bodies.GetCenterOfMassPosition(link.body));
+            const dvec3 v = from_jolt(bodies.GetLinearVelocity(link.body));
+            link.gravity = space.pull.kick(x, v, h) / h;
+            bodies.AddForce(link.body, to_jolt(link.mass * link.gravity),
+                            JPH::EActivation::DontActivate);
+        }
+    }
+
     /// Brings Jolt up to date with the entities.
     void sync_in(ecs::World& world) {
         ecs::Registry& registry = world.registry();
+        frames = sim::Frames::now(registry);
         // Bodies whose entity, or its plato.RigidBody, is gone.
         for (auto it = links.begin(); it != links.end();) {
             if (!registry.valid(it->first) ||
@@ -582,8 +756,10 @@ void PhysicsWorld::step(ecs::World& world, f64 dt, f64 normal_dt, JobSystem* job
     const f64 step = split ? normal_dt : dt;
     impl.last_steps = 0;
     if (dt > 0.0) {
+        impl.prepare_gravity(world.registry());
         JPH::JobSystem& jolt_jobs = impl.jolt_jobs_for(jobs);
         for (u32 i = 0; i < steps; ++i) {
+            impl.apply_gravity(step);
             for (auto& [frame, space] : impl.spaces) {
                 if (space.bodies == 0) {
                     continue;
@@ -665,6 +841,14 @@ BodyTotals PhysicsWorld::totals(ecs::Entity frame) const {
 std::string PhysicsWorld::refusal(ecs::Entity entity) const {
     const auto found = impl_->refusals.find(entity);
     return found != impl_->refusals.end() ? found->second : std::string();
+}
+
+std::optional<dvec3> PhysicsWorld::gravity_of(ecs::Entity entity) const {
+    const auto found = impl_->links.find(entity);
+    if (found == impl_->links.end() || !found->second.dynamic) {
+        return std::nullopt;
+    }
+    return found->second.gravity;
 }
 
 sim::WarpLimit PhysicsWorld::warp_limit(f64 normal_dt) const {

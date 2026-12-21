@@ -11,8 +11,16 @@
 // Jolt Physics does the work, in double precision and the same on every platform; this
 // header does not show it. Each reference frame that holds rigid bodies has a space of
 // its own, in the frame's coordinates, and a body's parent must be that frame (or it
-// has none, and is in the world's). The frame is taken to be at rest: no gravity and no
-// forces from its own motion (Phase 5.2 adds them).
+// has none, and is in the world's).
+//
+// Gravity (ADR 0027): each space is a bubble that falls freely with its frame. Its
+// bodies feel the sources inside the bubble in full (the frame's own body, and the
+// sources within the frame) and every other source as a tide: the difference between its
+// pull on them and on the frame's origin, to first order. A turning frame adds the
+// centrifugal and Coriolis terms. The bubble's frame is the space's, or the frame it sits
+// at the origin of (a body's turning surface sits at the body's); the world's space is
+// inertial and feels every source in full. A frame carried round by a turning frame,
+// away from its origin, does not fall freely: its bodies are refused.
 //
 // Each tick "Rigid bodies" reads what changed since it last wrote: a new or removed
 // body, a moved plato.Transform (a teleport), a new velocity, a scale or a reloaded
@@ -166,6 +174,9 @@ public:
     [[nodiscard]] BodyTotals totals(ecs::Entity frame) const;
     /// Why physics does not simulate a body with a plato.RigidBody; empty if it does.
     [[nodiscard]] std::string refusal(ecs::Entity entity) const;
+    /// The acceleration gravity and its frame's turning gave a body in its latest awake
+    /// step, m/s^2 in its frame's axes; nullopt if it is not simulated, or not dynamic.
+    [[nodiscard]] std::optional<dvec3> gravity_of(ecs::Entity entity) const;
     /// The longest tick the bodies can take without more than work_per_tick body-steps.
     [[nodiscard]] sim::WarpLimit warp_limit(f64 normal_dt) const;
 

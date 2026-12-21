@@ -64,6 +64,9 @@ public:
     /// interpolated `alpha` of the way from the previous tick to the latest (1: the
     /// latest; 0 and up for drawing between ticks).
     [[nodiscard]] static Frames build(const ecs::Registry& registry, f64 alpha = 1.0);
+    /// Every ReferenceFrame entity placed where its local transforms put it now: valid in
+    /// the middle of a tick, after something moved them, before "Build frames" runs.
+    [[nodiscard]] static Frames now(const ecs::Registry& registry);
 
     [[nodiscard]] const FrameTree& tree() const noexcept { return tree_; }
     /// The frame an entity defines; the root for null_entity or a non-frame.
@@ -96,6 +99,8 @@ public:
     [[nodiscard]] Located locate(const dvec3& position, ecs::Entity in) const;
 
 private:
+    [[nodiscard]] static Frames build(const ecs::Registry& registry, f64 alpha, bool now);
+
     FrameTree tree_;
     std::vector<ecs::Entity> entities_; ///< by FrameId - 1
     std::unordered_map<ecs::Entity, FrameId> ids_;

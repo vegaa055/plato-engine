@@ -181,6 +181,7 @@ add_test(NAME plato_sim_tests COMMAND plato_sim_tests)
 # --- physics: rigid bodies through Jolt -----------------------------------------
 add_executable(plato_physics_tests
     main.cpp
+    physics/test_gravity.cpp
     physics/test_physics.cpp
 )
 target_link_libraries(plato_physics_tests PRIVATE plato::physics doctest::doctest)

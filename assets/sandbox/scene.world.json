@@ -821,16 +821,93 @@
     {
       "name": "planet",
       "components": {
-        "plato.Transform": { "position": [0, 500, -1800], "scale": [30, 30, 30] },
+        "plato.Transform": { "position": [0, 500, -1800], "scale": [60, 60, 60] },
         "plato.ReferenceFrame": { "extent": 1200 },
         "plato.GravitySource": { "gm": 33000, "radius": 30 },
         "sandbox.Model": { "mesh": "sandbox.meshes.planet", "material": "sandbox.materials.planet", "tint": [0.45, 0.6, 0.85] }
       },
       "children": [
         {
+          "name": "planet surface",
+          "components": {
+            "plato.Transform": { "scale": [60, 60, 60] },
+            "plato.RigidBody": { "def": "sandbox.bodies.ground" }
+          }
+        },
+        {
+          "name": "debris 0",
+          "components": {
+            "plato.Transform": { "position": [48.0, 0.0, 0.0], "scale": [3, 3, 3] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate", "velocity": [-0.0, 0.0, 26.2202], "angular_velocity": [0.3, 0.0, 0.1] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.95, 0.55, 0.25] },
+            "sandbox.Traced": { "points": 600, "spacing": 0.5, "color": [0.95, 0.55, 0.25] }
+          }
+        },
+        {
+          "name": "debris 1",
+          "components": {
+            "plato.Transform": { "position": [24.9478, 0.0, 49.0164], "scale": [3, 3, 3] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate", "velocity": [-21.1514, 6.0601, 10.7654], "angular_velocity": [0.3, 0.2, 0.1] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.9, 0.8, 0.3] },
+            "sandbox.Traced": { "points": 600, "spacing": 0.5, "color": [0.9, 0.8, 0.3] }
+          }
+        },
+        {
+          "name": "debris 2",
+          "components": {
+            "plato.Transform": { "position": [-41.3091, 0.0, 46.2337], "scale": [3, 3, 3] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate", "velocity": [-16.4356, -6.8179, -14.6849], "angular_velocity": [0.3, 0.4, 0.1] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.55, 0.85, 0.4] },
+            "sandbox.Traced": { "points": 600, "spacing": 0.5, "color": [0.55, 0.85, 0.4] }
+          }
+        },
+        {
+          "name": "debris 3",
+          "components": {
+            "plato.Transform": { "position": [-60.9796, 0.0, -30.0914], "scale": [3, 3, 3] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate", "velocity": [8.5551, 10.5615, -17.3367], "angular_velocity": [0.3, 0.6000000000000001, 0.1] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.4, 0.75, 0.95] },
+            "sandbox.Traced": { "points": 600, "spacing": 0.5, "color": [0.4, 0.75, 0.95] }
+          }
+        },
+        {
+          "name": "debris 4",
+          "components": {
+            "plato.Transform": { "position": [-15.9813, 0.0, -49.4833], "scale": [3, 3, 3] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate", "velocity": [19.7852, -14.2242, -6.3899], "angular_velocity": [0.3, 0.8, 0.1] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.75, 0.5, 0.95] },
+            "sandbox.Traced": { "points": 600, "spacing": 0.5, "color": [0.75, 0.5, 0.95] }
+          }
+        },
+        {
+          "name": "debris 5",
+          "components": {
+            "plato.Transform": { "position": [46.9673, 0.0, -57.1846], "scale": [3, 3, 3] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate", "velocity": [16.2373, 2.1082, 13.3361], "angular_velocity": [0.3, 1.0, 0.1] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.95, 0.45, 0.6] },
+            "sandbox.Traced": { "points": 600, "spacing": 0.5, "color": [0.95, 0.45, 0.6] }
+          }
+        },
+        {
+          "name": "falling crate 0",
+          "components": {
+            "plato.Transform": { "position": [0, 42, 0], "scale": [3, 3, 3] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate", "angular_velocity": [0.4, 0, 0.2] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.85, 0.85, 0.9] }
+          }
+        },
+        {
+          "name": "falling crate 1",
+          "components": {
+            "plato.Transform": { "position": [4, 40, 6], "scale": [3, 3, 3] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate", "angular_velocity": [0.4, 0, 0.2] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.85, 0.85, 0.9] }
+          }
+        },
+        {
           "name": "planet's moon",
           "components": {
-            "plato.Transform": { "rotation": [0.921061, 0.158979, 0.317958, 0.158979], "scale": [8, 8, 8] },
+            "plato.Transform": { "rotation": [0.921061, 0.158979, 0.317958, 0.158979], "scale": [16, 16, 16] },
             "plato.ReferenceFrame": {},
             "plato.GravitySource": { "gm": 660, "radius": 8 },
             "plato.Orbit": { "elements": { "semi_major_axis": 300, "eccentricity": 0.05, "inclination": 0.1, "mean_anomaly": 2 }, "epoch": 10 },

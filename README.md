@@ -102,6 +102,8 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   Lagrange points (green: stable) and where the courier will go; the stats panel's Orbits
   section says what it meets next and has buttons to burn (ADR 0023).
   `--camera-frame planet` or `--camera-frame "planet's moon"` starts there.
+- **Debris round the planet:** six crates in Jolt go round the planet on tilted orbits,
+  pulled by the `sim` field, and two let go above it land on its surface (ADR 0027).
 - **Rigid body lab:** a cannonball breaks through a wall of crates, and a slab spun about
   its middle axis tumbles over and back (the tennis-racket flip), all in Jolt Physics. The
   stats panel's Rigid bodies section shows the bodies, how many are awake, and each space's
