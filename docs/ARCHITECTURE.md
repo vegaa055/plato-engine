@@ -56,7 +56,8 @@ plato-engine/
 │  ├─ sim/        reference frames, integrators, N-body gravity, diagnostics, orbits,
 │  │              time warp limits, scenarios and their runs
 │  ├─ physics/    Jolt bridge: rigid bodies and colliders, one space per frame,
-│  │              gravity in falling bubbles (tides, turning frames)
+│  │              gravity in falling bubbles (tides, turning frames), craft:
+│  │              thrusters, fuel, reaction wheels, flight assist
 │  ├─ voxel/      chunk storage, meshing, generation, voxel collision
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
 │  ├─ render/     render graph, passes, materials, camera, debug draw
@@ -86,7 +87,8 @@ physics ──► sim ──► ecs ──► assets ──► reflect ──►
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
 cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
 sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023. Time warp: ADR 0024. Scenarios: ADR 0025)
-physics ──► sim, ecs, assets, reflect, core; Jolt privately   (ADR 0026. Gravity: ADR 0027)
+physics ──► sim, ecs, assets, reflect, core; Jolt privately   (ADR 0026. Gravity: ADR 0027.
+                                                              Craft: ADR 0028)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.

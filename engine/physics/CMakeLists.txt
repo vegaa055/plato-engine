@@ -1,11 +1,12 @@
 # plato::physics: rigid bodies, through Jolt Physics (ADR 0026). Definitions
 # (plato.RigidBodyDef, plato.ColliderDef), the plato.RigidBody component, one Jolt space
-# per reference frame kept in step with the entities, and Jolt's jobs on the engine's
-# job system. Jolt is linked privately and no public header includes it, so its defines
+# per reference frame kept in step with the entities, gravity (ADR 0027), craft
+# (plato.CraftDef, plato.ThrusterDef: ADR 0028), and Jolt's jobs on the engine's job system. Jolt is linked privately and no public header includes it, so its defines
 # and -m flags reach only these files. Never depends on render, rhi, platform or ui.
 
 add_library(plato_physics
     src/bodies.cpp
+    src/craft.cpp
     src/jolt_jobs.cpp
     src/physics_world.cpp
 )

@@ -37,6 +37,7 @@
 #include <plato/ecs/component_types.hpp>
 #include <plato/ecs/schedule.hpp>
 #include <plato/ecs/world.hpp>
+#include <plato/physics/craft.hpp>
 #include <plato/reflect/registry.hpp>
 #include <plato/sim/time_warp.hpp>
 
@@ -104,9 +105,11 @@ struct RigidBody {
     bool operator==(const RigidBody&) const = default;
 };
 
-/// Registers plato.ColliderDef, plato.RigidBodyDef and plato.RigidBody.
+/// Registers plato.ColliderDef, plato.RigidBodyDef and plato.RigidBody, and the craft
+/// types (craft.hpp): plato.ThrusterDef, plato.FlightAssistDef, plato.CraftDef,
+/// plato.Craft and plato.CraftControls.
 [[nodiscard]] Result<> register_types(reflect::TypeRegistry& types);
-/// Lets world files hold plato.RigidBody.
+/// Lets world files hold plato.RigidBody, plato.Craft and plato.CraftControls.
 [[nodiscard]] Result<> add_components(ecs::ComponentTypes& components);
 
 struct PhysicsDesc {
@@ -177,6 +180,8 @@ public:
     /// The acceleration gravity and its frame's turning gave a body in its latest awake
     /// step, m/s^2 in its frame's axes; nullopt if it is not simulated, or not dynamic.
     [[nodiscard]] std::optional<dvec3> gravity_of(ecs::Entity entity) const;
+    /// What a craft did in its latest step; nullopt if it is not a simulated craft.
+    [[nodiscard]] std::optional<CraftStatus> craft_of(ecs::Entity entity) const;
     /// The longest tick the bodies can take without more than work_per_tick body-steps.
     [[nodiscard]] sim::WarpLimit warp_limit(f64 normal_dt) const;
 

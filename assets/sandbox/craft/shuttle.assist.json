@@ -1,0 +1,20 @@
+{
+  "$type": "plato.FlightAssistDef@1",
+  "$id": "sandbox.assist.shuttle",
+  "max_rate": [
+    0.8,
+    0.8,
+    1.2
+  ],
+  "max_speed": [
+    30,
+    30,
+    60
+  ],
+  "rotation": {
+    "kp": 4
+  },
+  "translation": {
+    "kp": 1
+  }
+}

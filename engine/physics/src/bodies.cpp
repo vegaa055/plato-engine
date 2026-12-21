@@ -2,6 +2,7 @@
 // physics_world.cpp, the only place Jolt is seen.
 #include <plato/ecs/world.hpp>
 #include <plato/physics/bodies.hpp>
+#include <plato/physics/craft.hpp>
 
 #include <cmath>
 
@@ -110,7 +111,11 @@ Result<> RigidBodyDef::validate() const {
 Result<> register_types(reflect::TypeRegistry& types) {
     for (auto added :
          {types.add<ColliderDef>("plato.ColliderDef"),
-          types.add<RigidBodyDef>("plato.RigidBodyDef"), types.add<RigidBody>("plato.RigidBody")}) {
+          types.add<RigidBodyDef>("plato.RigidBodyDef"), types.add<RigidBody>("plato.RigidBody"),
+          types.add<ThrusterDef>("plato.ThrusterDef"),
+          types.add<FlightAssistDef>("plato.FlightAssistDef"),
+          types.add<CraftDef>("plato.CraftDef"), types.add<Craft>("plato.Craft"),
+          types.add<CraftControls>("plato.CraftControls")}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }
@@ -119,7 +124,13 @@ Result<> register_types(reflect::TypeRegistry& types) {
 }
 
 Result<> add_components(ecs::ComponentTypes& components) {
-    return components.add<RigidBody>();
+    for (auto added :
+         {components.add<RigidBody>(), components.add<Craft>(), components.add<CraftControls>()}) {
+        if (!added) {
+            return std::unexpected(std::move(added.error()));
+        }
+    }
+    return {};
 }
 
 void init_physics(ecs::World& world, const PhysicsDesc& desc) {

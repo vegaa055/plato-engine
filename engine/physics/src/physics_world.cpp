@@ -1,5 +1,6 @@
 // The world's rigid bodies in Jolt: one space per reference frame, kept in step with the
-// entities (ADR 0026). The only file that sees Jolt, apart from the job adapter.
+// entities (ADR 0026), with gravity (ADR 0027) and craft (ADR 0028). The only file that
+// sees Jolt, apart from the job adapter.
 #include <plato/assets/asset_registry.hpp>
 #include <plato/core/log.hpp>
 #include <plato/ecs/hierarchy.hpp>
@@ -19,6 +20,7 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
@@ -36,7 +38,9 @@
 #include <cstdio>
 #include <map>
 #include <mutex>
+#include <optional>
 
+#include "craft_model.hpp"
 #include "jolt_jobs.hpp"
 
 namespace plato::physics {
@@ -327,6 +331,51 @@ struct Space {
     Pull pull; ///< this tick's
 };
 
+/// What a craft is made of, found by check_craft().
+struct CraftParts {
+    const CraftDef* def = nullptr;
+    std::vector<const ThrusterDef*> kinds; ///< one per thruster
+    const FlightAssistDef* assist = nullptr;
+};
+
+/// A craft as physics keeps it (ADR 0028).
+struct CraftLink {
+    // From its definitions and its plato.CraftControls, this tick.
+    f64 dry_mass = 0.0;
+    f64 capacity = 0.0;
+    ReactionWheels wheels;
+    std::optional<FlightAssistDef> assist;
+    detail::CraftModel model;
+    std::optional<CraftControls> controls; ///< none: it fires nothing
+    // How the body's mass was spread when it was made, at base_mass.
+    f64 base_mass = 0.0;
+    JPH::Vec3 base_inverse_inertia = JPH::Vec3::sZero();
+    JPH::Quat inertia_rotation = JPH::Quat::sIdentity();
+    dmat3 base_inertia{0.0}; ///< kg m^2, in the craft's axes
+    f64 applied_mass = 0.0;  ///< what Jolt has now
+    // What it holds, and what was last written to its plato.Craft.
+    f64 fuel = 0.0;
+    dvec3 wheel_momentum{0.0};
+    f64 written_fuel = 0.0;
+    dvec3 written_momentum{0.0};
+    detail::PidState rotation;
+    detail::PidState translation;
+    CraftStatus status;
+
+    /// Its mass, fuel and delta-v as they are now.
+    void refresh_status() {
+        status.mass = dry_mass + fuel;
+        status.fuel = fuel;
+        status.delta_v = model.exhaust_velocity() * std::log(status.mass / dry_mass);
+        status.wheel_momentum = wheel_momentum;
+        status.throttles.resize(model.thrusters().size(), 0.0);
+        status.thrusts.resize(status.throttles.size());
+        for (usize i = 0; i < status.thrusts.size(); ++i) {
+            status.thrusts[i] = status.throttles[i] * model.thrusters()[i].thrust;
+        }
+    }
+};
+
 /// A simulated body, and what was last written to its entity: anything else there now
 /// was changed from outside, and goes to Jolt.
 struct Link {
@@ -343,6 +392,7 @@ struct Link {
     dquat rotation{1.0, 0.0, 0.0, 0.0};
     dvec3 velocity{0.0};
     dvec3 angular_velocity{0.0};
+    std::optional<CraftLink> craft; ///< if it is a craft
 };
 
 } // namespace
@@ -361,6 +411,8 @@ struct PhysicsWorld::Impl {
     std::map<ecs::Entity, Link> links;   ///< by entity: ordered, so the same every run
     std::map<ecs::Entity, std::string> refusals;
     std::map<std::string, assets::AssetHandle<ColliderDef>> colliders;
+    std::map<std::string, assets::AssetHandle<ThrusterDef>> thruster_defs;
+    std::map<std::string, assets::AssetHandle<FlightAssistDef>> assist_defs;
     u32 last_steps = 0;
     sim::Frames frames; ///< as they are this tick (sync_in)
 
@@ -473,6 +525,141 @@ struct PhysicsWorld::Impl {
         return {};
     }
 
+    /// A definition, loaded once and checked each time.
+    template <class T>
+    Result<const T*> definition(std::map<std::string, assets::AssetHandle<T>>& kept,
+                                const std::string& name) {
+        auto& handle = kept[name];
+        if (!handle.ready()) {
+            auto loaded = desc.assets->template load_now<T>(name);
+            if (!loaded) {
+                kept.erase(name);
+                return std::unexpected(std::move(loaded.error()));
+            }
+            handle = std::move(*loaded);
+        }
+        if (auto valid = handle->validate(); !valid) {
+            return std::unexpected(std::move(valid.error()));
+        }
+        return handle.get();
+    }
+
+    /// Why a body's plato.Craft cannot be flown; empty if it can, or it has none.
+    std::string check_craft(ecs::Registry& registry, ecs::Entity entity, const RigidBody& body,
+                            CraftParts& parts) {
+        auto* craft = registry.try_get<Craft>(entity);
+        if (craft == nullptr) {
+            return {};
+        }
+        if (body.def->motion != "dynamic") {
+            return std::format("it is a craft (plato.Craft), so it must be dynamic, not {}",
+                               body.def->motion);
+        }
+        if (auto resolved = craft->def.resolve_now(*desc.assets); !resolved) {
+            return std::format("its craft definition '{}': {}", craft->def.name,
+                               resolved.error().message);
+        }
+        if (auto valid = craft->def->validate(); !valid) {
+            return std::format("its craft definition '{}': {}", craft->def.name,
+                               valid.error().message);
+        }
+        parts.def = craft->def.handle.get();
+        for (usize i = 0; i < parts.def->thrusters.size(); ++i) {
+            const std::string& name = parts.def->thrusters[i].def.name;
+            const auto kind = definition(thruster_defs, name);
+            if (!kind) {
+                return std::format("its craft definition '{}': thrusters[{}] '{}': {}",
+                                   craft->def.name, i, name, kind.error().message);
+            }
+            parts.kinds.push_back(*kind);
+        }
+        if (const std::string& name = parts.def->assist.name; !name.empty()) {
+            const auto assist = definition(assist_defs, name);
+            if (!assist) {
+                return std::format("its flight assist '{}': {}", name, assist.error().message);
+            }
+            parts.assist = *assist;
+        }
+        return {};
+    }
+
+    /// Gives a craft's body `mass`, its inertia in proportion.
+    static void set_mass(JPH::PhysicsSystem& system, Link& link, f64 mass) {
+        CraftLink& craft = *link.craft;
+        if (mass == craft.applied_mass) {
+            return;
+        }
+        const JPH::BodyLockWrite lock(system.GetBodyLockInterface(), link.body);
+        if (!lock.Succeeded()) {
+            return;
+        }
+        JPH::MotionProperties& motion = *lock.GetBody().GetMotionProperties();
+        motion.SetInverseMass(static_cast<float>(1.0 / mass));
+        motion.SetInverseInertia(craft.base_inverse_inertia *
+                                     static_cast<float>(craft.base_mass / mass),
+                                 craft.inertia_rotation);
+        craft.applied_mass = mass;
+        link.mass = mass;
+    }
+
+    /// Brings a body's craft up to date with its plato.Craft and definitions, or takes it
+    /// away if it has no plato.Craft now.
+    void update_craft(ecs::Registry& registry, ecs::Entity entity, Link& link,
+                      const CraftParts& parts) {
+        JPH::PhysicsSystem& system = *spaces.at(link.space).system;
+        auto* craft = registry.try_get<Craft>(entity);
+        if (craft == nullptr) {
+            if (link.craft) {
+                set_mass(system, link, link.craft->base_mass);
+                link.craft.reset();
+            }
+            return;
+        }
+        const CraftDef& def = *parts.def;
+        const auto filled = [&](f64 fuel) { return fuel < 0.0 ? def.fuel : fuel; };
+        dvec3 center_of_mass(0.0);
+        {
+            const JPH::BodyLockRead lock(system.GetBodyLockInterface(), link.body);
+            if (!lock.Succeeded()) {
+                return;
+            }
+            const JPH::Body& body = lock.GetBody();
+            center_of_mass = from_jolt(body.GetShape()->GetCenterOfMass());
+            if (!link.craft) {
+                const JPH::MotionProperties& motion = *body.GetMotionProperties();
+                CraftLink made;
+                made.base_mass = 1.0 / static_cast<f64>(motion.GetInverseMass());
+                made.base_inverse_inertia = motion.GetInverseInertiaDiagonal();
+                made.inertia_rotation = motion.GetInertiaRotation();
+                made.base_inertia = glm::inverse(from_jolt(motion.GetLocalSpaceInverseInertia()));
+                made.applied_mass = made.base_mass;
+                made.fuel = filled(craft->fuel);
+                made.wheel_momentum = craft->wheel_momentum;
+                link.craft = std::move(made);
+            }
+        }
+        CraftLink& c = *link.craft;
+        if (craft->fuel != c.written_fuel) { // refuelled from outside
+            c.fuel = filled(craft->fuel);
+        }
+        if (craft->wheel_momentum != c.written_momentum) {
+            c.wheel_momentum = craft->wheel_momentum;
+        }
+        c.fuel = std::min(c.fuel, def.fuel); // a smaller tank, after a reload
+        c.dry_mass = def.dry_mass;
+        c.capacity = def.fuel;
+        c.wheels = def.wheels;
+        c.assist = parts.assist != nullptr ? std::optional(*parts.assist) : std::nullopt;
+        c.model = detail::CraftModel(def, parts.kinds, registry.get<ecs::Transform>(entity).scale,
+                                     center_of_mass);
+        const auto* controls = registry.try_get<CraftControls>(entity);
+        c.controls = controls != nullptr ? std::optional(*controls) : std::nullopt;
+        craft->fuel = c.written_fuel = c.fuel;
+        craft->wheel_momentum = c.written_momentum = c.wheel_momentum;
+        set_mass(system, link, c.dry_mass + c.fuel);
+        c.refresh_status();
+    }
+
     std::string create(ecs::Registry& registry, ecs::Entity entity, const RigidBody& body,
                        const ColliderDef& collider, u32 collider_version) {
         const RigidBodyDef& def = *body.def;
@@ -531,6 +718,7 @@ struct PhysicsWorld::Impl {
             .rotation = transform.rotation,
             .velocity = body.velocity,
             .angular_velocity = body.angular_velocity,
+            .craft = std::nullopt,
         };
         refusals.erase(entity);
         return {};
@@ -612,6 +800,95 @@ struct PhysicsWorld::Impl {
         }
     }
 
+    /// Each craft's thrusters and wheels, for the next step of `h`: what its controls ask
+    /// for, through assist if it is on, met by the wheels and then the thrusters. Its
+    /// mass for the step is the mean of its mass before and after (ADR 0028).
+    void apply_craft(f64 h) {
+        for (auto& [entity, link] : links) {
+            if (!link.craft || !link.craft->controls) {
+                continue;
+            }
+            CraftLink& c = *link.craft;
+            const CraftControls& controls = *c.controls;
+            JPH::PhysicsSystem& system = *spaces.at(link.space).system;
+            JPH::BodyInterface& bodies = system.GetBodyInterface();
+            const dvec3 translate = glm::clamp(controls.translate, dvec3(-1.0), dvec3(1.0));
+            const dvec3 rotate = glm::clamp(controls.rotate, dvec3(-1.0), dvec3(1.0));
+            if (translate == dvec3(0.0) && rotate == dvec3(0.0) && !bodies.IsActive(link.body)) {
+                c.status.force = c.status.torque = dvec3(0.0); // asleep: left asleep
+                c.status.wanted_force = c.status.wanted_torque = dvec3(0.0);
+                std::fill(c.status.throttles.begin(), c.status.throttles.end(), 0.0);
+                continue;
+            }
+            const dquat rotation = from_jolt(bodies.GetRotation(link.body));
+            const dquat to_craft = glm::conjugate(rotation);
+            const dvec3 v = to_craft * from_jolt(bodies.GetLinearVelocity(link.body));
+            const dvec3 w = to_craft * from_jolt(bodies.GetAngularVelocity(link.body));
+            const f64 mass = c.dry_mass + c.fuel;
+            const dmat3 inertia = c.base_inertia * (mass / c.base_mass);
+
+            dvec3 torque(0.0);
+            if (c.assist && controls.assist_rotation) {
+                const dvec3 alpha = detail::control(c.assist->rotation, c.rotation,
+                                                    rotate * c.assist->max_rate, w, h);
+                torque = inertia * alpha + glm::cross(w, inertia * w); // Euler's equations
+            } else {
+                c.rotation = {};
+                torque = rotate * (c.model.most_torque(rotate) + c.wheels.torque);
+            }
+            dvec3 force(0.0);
+            if (c.assist && controls.assist_translation) {
+                const dvec3 a = detail::control(c.assist->translation, c.translation,
+                                                translate * c.assist->max_speed, v, h);
+                force = mass * (a - to_craft * link.gravity); // and hold against gravity
+            } else {
+                c.translation = {};
+                force = translate * c.model.most_force(translate);
+            }
+
+            const dvec3 wheels = detail::wheel_torque(c.wheels, c.wheel_momentum, torque, h);
+            detail::Allocation thrust;
+            if (c.fuel > 0.0) {
+                thrust = c.model.allocate(force, torque - wheels);
+                if (thrust.flow * h > c.fuel) {
+                    thrust.scale(c.fuel / (thrust.flow * h)); // runs dry part way through
+                }
+            } else {
+                thrust.throttles.assign(c.model.thrusters().size(), 0.0);
+            }
+            set_mass(system, link, mass - 0.5 * thrust.flow * h);
+            // The wheels' momentum turns with the craft, and what they hold after the step
+            // is turned by the craft's rotation over it: Jolt turns a body exactly by its
+            // spin at the end of a step. The craft takes, as torque, the change in the
+            // wheels' momentum that brings, so that the two together keep their total.
+            // That spin depends on the torque: a few rounds settle it.
+            const dvec3 held = c.wheel_momentum - wheels * h;
+            const dmat3 inverse_inertia = glm::inverse(inertia);
+            const dvec3 free = thrust.torque - glm::cross(w, inertia * w);
+            dvec3 from_wheels = wheels - glm::cross(w, held);
+            for (int round = 0; round < 3; ++round) {
+                const dvec3 next = w + h * inverse_inertia * (free + from_wheels);
+                const f64 angle = glm::length(next) * h;
+                const dvec3 turned =
+                    angle > 0.0 ? glm::angleAxis(angle, next / glm::length(next)) * held : held;
+                from_wheels = (c.wheel_momentum - turned) / h;
+            }
+            const dvec3 total = thrust.torque + from_wheels;
+            if (thrust.force != dvec3(0.0) || total != dvec3(0.0)) {
+                bodies.AddForceAndTorque(link.body, to_jolt(rotation * thrust.force),
+                                         to_jolt(rotation * total), JPH::EActivation::Activate);
+            }
+            c.fuel = std::max(0.0, c.fuel - thrust.flow * h);
+            c.wheel_momentum = held;
+            c.status.force = thrust.force;
+            c.status.torque = total;
+            c.status.wanted_force = force;
+            c.status.wanted_torque = torque;
+            c.status.throttles = std::move(thrust.throttles);
+            c.refresh_status();
+        }
+    }
+
     /// Gravity and the frame's turning, as forces on the awake dynamic bodies, for the
     /// next step of `h`. Sleeping bodies are left asleep.
     void apply_gravity(f64 h) {
@@ -667,6 +944,11 @@ struct PhysicsWorld::Impl {
                 refuse(registry, entity, std::move(reason));
                 continue;
             }
+            CraftParts parts;
+            if (std::string reason = check_craft(registry, entity, body, parts); !reason.empty()) {
+                refuse(registry, entity, std::move(reason));
+                continue;
+            }
             const ecs::Transform& transform = registry.get<ecs::Transform>(entity);
             auto found = links.find(entity);
             if (found != links.end()) {
@@ -684,8 +966,9 @@ struct PhysicsWorld::Impl {
                         create(registry, entity, body, *collider, collider_version);
                     !reason.empty()) {
                     refuse(registry, entity, std::move(reason));
+                    continue;
                 }
-                continue;
+                found = links.find(entity);
             }
             Link& link = found->second;
             JPH::BodyInterface& bodies = spaces.at(link.space).system->GetBodyInterface();
@@ -704,6 +987,7 @@ struct PhysicsWorld::Impl {
                 link.velocity = body.velocity;
                 link.angular_velocity = body.angular_velocity;
             }
+            update_craft(registry, entity, link, parts);
         }
     }
 
@@ -728,6 +1012,13 @@ struct PhysicsWorld::Impl {
             RigidBody& body = registry.get<RigidBody>(entity);
             body.velocity = link.velocity;
             body.angular_velocity = link.angular_velocity;
+            if (link.craft) {
+                if (auto* craft = registry.try_get<Craft>(entity)) {
+                    craft->fuel = link.craft->written_fuel = link.craft->fuel;
+                    craft->wheel_momentum = link.craft->written_momentum =
+                        link.craft->wheel_momentum;
+                }
+            }
         }
     }
 
@@ -759,6 +1050,7 @@ void PhysicsWorld::step(ecs::World& world, f64 dt, f64 normal_dt, JobSystem* job
         impl.prepare_gravity(world.registry());
         JPH::JobSystem& jolt_jobs = impl.jolt_jobs_for(jobs);
         for (u32 i = 0; i < steps; ++i) {
+            impl.apply_craft(step);
             impl.apply_gravity(step);
             for (auto& [frame, space] : impl.spaces) {
                 if (space.bodies == 0) {
@@ -849,6 +1141,14 @@ std::optional<dvec3> PhysicsWorld::gravity_of(ecs::Entity entity) const {
         return std::nullopt;
     }
     return found->second.gravity;
+}
+
+std::optional<CraftStatus> PhysicsWorld::craft_of(ecs::Entity entity) const {
+    const auto found = impl_->links.find(entity);
+    if (found == impl_->links.end() || !found->second.craft) {
+        return std::nullopt;
+    }
+    return found->second.craft->status;
 }
 
 sim::WarpLimit PhysicsWorld::warp_limit(f64 normal_dt) const {

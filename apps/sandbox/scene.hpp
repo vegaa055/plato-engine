@@ -206,6 +206,7 @@ struct Boosted {
 /// are the camera's.
 struct InputFocus {
     bool camera_flying = false;
+    ecs::Entity piloted = ecs::null_entity; ///< the craft the keys fly instead of the ship
 };
 
 /// This frame's meshes, interpolated. Written by Extract, read by Render.
@@ -315,6 +316,15 @@ constexpr ActionId reset_action = "ship.reset"_action;
 constexpr ActionId boost_action = "ship.boost"_action;
 constexpr ActionId thrust_x_action = "ship.thrust_x"_action;
 constexpr ActionId thrust_y_action = "ship.thrust_y"_action;
+// A piloted craft (Tab): WASD and Space/Left Ctrl move it, the arrows pitch and yaw it,
+// Q/E roll it, T holds its velocity.
+constexpr ActionId craft_x_action = "craft.translate_x"_action;
+constexpr ActionId craft_y_action = "craft.translate_y"_action;
+constexpr ActionId craft_z_action = "craft.translate_z"_action;
+constexpr ActionId craft_pitch_action = "craft.pitch"_action;
+constexpr ActionId craft_yaw_action = "craft.yaw"_action;
+constexpr ActionId craft_roll_action = "craft.roll"_action;
+constexpr ActionId craft_assist_action = "craft.hold_velocity"_action;
 
 /// Generates and uploads a mesh for every plato.Shape asset, loads (and if need be
 /// cooks) one for every plato.ImportedMesh, and creates a material for every

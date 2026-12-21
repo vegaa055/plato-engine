@@ -25,17 +25,19 @@ namespace {
 
 void ship_controls(ecs::World& world, const ecs::SystemContext&) {
     const ActionMap& actions = world.resources().get<ActionMap>();
+    const InputFocus& focus = world.resources().get<InputFocus>();
+    const bool piloting = focus.piloted != ecs::null_entity; // the keys fly a craft
     // Edges become commands, read once by the next tick; held input is sampled, so
     // every tick this frame reads the same value.
-    if (actions.pressed(boost_action)) {
+    if (!piloting && actions.pressed(boost_action)) {
         ecs::send_event(world, ShipCommand::Boost);
     }
-    if (actions.pressed(reset_action)) {
+    if (!piloting && actions.pressed(reset_action)) {
         ecs::send_event(world, ShipCommand::Reset);
     }
     dvec3 thrust(static_cast<f64>(actions.value(thrust_x_action)),
                  static_cast<f64>(actions.value(thrust_y_action)), 0.0);
-    if (world.resources().get<InputFocus>().camera_flying) {
+    if (focus.camera_flying || piloting) {
         thrust = dvec3(0.0);
     }
     if (glm::length(thrust) > 1.0) {
@@ -44,6 +46,32 @@ void ship_controls(ecs::World& world, const ecs::SystemContext&) {
     for (auto [entity, controls] : world.registry().view<ShipControls>().each()) {
         controls.thrust = thrust;
     }
+}
+
+/// The keys fly the piloted craft, in its own axes (forward is -z).
+void craft_controls(ecs::World& world, const ecs::SystemContext&) {
+    const InputFocus& focus = world.resources().get<InputFocus>();
+    ecs::Registry& registry = world.registry();
+    if (focus.piloted == ecs::null_entity || !registry.valid(focus.piloted)) {
+        return;
+    }
+    auto* controls = registry.try_get<physics::CraftControls>(focus.piloted);
+    if (controls == nullptr) {
+        return;
+    }
+    const ActionMap& actions = world.resources().get<ActionMap>();
+    if (actions.pressed(craft_assist_action)) {
+        controls->assist_translation = !controls->assist_translation;
+        PLATO_LOG_INFO("Flight assist {} the craft's velocity",
+                       controls->assist_translation ? "holds" : "no longer holds");
+    }
+    const auto value = [&](ActionId action) {
+        return focus.camera_flying ? 0.0 : static_cast<f64>(actions.value(action));
+    };
+    controls->translate =
+        dvec3(value(craft_x_action), value(craft_y_action), -value(craft_z_action));
+    controls->rotate =
+        dvec3(value(craft_pitch_action), value(craft_yaw_action), value(craft_roll_action));
 }
 
 void scripted_thrust(ecs::World& world, const ecs::SystemContext&) {
@@ -279,6 +307,39 @@ void debug_shapes(ecs::World& world, const ecs::SystemContext& context) {
             if (view.axes) {
                 draw.axes(at.position, at.rotation, radius * 1.5);
             }
+        }
+    }
+}
+
+/// Each firing thruster's plume, its length growing with its thrust. Drawn whether or not
+/// debug drawing is on: it is how a craft shows what it is doing.
+void thruster_plumes(ecs::World& world, const ecs::SystemContext& context) {
+    const auto* physics = world.resources().find<physics::PhysicsWorld>();
+    if (physics == nullptr) {
+        return;
+    }
+    render::DebugDraw& draw = world.resources().get<render::DebugDraw>();
+    const RenderFrame& render_frame = world.resources().get<RenderFrame>();
+    const ecs::Registry& registry = world.registry();
+    const vec4 flame(1.0F, 0.62F, 0.2F, 1.0F);
+    for (auto [entity, craft] : registry.view<physics::Craft>().each()) {
+        const auto status = physics->craft_of(entity);
+        if (!status || !craft.def.handle.ready()) {
+            continue;
+        }
+        const physics::CraftDef& def = *craft.def;
+        const ecs::Transform at = render_frame.place(
+            registry, entity, ecs::interpolated_world_transform(registry, entity, context.alpha));
+        const usize count = std::min(def.thrusters.size(), status->thrusts.size());
+        for (usize i = 0; i < count; ++i) {
+            const f64 thrust = status->thrusts[i];
+            if (thrust < 1.0) {
+                continue;
+            }
+            const physics::ThrusterMount& mount = def.thrusters[i];
+            const dvec3 from = ecs::transform_point(at, mount.position);
+            const dvec3 back = at.rotation * -glm::normalize(mount.direction);
+            draw.line(from, from + back * (std::sqrt(thrust) / 40.0), flame); // 1 kN: 0.8 m
         }
     }
 }
@@ -775,6 +836,9 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
                          .read_resource<ActionMap, InputFocus>()
                          .send_events<ShipCommand>()
                          .write<ShipControls>());
+        schedule.add(
+            Phase::Input, "Craft controls", craft_controls,
+            Access().read_resource<ActionMap, InputFocus>().write<physics::CraftControls>());
     }
     // Ship tuning reads its asset through the handle: the asset registry is thread-safe.
     schedule.add(Phase::Sim, "Ship tuning", ship_tuning,
@@ -807,6 +871,12 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
                          .read<ecs::Hierarchy, ecs::FrameOrigin>()
                          .write_resource<render::DebugDraw>()
                          .read<Ship, ShipControls, Velocity, Traced, TraceHistory, Model,
+                               ecs::WorldTransform, ecs::PreviousWorldTransform>());
+        schedule.add(Phase::Extract, "Thruster plumes", thruster_plumes,
+                     Access()
+                         .read_resource<physics::PhysicsWorld, RenderFrame>()
+                         .write_resource<render::DebugDraw>()
+                         .read<physics::Craft, ecs::Hierarchy, ecs::FrameOrigin,
                                ecs::WorldTransform, ecs::PreviousWorldTransform>());
         schedule.add(Phase::Extract, "Environment", apply_environment,
                      Access()

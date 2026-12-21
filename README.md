@@ -108,6 +108,9 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   its middle axis tumbles over and back (the tennis-racket flip), all in Jolt Physics. The
   stats panel's Rigid bodies section shows the bodies, how many are awake, and each space's
   momentum and energy (ADR 0026). `--camera-frame "rigid body lab"` starts there.
+- **Shuttle:** a craft in the lab with a main engine, 24 RCS thrusters, reaction wheels and
+  flight assist; its fuel burns down as Tsiolkovsky says, and firing thrusters show plumes.
+  Tab flies it (ADR 0028).
 - **Time warp:** `[` and `]` go from 1/16 to about a million times real time, and `\` back
   to normal. High warp makes ticks longer, not less exact; what cannot keep up (the star
   cluster, above about x336) holds it back, and the stats panel's Simulation section says
@@ -141,7 +144,8 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 | Gamepad right stick | Look |
 | WASD / left stick | Thrust the ship (when not flying the camera) |
 | Space, R | Boost, reset the ship |
-| F | Camera follows the ship |
+| Tab | Fly the shuttle (or the ship again): WASD forward, back and sideways, Space/Left Ctrl up/down, arrows pitch and yaw, Q/E roll, T holds its velocity |
+| F | Camera follows the ship (or the shuttle, while flying it) |
 | F1 | Show or hide the stats panel |
 | F2 | Show or hide the inspector: edit any entity's components or any loaded definition |
 | F3 | Debug drawing on or off (what it shows: the stats panel) |

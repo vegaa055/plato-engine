@@ -262,6 +262,26 @@ void rigid_body_ui(ecs::World& world) {
         const auto* name = world.registry().try_get<ecs::Name>(frame);
         space(frame, name != nullptr ? name->value : std::string("frame"));
     }
+    for (auto [entity, craft] : world.registry().view<physics::Craft>().each()) {
+        const auto status = physics->craft_of(entity);
+        if (!status) {
+            continue;
+        }
+        const auto* name = world.registry().try_get<ecs::Name>(entity);
+        ImGui::SeparatorText(name != nullptr ? name->value.c_str() : "craft");
+        text(std::format("{:.0f} kg, {:.1f} kg of fuel: {:.1f} m/s of delta-v left", status->mass,
+                         status->fuel, status->delta_v));
+        const auto firing = std::ranges::count_if(status->thrusts, [](f64 t) { return t >= 1.0; });
+        text(std::format("thrust {:.0f} N, torque {:.0f} N m: {} of {} thrusters firing",
+                         glm::length(status->force), glm::length(status->torque), firing,
+                         status->thrusts.size()));
+        text(std::format("wheels hold {:.0f} N m s", glm::length(status->wheel_momentum)));
+        if (const auto* controls = world.registry().try_get<physics::CraftControls>(entity)) {
+            text(std::format("assist: holds rate of turn {}, holds velocity {} (T)",
+                             controls->assist_rotation ? "on" : "off",
+                             controls->assist_translation ? "on" : "off"));
+        }
+    }
 }
 
 void gravity_ui(ecs::World& world) {

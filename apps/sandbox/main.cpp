@@ -308,6 +308,7 @@ constexpr ActionId screenshot_action = "ui.screenshot"_action;
 constexpr ActionId load_action = "world.load"_action;
 constexpr ActionId fly_action = "camera.fly"_action;
 constexpr ActionId follow_action = "camera.follow"_action;
+constexpr ActionId pilot_action = "craft.pilot"_action;
 constexpr ActionId move_x_action = "camera.move_x"_action;
 constexpr ActionId move_y_action = "camera.move_y"_action;
 constexpr ActionId move_z_action = "camera.move_z"_action;
@@ -347,6 +348,17 @@ ActionMap make_actions() {
     actions.bind("ship.thrust_y", KeyAxisBinding{.negative = Key::S, .positive = Key::W});
     // SDL reports stick-up as negative Y; flip it so "forward" is positive.
     actions.bind("ship.thrust_y", GamepadAxisBinding{.axis = GamepadAxis::LeftY, .scale = -1.0F});
+
+    // A craft: Tab takes its controls (and gives them back to the ship).
+    actions.bind("craft.pilot", KeyBinding{.key = Key::Tab});
+    actions.bind("craft.translate_x", KeyAxisBinding{.negative = Key::A, .positive = Key::D});
+    actions.bind("craft.translate_y",
+                 KeyAxisBinding{.negative = Key::LeftCtrl, .positive = Key::Space});
+    actions.bind("craft.translate_z", KeyAxisBinding{.negative = Key::S, .positive = Key::W});
+    actions.bind("craft.pitch", KeyAxisBinding{.negative = Key::Down, .positive = Key::Up});
+    actions.bind("craft.yaw", KeyAxisBinding{.negative = Key::Right, .positive = Key::Left});
+    actions.bind("craft.roll", KeyAxisBinding{.negative = Key::E, .positive = Key::Q});
+    actions.bind("craft.hold_velocity", KeyBinding{.key = Key::T});
 
     // Camera. WASD drive the ship unless the right mouse button is held.
     actions.bind("camera.fly", MouseButtonBinding{.button = MouseButton::Right});
@@ -529,6 +541,9 @@ public:
             PLATO_LOG_INFO("Time scale x1");
         }
 
+        if (actions().pressed(pilot_action)) {
+            toggle_pilot();
+        }
         world_.resources().get<InputFocus>().camera_flying = update_camera(frame.real_dt);
         update_voxel_cursor(input, ui_has_mouse, frame.index);
         schedule_.run(ecs::Phase::Input, world_, context(frame));
@@ -545,9 +560,10 @@ public:
     void render(const Frame& frame) override {
         // Interpolated between the last two ticks for smooth display at any frame rate.
         const ShipState ship = state();
-        const dvec3 shown = // in the ship's frame
-            has_ship()
-                ? ecs::interpolated_world_transform(world_.registry(), ship_, frame.alpha).position
+        const dvec3 shown = // in the followed entity's frame
+            world_.alive(followed())
+                ? ecs::interpolated_world_transform(world_.registry(), followed(), frame.alpha)
+                      .position
                 : dvec3(0.0);
         ship_shown_ = shown;
 
@@ -729,9 +745,8 @@ private:
             frame.loop.request_quit();
             return;
         }
-        if (!world_.alive(*ship)) {
-            set_follow(false); // nothing to follow
-        }
+        set_follow(false); // what it followed may be gone, or its id reused
+        world_.resources().get<InputFocus>().piloted = ecs::null_entity;
         ship_ = *ship;
         frame.loop.clock().set_sim_time(scene.time);
         inspector_.select(ecs::null_entity); // ids are reused: it would show another entity
@@ -1005,21 +1020,66 @@ private:
         draw.axes(at.position, at.rotation, radius * 1.5, render::DepthTest::Off);
     }
 
+    /// What the camera follows: the piloted craft, or else the ship.
+    [[nodiscard]] ecs::Entity followed() const {
+        const ecs::Entity piloted = world_.resources().get<InputFocus>().piloted;
+        return world_.alive(piloted) ? piloted : ship_;
+    }
+
     void set_follow(bool follow) {
-        if (follow == follow_ || (follow && !has_ship())) {
+        if (follow == follow_ || (follow && !world_.alive(followed()))) {
             return;
         }
         follow_ = follow;
-        // Keep the view where it is: switch between frame and ship-relative positions.
-        // Following, the camera is in the ship's frame.
+        // Keep the view where it is: switch between frame and followed-relative positions.
+        // Following, the camera is in the followed entity's frame.
         if (follow_) {
-            const ecs::Entity ship_frame = ecs::frame_of(world_.registry(), ship_);
-            move_camera_to_frame(world_.resources().get<RenderFrame>().frames, ship_frame);
+            const ecs::Entity frame = ecs::frame_of(world_.registry(), followed());
+            move_camera_to_frame(world_.resources().get<RenderFrame>().frames, frame);
             camera_.position -= ship_shown_;
         } else {
             camera_.position += ship_shown_;
         }
-        PLATO_LOG_INFO("Camera {} the ship", follow_ ? "follows" : "stops following");
+        PLATO_LOG_INFO("Camera {} the {}", follow_ ? "follows" : "stops following",
+                       followed() == ship_ ? "ship" : "craft");
+    }
+
+    /// Tab: the keys fly the scene's craft (the first with plato.CraftControls), or the
+    /// ship again. A camera that follows follows what the keys fly.
+    void toggle_pilot() {
+        InputFocus& focus = world_.resources().get<InputFocus>();
+        ecs::Entity next = ecs::null_entity;
+        if (!world_.alive(focus.piloted)) {
+            for (const ecs::Entity entity :
+                 world_.registry().view<physics::Craft, physics::CraftControls>()) {
+                if (next == ecs::null_entity || entity < next) {
+                    next = entity;
+                }
+            }
+            if (next == ecs::null_entity) {
+                PLATO_LOG_INFO("No craft to fly: none has plato.Craft and plato.CraftControls");
+                return;
+            }
+        }
+        const bool following = follow_;
+        set_follow(false);
+        if (focus.piloted != ecs::null_entity && world_.alive(focus.piloted)) {
+            world_.registry().get<physics::CraftControls>(focus.piloted).translate = dvec3(0.0);
+            world_.registry().get<physics::CraftControls>(focus.piloted).rotate = dvec3(0.0);
+        }
+        focus.piloted = next;
+        if (world_.alive(followed())) {
+            ship_shown_ = ecs::compute_world_transform(world_.registry(), followed()).position;
+        }
+        set_follow(following);
+        if (next == ecs::null_entity) {
+            PLATO_LOG_INFO("The keys fly the ship again");
+        } else {
+            const auto* name = world_.registry().try_get<ecs::Name>(next);
+            PLATO_LOG_INFO("Flying {}: WASD and Space/Left Ctrl move it, the arrows pitch and "
+                           "yaw, Q/E roll; T holds its velocity; Tab gives the keys back",
+                           name != nullptr ? std::format("'{}'", name->value) : "the craft");
+        }
     }
 
     /// The camera's frame, by name ("world" for the root).
@@ -1419,7 +1479,8 @@ int main(int argc, char** argv) {
         PLATO_LOG_INFO("          hold right mouse to fly: mouse look, WASD/QE move, Shift fast,");
         PLATO_LOG_INFO("          wheel speed; right stick looks; F follows the ship;");
         PLATO_LOG_INFO("          F1 stats panel, F2 inspector, F3 debug drawing, F4 diagnostics;");
-        PLATO_LOG_INFO("          F5 quick-save, F9 quick-load, F12 screenshot");
+        PLATO_LOG_INFO("          F5 quick-save, F9 quick-load, F12 screenshot;");
+        PLATO_LOG_INFO("          Tab flies the shuttle: WASD, Space/Ctrl, arrows, Q/E, T");
     }
 
     // Declared after the renderer, so destroyed before it.

@@ -1,0 +1,8 @@
+{
+  "$type": "plato.RigidBodyDef@1",
+  "$id": "sandbox.bodies.shuttle",
+  "collider": "sandbox.colliders.box",
+  "friction": 0.5,
+  "restitution": 0.1,
+  "max_spin": 10
+}

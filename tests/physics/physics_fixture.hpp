@@ -82,6 +82,33 @@ inline std::string body(std::string_view id, std::string_view fields) {
     return std::format(R"({{"$type": "plato.RigidBodyDef@1", "$id": "{}", {}}})", id, fields);
 }
 
+/// 24 small thrusters, 4 for each pair of axes: any force, or any torque, without the
+/// other.
+inline std::string rcs_thrusters() {
+    std::string text;
+    for (int a = 0; a < 3; ++a) {
+        for (int b = 0; b < 3; ++b) {
+            if (a == b) {
+                continue;
+            }
+            for (const f64 side : {-1.0, 1.0}) {
+                for (const f64 push : {-1.0, 1.0}) {
+                    dvec3 position(0.0);
+                    position[a] = side;
+                    dvec3 direction(0.0);
+                    direction[b] = push;
+                    text += std::format(
+                        R"({}{{"def": "test.thrusters.rcs", "position": [{}, {}, {}],
+                            "direction": [{}, {}, {}]}})",
+                        text.empty() ? "" : ",", position.x, position.y, position.z, direction.x,
+                        direction.y, direction.z);
+                }
+            }
+        }
+    }
+    return text;
+}
+
 /// The definitions the tests use.
 inline void write_definitions(const TempDir& dir) {
     dir.write("ball.collider.json",
@@ -117,6 +144,40 @@ inline void write_definitions(const TempDir& dir) {
               body("test.ground", R"("collider": "test.colliders.ball", "motion": "static")"));
     dir.write("probe.body.json", body("test.probe", R"("collider": "test.colliders.ball",
         "can_sleep": false, "max_speed": 100000, "max_spin": 1000)"));
+    // Craft: a 2 x 2 x 4 m hull, its mass the craft's.
+    dir.write("hull.collider.json",
+              collider("test.colliders.hull", R"({"kind": "box", "half_extents": [1, 1, 2]})"));
+    dir.write("hull.body.json", body("test.hull", R"("collider": "test.colliders.hull",
+        "max_speed": 100000, "max_spin": 100)"));
+    const auto thruster = [&](std::string_view id, f64 thrust, f64 isp) {
+        dir.write(std::format("{}.thruster.json", id),
+                  std::format(R"({{"$type": "plato.ThrusterDef@1", "$id": "{}", "thrust": {},
+                                 "isp": {}}})",
+                              id, thrust, isp));
+    };
+    thruster("test.thrusters.main", 20000.0, 300.0);
+    thruster("test.thrusters.small_main", 2000.0, 300.0);
+    thruster("test.thrusters.rcs", 200.0, 220.0);
+    dir.write("assist.json", R"({"$type": "plato.FlightAssistDef@1", "$id": "test.assist",
+        "max_rate": [2, 2, 2], "max_speed": [20, 20, 20],
+        "rotation": {"kp": 4}, "translation": {"kp": 2}})");
+    const auto craft = [&](std::string_view id, std::string_view fields) {
+        dir.write(std::format("{}.craft.json", id),
+                  std::format(R"({{"$type": "plato.CraftDef@1", "$id": "{}", {}}})", id, fields));
+    };
+    craft("test.crafts.rocket", R"("dry_mass": 100, "fuel": 100, "thrusters": [
+        {"def": "test.thrusters.main", "position": [0, 0, 2], "direction": [0, 0, -1]}])");
+    craft("test.crafts.rcs", std::format(R"("dry_mass": 1000, "fuel": 100,
+        "thrusters": [{}], "assist": "test.assist")",
+                                         rcs_thrusters()));
+    craft("test.crafts.wheeled", R"("dry_mass": 1000, "assist": "test.assist",
+        "wheels": {"torque": [500, 500, 500], "momentum": 2000})");
+    craft("test.crafts.lopsided", std::format(R"("dry_mass": 1000, "fuel": 100,
+        "thrusters": [{}, {{"def": "test.thrusters.small_main", "position": [0.3, 0, 2],
+                            "direction": [0, 0, -1]}}], "assist": "test.assist")",
+                                              rcs_thrusters()));
+    craft("test.crafts.broken", R"("dry_mass": 1000, "thrusters": [
+        {"def": "test.thrusters.nothing"}])");
 }
 
 /// A world with physics, its definitions in a folder of their own.
