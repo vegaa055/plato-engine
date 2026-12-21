@@ -178,6 +178,15 @@ target_compile_definitions(plato_sim_tests PRIVATE PLATO_ASSET_ROOT="${PROJECT_S
 plato_set_compile_options(plato_sim_tests)
 add_test(NAME plato_sim_tests COMMAND plato_sim_tests)
 
+# --- physics: rigid bodies through Jolt -----------------------------------------
+add_executable(plato_physics_tests
+    main.cpp
+    physics/test_physics.cpp
+)
+target_link_libraries(plato_physics_tests PRIVATE plato::physics doctest::doctest)
+plato_set_compile_options(plato_physics_tests)
+add_test(NAME plato_physics_tests COMMAND plato_physics_tests)
+
 # --- simrun: the shipped scenario, a month of it, as a program run ----------------
 add_test(NAME simrun_sun_earth_moon
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/sun_earth_moon.scenario.json

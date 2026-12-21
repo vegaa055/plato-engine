@@ -1,0 +1,5 @@
+{
+  "$type": "plato.ColliderDef@1",
+  "$id": "sandbox.colliders.ball",
+  "shapes": [{ "kind": "sphere", "radius": 0.5 }]
+}

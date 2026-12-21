@@ -1,0 +1,680 @@
+// The world's rigid bodies in Jolt: one space per reference frame, kept in step with the
+// entities (ADR 0026). The only file that sees Jolt, apart from the job adapter.
+#include <plato/assets/asset_registry.hpp>
+#include <plato/core/log.hpp>
+#include <plato/ecs/hierarchy.hpp>
+#include <plato/ecs/transform.hpp>
+#include <plato/ecs/world_file.hpp>
+#include <plato/physics/bodies.hpp>
+#include <plato/sim/frames.hpp>
+#include <plato/sim/nbody.hpp>
+#include <plato/sim/rails.hpp>
+
+// clang-format off
+#include <Jolt/Jolt.h> // first: the other Jolt headers need what it sets up
+// clang-format on
+
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/PhysicsSettings.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/RegisterTypes.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <map>
+#include <mutex>
+
+#include "jolt_jobs.hpp"
+
+namespace plato::physics {
+
+namespace {
+
+// --- Jolt's process-wide state ---------------------------------------------------------
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-nonliteral" // Jolt's own printf format
+#endif
+void jolt_trace(const char* format, ...) {
+    std::array<char, 1024> text{};
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(text.data(), text.size(), format, args);
+    va_end(args);
+    PLATO_LOG_INFO("Jolt: {}", text.data());
+}
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+#ifdef JPH_ENABLE_ASSERTS
+bool jolt_assert_failed(const char* expression, const char* message, const char* file,
+                        JPH::uint line) {
+    PLATO_LOG_ERROR("Jolt assert {} failed ({}:{}): {}", expression, file, line,
+                    message != nullptr ? message : "");
+    return true; // break
+}
+#endif
+
+std::mutex runtime_mutex;
+u32 runtime_users = 0;
+
+/// Jolt's allocator, factory and types, set up while any PhysicsWorld lives.
+struct JoltRuntime {
+    JoltRuntime() {
+        const std::scoped_lock lock(runtime_mutex);
+        if (runtime_users++ == 0) {
+            JPH::RegisterDefaultAllocator();
+            JPH::Trace = jolt_trace;
+            JPH_IF_ENABLE_ASSERTS(JPH::AssertFailed = jolt_assert_failed;)
+            JPH::Factory::sInstance = new JPH::Factory();
+            JPH::RegisterTypes();
+        }
+    }
+    ~JoltRuntime() {
+        const std::scoped_lock lock(runtime_mutex);
+        if (--runtime_users == 0) {
+            JPH::UnregisterTypes();
+            delete JPH::Factory::sInstance;
+            JPH::Factory::sInstance = nullptr;
+        }
+    }
+    JoltRuntime(const JoltRuntime&) = delete;
+    JoltRuntime& operator=(const JoltRuntime&) = delete;
+};
+
+// --- Layers: what may touch what -------------------------------------------------------
+
+namespace object_layers {
+constexpr JPH::ObjectLayer still = 0; ///< static bodies
+constexpr JPH::ObjectLayer moving = 1;
+} // namespace object_layers
+
+namespace broad_layers {
+constexpr JPH::BroadPhaseLayer still(0);
+constexpr JPH::BroadPhaseLayer moving(1);
+constexpr JPH::uint count = 2;
+} // namespace broad_layers
+
+class BroadPhaseLayers final : public JPH::BroadPhaseLayerInterface {
+public:
+    JPH::uint GetNumBroadPhaseLayers() const override { return broad_layers::count; }
+    JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override {
+        return layer == object_layers::still ? broad_layers::still : broad_layers::moving;
+    }
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+    const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override {
+        return layer == broad_layers::still ? "still" : "moving";
+    }
+#endif
+};
+
+class ObjectVsBroadPhase final : public JPH::ObjectVsBroadPhaseLayerFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer layer, JPH::BroadPhaseLayer broad) const override {
+        return layer == object_layers::moving || broad == broad_layers::moving;
+    }
+};
+
+class ObjectPairs final : public JPH::ObjectLayerPairFilter {
+public:
+    bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override {
+        return a == object_layers::moving || b == object_layers::moving;
+    }
+};
+
+// --- Conversions -----------------------------------------------------------------------
+
+JPH::RVec3 to_jolt_position(const dvec3& v) {
+    return {v.x, v.y, v.z};
+}
+
+JPH::Vec3 to_jolt(const dvec3& v) {
+    return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
+}
+
+JPH::Quat to_jolt(const dquat& q) {
+    const dquat unit = glm::normalize(q);
+    return {static_cast<float>(unit.x), static_cast<float>(unit.y), static_cast<float>(unit.z),
+            static_cast<float>(unit.w)};
+}
+
+dvec3 from_jolt(JPH::RVec3Arg v) {
+    return {v.GetX(), v.GetY(), v.GetZ()};
+}
+
+dvec3 from_jolt(JPH::Vec3Arg v) {
+    return {static_cast<f64>(v.GetX()), static_cast<f64>(v.GetY()), static_cast<f64>(v.GetZ())};
+}
+
+dquat from_jolt(JPH::QuatArg q) {
+    return glm::normalize(dquat(static_cast<f64>(q.GetW()), static_cast<f64>(q.GetX()),
+                                static_cast<f64>(q.GetY()), static_cast<f64>(q.GetZ())));
+}
+
+dmat3 from_jolt(JPH::Mat44Arg m) {
+    dmat3 result(0.0);
+    for (int column = 0; column < 3; ++column) {
+        const JPH::Vec4 c = m.GetColumn4(static_cast<JPH::uint>(column));
+        result[column] = dvec3(static_cast<f64>(c.GetX()), static_cast<f64>(c.GetY()),
+                               static_cast<f64>(c.GetZ()));
+    }
+    return result;
+}
+
+// --- Shapes ----------------------------------------------------------------------------
+
+Result<JPH::Ref<JPH::ShapeSettings>> solid(const ColliderShape& shape, f64 body_density) {
+    const auto f = [](f64 value) { return static_cast<float>(value); };
+    JPH::Ref<JPH::ConvexShapeSettings> made;
+    if (shape.kind == "sphere") {
+        made = new JPH::SphereShapeSettings(f(shape.radius));
+    } else if (shape.kind == "box") {
+        const f64 smallest =
+            std::min({shape.half_extents.x, shape.half_extents.y, shape.half_extents.z});
+        made = new JPH::BoxShapeSettings(to_jolt(shape.half_extents),
+                                         std::min(JPH::cDefaultConvexRadius, f(0.5 * smallest)));
+    } else if (shape.kind == "capsule") {
+        made = new JPH::CapsuleShapeSettings(f(shape.half_height), f(shape.radius));
+    } else if (shape.kind == "cylinder") {
+        made = new JPH::CylinderShapeSettings(
+            f(shape.half_height), f(shape.radius),
+            std::min(JPH::cDefaultConvexRadius,
+                     f(0.5 * std::min(shape.half_height, shape.radius))));
+    } else {
+        return fail(ErrorCode::InvalidData, "unknown shape kind '{}'", shape.kind);
+    }
+    made->SetDensity(f(shape.density > 0.0 ? shape.density : body_density));
+    return JPH::Ref<JPH::ShapeSettings>(made);
+}
+
+bool placed(const ColliderShape& shape) {
+    return shape.position != dvec3(0.0) || shape.rotation != dquat(1.0, 0.0, 0.0, 0.0);
+}
+
+/// The body's shape: its collider at its density, scaled as its transform is.
+Result<JPH::RefConst<JPH::Shape>> make_shape(const ColliderDef& collider, f64 density,
+                                             const dvec3& scale) {
+    JPH::Ref<JPH::ShapeSettings> settings;
+    if (collider.shapes.size() == 1 && !placed(collider.shapes.front())) {
+        auto one = solid(collider.shapes.front(), density);
+        if (!one) {
+            return std::unexpected(std::move(one.error()));
+        }
+        settings = *one;
+    } else if (collider.shapes.size() == 1) {
+        auto one = solid(collider.shapes.front(), density);
+        if (!one) {
+            return std::unexpected(std::move(one.error()));
+        }
+        settings = new JPH::RotatedTranslatedShapeSettings(
+            to_jolt(collider.shapes.front().position), to_jolt(collider.shapes.front().rotation),
+            one->GetPtr());
+    } else {
+        auto* compound = new JPH::StaticCompoundShapeSettings();
+        settings = compound;
+        for (const ColliderShape& shape : collider.shapes) {
+            auto each = solid(shape, density);
+            if (!each) {
+                return std::unexpected(std::move(each.error()));
+            }
+            compound->AddShape(to_jolt(shape.position), to_jolt(shape.rotation), each->GetPtr());
+        }
+    }
+    JPH::ShapeSettings::ShapeResult result = settings->Create();
+    if (result.HasError()) {
+        return fail(ErrorCode::InvalidData, "Jolt refused the collider: {}",
+                    result.GetError().c_str());
+    }
+    JPH::RefConst<JPH::Shape> shape = result.Get();
+    if (scale != dvec3(1.0)) {
+        const JPH::Vec3 valid = shape->MakeScaleValid(to_jolt(scale));
+        shape = new JPH::ScaledShape(shape, valid);
+    }
+    return shape;
+}
+
+JPH::EMotionType motion_of(const RigidBodyDef& def) {
+    if (def.motion == "static") {
+        return JPH::EMotionType::Static;
+    }
+    return def.motion == "kinematic" ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic;
+}
+
+std::string describe(const ecs::Registry& registry, ecs::Entity entity) {
+    if (const auto* name = registry.try_get<ecs::Name>(entity)) {
+        return std::format("'{}'", name->value);
+    }
+    return std::format("entity {}", static_cast<u32>(entity));
+}
+
+/// One reference frame's bodies.
+struct Space {
+    std::unique_ptr<JPH::PhysicsSystem> system;
+    u32 bodies = 0;
+};
+
+/// A simulated body, and what was last written to its entity: anything else there now
+/// was changed from outside, and goes to Jolt.
+struct Link {
+    ecs::Entity space = ecs::null_entity;
+    JPH::BodyID body;
+    bool dynamic = false;
+    bool moves = false; ///< dynamic or kinematic
+    u32 def_version = 0;
+    u32 collider_version = 0;
+    dvec3 scale{1.0};
+    dvec3 position{0.0};
+    dquat rotation{1.0, 0.0, 0.0, 0.0};
+    dvec3 velocity{0.0};
+    dvec3 angular_velocity{0.0};
+};
+
+} // namespace
+
+struct PhysicsWorld::Impl {
+    JoltRuntime runtime; // first in, last out: everything below may hold Jolt objects
+    PhysicsDesc desc;
+    BroadPhaseLayers broad_phase_layers;
+    ObjectVsBroadPhase object_vs_broad_phase;
+    ObjectPairs object_pairs;
+    JPH::TempAllocatorImplWithMallocFallback temp{16u * 1024u * 1024u}; // per step
+    JPH::JobSystemSingleThreaded single_thread{JPH::cMaxPhysicsJobs};
+    std::unique_ptr<JoltJobs> jolt_jobs;
+
+    std::map<ecs::Entity, Space> spaces; ///< by frame; null: the world's
+    std::map<ecs::Entity, Link> links;   ///< by entity: ordered, so the same every run
+    std::map<ecs::Entity, std::string> refusals;
+    std::map<std::string, assets::AssetHandle<ColliderDef>> colliders;
+    u32 last_steps = 0;
+
+    explicit Impl(const PhysicsDesc& d)
+        : desc(d) {}
+
+    ~Impl() {
+        for (auto& [entity, link] : links) {
+            remove_body(link);
+        }
+    }
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+
+    JPH::JobSystem& jolt_jobs_for(JobSystem* jobs) {
+        if (jobs == nullptr) {
+            return single_thread;
+        }
+        if (jolt_jobs == nullptr || &jolt_jobs->jobs() != jobs) {
+            jolt_jobs =
+                std::make_unique<JoltJobs>(*jobs, JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers);
+        }
+        return *jolt_jobs;
+    }
+
+    Space& space_for(ecs::Entity frame) {
+        Space& space = spaces[frame];
+        if (space.system == nullptr) {
+            space.system = std::make_unique<JPH::PhysicsSystem>();
+            space.system->Init(desc.max_bodies, 0, desc.max_bodies, desc.max_contacts,
+                               broad_phase_layers, object_vs_broad_phase, object_pairs);
+            space.system->SetGravity(JPH::Vec3::sZero()); // gravity is sim's (Phase 5.2)
+        }
+        return space;
+    }
+
+    void remove_body(Link& link) {
+        if (link.body.IsInvalid()) {
+            return;
+        }
+        const auto found = spaces.find(link.space);
+        if (found != spaces.end()) {
+            JPH::BodyInterface& bodies = found->second.system->GetBodyInterface();
+            bodies.RemoveBody(link.body);
+            bodies.DestroyBody(link.body);
+            --found->second.bodies;
+        }
+        link.body = {};
+    }
+
+    void refuse(const ecs::Registry& registry, ecs::Entity entity, std::string reason) {
+        auto& kept = refusals[entity];
+        if (kept != reason) {
+            PLATO_LOG_WARN("Rigid bodies: {} is not simulated: {}", describe(registry, entity),
+                           reason);
+            kept = std::move(reason);
+        }
+        if (const auto link = links.find(entity); link != links.end()) {
+            remove_body(link->second);
+            links.erase(link);
+        }
+    }
+
+    /// Why a body cannot be simulated; empty if it can. Resolves its definitions.
+    std::string check(ecs::Registry& registry, ecs::Entity entity, RigidBody& body,
+                      const ColliderDef*& collider, u32& collider_version) {
+        if (registry.any_of<sim::GravityAffected, sim::Coast, sim::Orbit>(entity)) {
+            return "it is also moved by gravity, a coast or an orbit (plato.GravityAffected, "
+                   "plato.Coast, plato.Orbit): one mover at a time";
+        }
+        const ecs::Entity parent = ecs::parent_of(registry, entity);
+        if (parent != ecs::null_entity && !registry.all_of<sim::ReferenceFrame>(parent)) {
+            return std::format("its parent {} is not a reference frame: a rigid body moves in "
+                               "its frame's space, as a child of the frame",
+                               describe(registry, parent));
+        }
+        if (desc.assets == nullptr) {
+            return "physics has no asset registry to find its definition in";
+        }
+        if (auto resolved = body.def.resolve_now(*desc.assets); !resolved) {
+            return std::format("its definition '{}': {}", body.def.name, resolved.error().message);
+        }
+        if (auto valid = body.def->validate(); !valid) {
+            return std::format("its definition '{}': {}", body.def.name, valid.error().message);
+        }
+        const std::string& name = body.def->collider.name;
+        auto& handle = colliders[name];
+        if (!handle.ready()) {
+            auto loaded = desc.assets->load_now<ColliderDef>(name);
+            if (!loaded) {
+                colliders.erase(name);
+                return std::format("its collider '{}': {}", name, loaded.error().message);
+            }
+            handle = std::move(*loaded);
+        }
+        if (auto valid = handle->validate(); !valid) {
+            return std::format("its collider '{}': {}", name, valid.error().message);
+        }
+        collider = handle.get();
+        collider_version = handle.version();
+        return {};
+    }
+
+    std::string create(ecs::Registry& registry, ecs::Entity entity, const RigidBody& body,
+                       const ColliderDef& collider, u32 collider_version) {
+        const RigidBodyDef& def = *body.def;
+        const ecs::Transform& transform = registry.get<ecs::Transform>(entity);
+        auto shape = make_shape(collider, def.density, transform.scale);
+        if (!shape) {
+            return std::format("its collider '{}': {}", def.collider.name, shape.error().message);
+        }
+        const JPH::EMotionType motion = motion_of(def);
+        JPH::BodyCreationSettings settings(
+            shape->GetPtr(), to_jolt_position(transform.position), to_jolt(transform.rotation),
+            motion,
+            motion == JPH::EMotionType::Static ? object_layers::still : object_layers::moving);
+        const auto f = [](f64 value) { return static_cast<float>(value); };
+        settings.mFriction = f(def.friction);
+        settings.mRestitution = f(def.restitution);
+        settings.mLinearDamping = f(def.linear_damping);
+        settings.mAngularDamping = f(def.angular_damping);
+        settings.mMaxLinearVelocity = f(def.max_speed);
+        settings.mMaxAngularVelocity = f(def.max_spin);
+        settings.mApplyGyroscopicForce = def.gyroscopic;
+        settings.mAllowSleeping = def.can_sleep;
+        settings.mMotionQuality = def.quality == "continuous" ? JPH::EMotionQuality::LinearCast
+                                                              : JPH::EMotionQuality::Discrete;
+        if (def.mass > 0.0 && motion == JPH::EMotionType::Dynamic) {
+            settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+            settings.mMassPropertiesOverride.mMass = f(def.mass);
+        }
+        if (motion != JPH::EMotionType::Static) {
+            settings.mLinearVelocity = to_jolt(body.velocity);
+            settings.mAngularVelocity = to_jolt(body.angular_velocity);
+        }
+        const ecs::Entity frame = ecs::parent_of(registry, entity);
+        Space& space = space_for(frame);
+        JPH::BodyInterface& bodies = space.system->GetBodyInterface();
+        JPH::Body* made = bodies.CreateBody(settings);
+        if (made == nullptr) {
+            return std::format("its space is full ({} bodies)", desc.max_bodies);
+        }
+        bodies.AddBody(made->GetID(), motion == JPH::EMotionType::Static
+                                          ? JPH::EActivation::DontActivate
+                                          : JPH::EActivation::Activate);
+        ++space.bodies;
+        links[entity] = Link{
+            .space = frame,
+            .body = made->GetID(),
+            .dynamic = motion == JPH::EMotionType::Dynamic,
+            .moves = motion != JPH::EMotionType::Static,
+            .def_version = body.def.handle.version(),
+            .collider_version = collider_version,
+            .scale = transform.scale,
+            .position = transform.position,
+            .rotation = transform.rotation,
+            .velocity = body.velocity,
+            .angular_velocity = body.angular_velocity,
+        };
+        refusals.erase(entity);
+        return {};
+    }
+
+    /// Brings Jolt up to date with the entities.
+    void sync_in(ecs::World& world) {
+        ecs::Registry& registry = world.registry();
+        // Bodies whose entity, or its plato.RigidBody, is gone.
+        for (auto it = links.begin(); it != links.end();) {
+            if (!registry.valid(it->first) ||
+                !registry.all_of<RigidBody, ecs::Transform>(it->first)) {
+                remove_body(it->second);
+                it = links.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        std::erase_if(refusals, [&](const auto& each) {
+            return !registry.valid(each.first) || !registry.all_of<RigidBody>(each.first);
+        });
+
+        std::vector<ecs::Entity> entities;
+        for (const ecs::Entity entity : registry.view<RigidBody, ecs::Transform>()) {
+            entities.push_back(entity);
+        }
+        std::sort(entities.begin(), entities.end()); // made in the same order, every run
+        for (const ecs::Entity entity : entities) {
+            RigidBody& body = registry.get<RigidBody>(entity);
+            const ColliderDef* collider = nullptr;
+            u32 collider_version = 0;
+            if (std::string reason = check(registry, entity, body, collider, collider_version);
+                !reason.empty()) {
+                refuse(registry, entity, std::move(reason));
+                continue;
+            }
+            const ecs::Transform& transform = registry.get<ecs::Transform>(entity);
+            auto found = links.find(entity);
+            if (found != links.end()) {
+                const Link& link = found->second;
+                if (link.space != ecs::parent_of(registry, entity) ||
+                    link.def_version != body.def.handle.version() ||
+                    link.collider_version != collider_version || link.scale != transform.scale) {
+                    remove_body(found->second); // made again, as it is now
+                    links.erase(found);
+                    found = links.end();
+                }
+            }
+            if (found == links.end()) {
+                if (std::string reason =
+                        create(registry, entity, body, *collider, collider_version);
+                    !reason.empty()) {
+                    refuse(registry, entity, std::move(reason));
+                }
+                continue;
+            }
+            Link& link = found->second;
+            JPH::BodyInterface& bodies = spaces.at(link.space).system->GetBodyInterface();
+            if (transform.position != link.position || transform.rotation != link.rotation) {
+                bodies.SetPositionAndRotation(
+                    link.body, to_jolt_position(transform.position), to_jolt(transform.rotation),
+                    link.moves ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+                link.position = transform.position;
+                link.rotation = transform.rotation;
+            }
+            if (link.moves && (body.velocity != link.velocity ||
+                               body.angular_velocity != link.angular_velocity)) {
+                bodies.SetLinearAndAngularVelocity(link.body, to_jolt(body.velocity),
+                                                   to_jolt(body.angular_velocity));
+                bodies.ActivateBody(link.body);
+                link.velocity = body.velocity;
+                link.angular_velocity = body.angular_velocity;
+            }
+        }
+    }
+
+    /// Writes Jolt's positions and velocities back to the entities.
+    void sync_out(ecs::World& world) {
+        ecs::Registry& registry = world.registry();
+        for (auto& [entity, link] : links) {
+            if (!link.moves) {
+                continue;
+            }
+            const JPH::BodyInterface& bodies = spaces.at(link.space).system->GetBodyInterface();
+            JPH::RVec3 position;
+            JPH::Quat rotation;
+            bodies.GetPositionAndRotation(link.body, position, rotation);
+            link.position = from_jolt(position);
+            link.rotation = from_jolt(rotation);
+            link.velocity = from_jolt(bodies.GetLinearVelocity(link.body));
+            link.angular_velocity = from_jolt(bodies.GetAngularVelocity(link.body));
+            ecs::Transform& transform = registry.get<ecs::Transform>(entity);
+            transform.position = link.position;
+            transform.rotation = link.rotation;
+            RigidBody& body = registry.get<RigidBody>(entity);
+            body.velocity = link.velocity;
+            body.angular_velocity = link.angular_velocity;
+        }
+    }
+
+    u32 awake() const {
+        u32 count = 0;
+        for (const auto& [frame, space] : spaces) {
+            count += space.system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+        }
+        return count;
+    }
+};
+
+PhysicsWorld::PhysicsWorld(const PhysicsDesc& desc)
+    : impl_(std::make_unique<Impl>(desc)) {}
+
+PhysicsWorld::~PhysicsWorld() = default;
+PhysicsWorld::PhysicsWorld(PhysicsWorld&&) noexcept = default;
+PhysicsWorld& PhysicsWorld::operator=(PhysicsWorld&&) noexcept = default;
+
+void PhysicsWorld::step(ecs::World& world, f64 dt, f64 normal_dt, JobSystem* jobs) {
+    Impl& impl = *impl_;
+    impl.sync_in(world);
+    // A long tick is taken in normal steps, never larger ones (ADR 0024).
+    const bool split = normal_dt > 0.0 && dt > normal_dt;
+    const u32 steps = split ? static_cast<u32>(std::max(1.0, std::round(dt / normal_dt))) : 1;
+    const f64 step = split ? normal_dt : dt;
+    impl.last_steps = 0;
+    if (dt > 0.0) {
+        JPH::JobSystem& jolt_jobs = impl.jolt_jobs_for(jobs);
+        for (u32 i = 0; i < steps; ++i) {
+            for (auto& [frame, space] : impl.spaces) {
+                if (space.bodies == 0) {
+                    continue;
+                }
+                const JPH::EPhysicsUpdateError error =
+                    space.system->Update(static_cast<float>(step), 1, &impl.temp, &jolt_jobs);
+                if (error != JPH::EPhysicsUpdateError::None) {
+                    PLATO_LOG_ERROR("Rigid bodies: a step ran out of room (Jolt error {:#x}): "
+                                    "raise PhysicsDesc's limits",
+                                    static_cast<u32>(error));
+                }
+            }
+        }
+        impl.last_steps = steps;
+    }
+    impl.sync_out(world);
+}
+
+void PhysicsWorld::sync(ecs::World& world) {
+    impl_->sync_in(world);
+}
+
+PhysicsStats PhysicsWorld::stats() const {
+    u32 bodies = 0;
+    for (const auto& [frame, space] : impl_->spaces) {
+        bodies += space.bodies;
+    }
+    u32 spaces = 0;
+    for (const auto& [frame, space] : impl_->spaces) {
+        spaces += space.bodies > 0 ? 1 : 0;
+    }
+    return {
+        .spaces = spaces, .bodies = bodies, .awake = impl_->awake(), .steps = impl_->last_steps};
+}
+
+std::optional<MassProperties> PhysicsWorld::mass_of(ecs::Entity entity) const {
+    const auto found = impl_->links.find(entity);
+    if (found == impl_->links.end()) {
+        return std::nullopt;
+    }
+    const Link& link = found->second;
+    const JPH::PhysicsSystem& system = *impl_->spaces.at(link.space).system;
+    const JPH::BodyLockRead lock(system.GetBodyLockInterface(), link.body);
+    if (!lock.Succeeded()) {
+        return std::nullopt;
+    }
+    const JPH::Body& body = lock.GetBody();
+    MassProperties result;
+    result.center_of_mass = from_jolt(body.GetCenterOfMassPosition());
+    if (body.IsDynamic()) {
+        const f64 inverse_mass = static_cast<f64>(body.GetMotionProperties()->GetInverseMass());
+        result.mass = inverse_mass > 0.0 ? 1.0 / inverse_mass : 0.0;
+        result.inertia = glm::inverse(from_jolt(body.GetInverseInertia()));
+    }
+    return result;
+}
+
+BodyTotals PhysicsWorld::totals(ecs::Entity frame) const {
+    BodyTotals totals;
+    for (const auto& [entity, link] : impl_->links) {
+        if (link.space != frame || !link.dynamic) {
+            continue;
+        }
+        const auto mass = mass_of(entity);
+        if (!mass || mass->mass <= 0.0) {
+            continue;
+        }
+        const dvec3 v = link.velocity;
+        const dvec3 w = link.angular_velocity;
+        const dvec3 spin = mass->inertia * w;
+        totals.momentum += mass->mass * v;
+        totals.angular_momentum += mass->mass * glm::cross(mass->center_of_mass, v) + spin;
+        totals.kinetic_energy += 0.5 * mass->mass * glm::dot(v, v) + 0.5 * glm::dot(w, spin);
+        ++totals.bodies;
+    }
+    return totals;
+}
+
+std::string PhysicsWorld::refusal(ecs::Entity entity) const {
+    const auto found = impl_->refusals.find(entity);
+    return found != impl_->refusals.end() ? found->second : std::string();
+}
+
+sim::WarpLimit PhysicsWorld::warp_limit(f64 normal_dt) const {
+    const u32 awake = impl_->awake();
+    if (awake == 0) {
+        return {};
+    }
+    const f64 steps = std::max(
+        1.0, std::floor(static_cast<f64>(impl_->desc.work_per_tick) / static_cast<f64>(awake)));
+    return {.longest_tick = steps * normal_dt, .what = "rigid bodies"};
+}
+
+} // namespace plato::physics

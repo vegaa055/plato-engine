@@ -136,12 +136,14 @@ JobHandle JobSystem::submit(Job job, JobPriority priority) {
     impl_->check_thread();
     auto task = std::make_shared<detail::SubmittedJob>(std::move(job));
     task->m_Priority = to_enki(priority);
+    // Queued before it is kept: until then it counts as complete, and another thread's
+    // prune() would drop it, freeing it once queued if the caller drops the handle.
+    impl_->scheduler.AddTaskSetToPipe(task.get());
     {
         const std::scoped_lock lock(impl_->mutex);
         impl_->prune();
         impl_->in_flight.push_back(task);
     }
-    impl_->scheduler.AddTaskSetToPipe(task.get());
     return JobHandle(std::move(task));
 }
 

@@ -1,0 +1,180 @@
+// Rigid bodies: definitions, the component, and the systems that move them (ADR 0026).
+//
+// A rigid body is an entity with a plato.Transform and a plato.RigidBody, which names a
+// plato.RigidBodyDef. The definition says how it moves (dynamic, kinematic or static),
+// what it is made of, and its collider: a plato.ColliderDef, one or more spheres,
+// boxes, capsules and cylinders in the body's axes.
+//
+//   init_physics(world, {.assets = &registry});
+//   add_physics_systems(schedule);           // after the sim systems
+//
+// Jolt Physics does the work, in double precision and the same on every platform; this
+// header does not show it. Each reference frame that holds rigid bodies has a space of
+// its own, in the frame's coordinates, and a body's parent must be that frame (or it
+// has none, and is in the world's). The frame is taken to be at rest: no gravity and no
+// forces from its own motion (Phase 5.2 adds them).
+//
+// Each tick "Rigid bodies" reads what changed since it last wrote: a new or removed
+// body, a moved plato.Transform (a teleport), a new velocity, a scale or a reloaded
+// definition. It then steps the spaces, splitting a long tick into normal ones, and
+// writes back each body's position, rotation and velocities. Positions are doubles;
+// rotations and velocities are single precision inside Jolt.
+#pragma once
+
+#include <plato/assets/asset_ref.hpp>
+#include <plato/core/jobs.hpp>
+#include <plato/core/math.hpp>
+#include <plato/core/result.hpp>
+#include <plato/core/types.hpp>
+#include <plato/ecs/component_types.hpp>
+#include <plato/ecs/schedule.hpp>
+#include <plato/ecs/world.hpp>
+#include <plato/reflect/registry.hpp>
+#include <plato/sim/time_warp.hpp>
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace plato::assets {
+class AssetRegistry;
+}
+
+namespace plato::physics {
+
+/// One solid of a collider, placed in the body's axes.
+struct ColliderShape {
+    std::string kind = "box"; ///< sphere, box, capsule or cylinder
+    f64 radius = 0.5;         ///< m: sphere, capsule, cylinder
+    dvec3 half_extents{0.5};  ///< m: box
+    f64 half_height = 0.5;    ///< m: capsule and cylinder, half the length along y
+    dvec3 position{0.0};      ///< m, in the body's axes
+    dquat rotation{1.0, 0.0, 0.0, 0.0};
+    f64 density = 0.0; ///< kg/m^3; 0: the body's
+
+    bool operator==(const ColliderShape&) const = default;
+    [[nodiscard]] Result<> validate() const;
+};
+
+/// plato.ColliderDef: a body's solid shape.
+struct ColliderDef {
+    std::vector<ColliderShape> shapes; ///< at least one
+
+    [[nodiscard]] Result<> validate() const;
+};
+
+/// plato.RigidBodyDef: how a body moves, and what it is made of.
+struct RigidBodyDef {
+    std::string motion = "dynamic"; ///< dynamic, kinematic (moves only as told) or static
+    assets::AssetRef<ColliderDef> collider;
+    f64 density = 1000.0; ///< kg/m^3, of the shapes that do not give their own
+    /// kg; 0: from the shapes' volumes and densities. Otherwise the inertia is scaled with
+    /// it, the shapes' densities giving only its distribution.
+    f64 mass = 0.0;
+    f64 friction = 0.5;
+    f64 restitution = 0.0;            ///< 0: no bounce; 1: elastic
+    f64 linear_damping = 0.0;         ///< 1/s: dv/dt = -c v. Space has no air: 0
+    f64 angular_damping = 0.0;        ///< 1/s
+    f64 max_speed = 10'000.0;         ///< m/s, relative to its frame
+    f64 max_spin = 47.0;              ///< rad/s
+    bool gyroscopic = true;           ///< free spin as it is (the tennis-racket flip); off: simpler
+    bool can_sleep = true;            ///< rest when still, until something touches it
+    std::string quality = "discrete"; ///< discrete, or continuous (fast bodies do not tunnel)
+
+    [[nodiscard]] Result<> validate() const;
+};
+
+/// plato.RigidBody: an entity moved by physics. The velocities are its centre of mass's,
+/// in its frame's axes; set them to push it, read them to see how it moves.
+struct RigidBody {
+    assets::AssetRef<RigidBodyDef> def;
+    dvec3 velocity{0.0};         ///< m/s
+    dvec3 angular_velocity{0.0}; ///< rad/s
+
+    bool operator==(const RigidBody&) const = default;
+};
+
+/// Registers plato.ColliderDef, plato.RigidBodyDef and plato.RigidBody.
+[[nodiscard]] Result<> register_types(reflect::TypeRegistry& types);
+/// Lets world files hold plato.RigidBody.
+[[nodiscard]] Result<> add_components(ecs::ComponentTypes& components);
+
+struct PhysicsDesc {
+    /// Where definitions are found (required).
+    assets::AssetRegistry* assets = nullptr;
+    /// Bodies a space can hold, and contacts it can solve at once (Jolt's own sizing:
+    /// each step sets aside room for every contact, about 1 KB each).
+    u32 max_bodies = 65'536;
+    u32 max_contacts = 10'240;
+    /// Body-steps a tick may take before time warp is held back: an awake body in a
+    /// normal tick is one.
+    u32 work_per_tick = 20'000;
+};
+
+/// Adds the PhysicsWorld resource to a world. Before add_physics_systems() runs.
+void init_physics(ecs::World& world, const PhysicsDesc& desc);
+
+/// Adds "Rigid bodies" to the Sim phase. Add it after the sim systems.
+void add_physics_systems(ecs::Schedule& schedule);
+
+/// A body as physics has it: its mass, and its inertia about its centre of mass.
+struct MassProperties {
+    f64 mass = 0.0;            ///< kg; 0 for static and kinematic bodies
+    dvec3 center_of_mass{0.0}; ///< m, in its frame
+    dmat3 inertia{0.0};        ///< kg m^2, in its frame's axes
+};
+
+/// What a frame's bodies add up to, measured about the frame's origin.
+struct BodyTotals {
+    dvec3 momentum{0.0};         ///< kg m/s
+    dvec3 angular_momentum{0.0}; ///< kg m^2/s, about the origin
+    f64 kinetic_energy = 0.0;    ///< J
+    u32 bodies = 0;              ///< dynamic bodies counted
+};
+
+/// How many bodies are simulated, and how many of them are awake.
+struct PhysicsStats {
+    u32 spaces = 0;
+    u32 bodies = 0;
+    u32 awake = 0;
+    u32 steps = 0; ///< normal steps the latest tick took
+};
+
+/// The world's physics, behind Jolt.
+class PhysicsWorld {
+public:
+    explicit PhysicsWorld(const PhysicsDesc& desc);
+    ~PhysicsWorld();
+    PhysicsWorld(PhysicsWorld&&) noexcept;
+    PhysicsWorld& operator=(PhysicsWorld&&) noexcept;
+    PhysicsWorld(const PhysicsWorld&) = delete;
+    PhysicsWorld& operator=(const PhysicsWorld&) = delete;
+
+    /// Brings the bodies up to date with the world, steps them `dt` (in steps of
+    /// `normal_dt`, or one of `dt` if 0) and writes back where they are.
+    void step(ecs::World& world, f64 dt, f64 normal_dt, JobSystem* jobs);
+    /// Brings the bodies up to date with the world without stepping them: made, moved,
+    /// removed. For reading mass_of() and totals() before the first step.
+    void sync(ecs::World& world);
+
+    [[nodiscard]] PhysicsStats stats() const;
+    /// A body's mass properties; nullopt if physics does not simulate it (yet).
+    [[nodiscard]] std::optional<MassProperties> mass_of(ecs::Entity entity) const;
+    /// Totals of the dynamic bodies in `frame`'s space (null: the world's).
+    [[nodiscard]] BodyTotals totals(ecs::Entity frame) const;
+    /// Why physics does not simulate a body with a plato.RigidBody; empty if it does.
+    [[nodiscard]] std::string refusal(ecs::Entity entity) const;
+    /// The longest tick the bodies can take without more than work_per_tick body-steps.
+    [[nodiscard]] sim::WarpLimit warp_limit(f64 normal_dt) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+/// The longest tick rigid bodies allow (no limit without a PhysicsWorld).
+[[nodiscard]] sim::WarpLimit physics_warp_limit(const ecs::World& world, f64 normal_dt);
+
+} // namespace plato::physics

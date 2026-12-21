@@ -1,0 +1,6 @@
+{
+  "$type": "plato.RigidBodyDef@1",
+  "$id": "sandbox.bodies.slab",
+  "collider": "sandbox.colliders.box",
+  "can_sleep": false
+}

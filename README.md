@@ -13,7 +13,7 @@ physics at the core, with rendering as an observer of the simulation.
 
 Requirements: CMake ≥ 3.28, Ninja, and a C++23 compiler (GCC 14+, Clang 19+ or MSVC 17.10+).
 Dependencies (GLM, SDL3, Vulkan-Headers, volk, vk-bootstrap, VMA, SPIRV-Reflect, EnTT, glaze,
-FastNoise2, meshoptimizer, fastgltf with simdjson and simdutf, Dear ImGui, ImPlot, doctest, and
+Jolt Physics, FastNoise2, meshoptimizer, fastgltf with simdjson and simdutf, Dear ImGui, ImPlot, doctest, and
 Tracy for profiling builds) are downloaded
 automatically on first configure, which takes a few minutes because SDL3 is built from source.
 If `VCPKG_ROOT` is set, you can use the `vcpkg-*` presets instead.
@@ -102,6 +102,10 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   Lagrange points (green: stable) and where the courier will go; the stats panel's Orbits
   section says what it meets next and has buttons to burn (ADR 0023).
   `--camera-frame planet` or `--camera-frame "planet's moon"` starts there.
+- **Rigid body lab:** a cannonball breaks through a wall of crates, and a slab spun about
+  its middle axis tumbles over and back (the tennis-racket flip), all in Jolt Physics. The
+  stats panel's Rigid bodies section shows the bodies, how many are awake, and each space's
+  momentum and energy (ADR 0026). `--camera-frame "rigid body lab"` starts there.
 - **Time warp:** `[` and `]` go from 1/16 to about a million times real time, and `\` back
   to normal. High warp makes ticks longer, not less exact; what cannot keep up (the star
   cluster, above about x336) holds it back, and the stats panel's Simulation section says

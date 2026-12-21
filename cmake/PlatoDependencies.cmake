@@ -344,3 +344,45 @@ if(PLATO_BUILD_TESTS)
     )
     FetchContent_MakeAvailable(doctest)
 endif()
+
+# --- Jolt Physics: rigid bodies and collision ---------------------------------------
+# Double precision positions (JPH_DOUBLE_PRECISION), and the same results on every
+# platform and compiler (JPH_CROSS_PLATFORM_DETERMINISTIC: no fused multiply-adds, no
+# fast math). Jolt hands its defines and its -m flags (-mavx2 and so on) to whatever
+# links it, so only plato::physics links it, privately, and no public header of ours
+# includes Jolt: every file that sees Jolt sees the same defines (ADR 0026).
+#
+# The static MSVC runtime is Jolt's default and would not link with ours. MinGW's GCC
+# cannot align the stack for 256-bit AVX values (double precision's vectors), so there
+# Jolt keeps to SSE4.2, without F16C, whose flag turns AVX on. Determinism makes that a matter of speed
+# only. Its GPU compute, debug renderer, profiler, object streams, install rules and
+# warnings-as-errors are off.
+set(DOUBLE_PRECISION                   ON  CACHE BOOL "" FORCE)
+set(CROSS_PLATFORM_DETERMINISTIC       ON  CACHE BOOL "" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY    OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION       OFF CACHE BOOL "" FORCE)
+set(GENERATE_DEBUG_SYMBOLS             OFF CACHE BOOL "" FORCE)
+set(FLOATING_POINT_EXCEPTIONS_ENABLED  OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS                OFF CACHE BOOL "" FORCE)
+set(ENABLE_OBJECT_STREAM               OFF CACHE BOOL "" FORCE)
+set(ENABLE_INSTALL                     OFF CACHE BOOL "" FORCE)
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE      OFF CACHE BOOL "" FORCE)
+set(JPH_BUILD_SHARED_LIBS              OFF CACHE BOOL "" FORCE)
+set(JPH_USE_DX12                       OFF CACHE BOOL "" FORCE)
+set(JPH_USE_VK                         OFF CACHE BOOL "" FORCE)
+set(JPH_USE_MTL                        OFF CACHE BOOL "" FORCE)
+set(JPH_USE_CPU_COMPUTE                OFF CACHE BOOL "" FORCE)
+if(MINGW)
+    set(USE_AVX  OFF CACHE BOOL "" FORCE)
+    set(USE_AVX2 OFF CACHE BOOL "" FORCE)
+    set(USE_F16C OFF CACHE BOOL "" FORCE) # GCC's -mf16c turns on AVX too
+endif()
+FetchContent_Declare(JoltPhysics
+    GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+    GIT_TAG        v5.7.0
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  Build
+    SYSTEM
+)
+FetchContent_MakeAvailable(JoltPhysics)

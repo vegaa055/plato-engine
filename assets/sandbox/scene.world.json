@@ -141,6 +141,160 @@
       ]
     },
     {
+      "name": "rigid body lab",
+      "components": {
+        "plato.Transform": { "position": [180, -40, 120] },
+        "plato.ReferenceFrame": { "extent": 200 }
+      },
+      "children": [
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [-1.53, -1.53, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.85, 0.55, 0.25] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [-1.53, -0.51, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.75, 0.45, 0.2] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [-1.53, 0.51, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.9, 0.65, 0.35] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [-1.53, 1.53, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.7, 0.5, 0.3] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [-0.51, -1.53, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.75, 0.45, 0.2] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [-0.51, -0.51, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.9, 0.65, 0.35] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [-0.51, 0.51, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.7, 0.5, 0.3] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [-0.51, 1.53, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.85, 0.55, 0.25] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [0.51, -1.53, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.9, 0.65, 0.35] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [0.51, -0.51, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.7, 0.5, 0.3] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [0.51, 0.51, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.85, 0.55, 0.25] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [0.51, 1.53, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.75, 0.45, 0.2] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [1.53, -1.53, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.7, 0.5, 0.3] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [1.53, -0.51, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.85, 0.55, 0.25] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [1.53, 0.51, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.75, 0.45, 0.2] }
+          }
+        },
+        {
+          "name": "crate",
+          "components": {
+            "plato.Transform": { "position": [1.53, 1.53, 0] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.9, 0.65, 0.35] }
+          }
+        },
+        {
+          "name": "cannonball",
+          "components": {
+            "plato.Transform": { "position": [0.4, 0.3, -12], "scale": [1.2, 1.2, 1.2] },
+            "plato.RigidBody": { "def": "sandbox.bodies.ball", "velocity": [0, 0, 5] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.moon", "material": "sandbox.materials.hull", "tint": [0.35, 0.35, 0.4] },
+            "sandbox.Traced": { "points": 400, "spacing": 0.05, "color": [0.6, 0.7, 1] }
+          }
+        },
+        {
+          "name": "tumbling slab",
+          "components": {
+            "plato.Transform": { "position": [7, 0, 0], "scale": [0.6, 1.6, 2.6] },
+            "plato.RigidBody": { "def": "sandbox.bodies.slab", "angular_velocity": [0.05, 2, 0] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.3, 0.65, 0.95] }
+          }
+        }
+      ]
+    },
+    {
       "name": "star cluster",
       "components": {
         "plato.Transform": { "position": [320, 90, -420] },

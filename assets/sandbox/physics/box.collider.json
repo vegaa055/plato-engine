@@ -1,0 +1,5 @@
+{
+  "$type": "plato.ColliderDef@1",
+  "$id": "sandbox.colliders.box",
+  "shapes": [{ "kind": "box", "half_extents": [0.5, 0.5, 0.5] }]
+}

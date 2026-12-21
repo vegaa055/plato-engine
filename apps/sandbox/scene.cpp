@@ -6,6 +6,7 @@
 #include <plato/ecs/events.hpp>
 #include <plato/ecs/hierarchy.hpp>
 #include <plato/ecs/types.hpp>
+#include <plato/physics/bodies.hpp>
 #include <plato/reflect/registry.hpp>
 
 #include <algorithm>
@@ -623,6 +624,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto registered = sim::register_scenario_types(types); !registered) {
         return registered;
     }
+    if (auto registered = physics::register_types(types); !registered) {
+        return registered;
+    }
     if (auto registered = register_orbit_lab_types(types); !registered) {
         return registered;
     }
@@ -635,7 +639,7 @@ Result<> add_components(ecs::ComponentTypes& components) {
           components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
           components.add<Traced>(), components.add<Environment>(), add_voxel_components(components),
           sim::add_components(components), sim::add_scenario_components(components),
-          add_orbit_lab_components(components)}) {
+          physics::add_components(components), add_orbit_lab_components(components)}) {
         if (!added) {
             return added;
         }
@@ -675,6 +679,7 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
     world.resources().emplace<RenderFrame>();
     sim::init_frames(world);
     sim::init_gravity(world);
+    physics::init_physics(world, {.assets = world.resources().get<SceneServices>().assets});
     world.resources().emplace<DrawRequest>();
     world.resources().emplace<DebugView>();
     world.resources().emplace<render::DebugDraw>();
@@ -760,6 +765,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
     sim::add_frame_systems(schedule); // after the transform systems: it reads them
     sim::add_rail_systems(schedule);
     sim::add_gravity_systems(schedule);
+    physics::add_physics_systems(schedule);
     if (scripted) {
         schedule.add(Phase::Input, "Scripted thrust", scripted_thrust,
                      Access().write<ShipControls>());

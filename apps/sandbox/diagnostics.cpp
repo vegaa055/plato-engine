@@ -4,6 +4,8 @@
 #include <plato/core/log.hpp>
 #include <plato/ecs/hierarchy.hpp>
 #include <plato/ecs/world_file.hpp>
+#include <plato/physics/bodies.hpp>
+#include <plato/sim/frames.hpp>
 #include <plato/sim/nbody.hpp>
 
 #include <algorithm>
@@ -234,6 +236,32 @@ void diagnostics_window(ecs::World& world, const std::filesystem::path& csv_dire
     }
     orbit_lab_graph(world.registry());
     ImGui::End();
+}
+
+void rigid_body_ui(ecs::World& world) {
+    const auto* physics = world.resources().find<physics::PhysicsWorld>();
+    if (physics == nullptr) {
+        return;
+    }
+    const physics::PhysicsStats stats = physics->stats();
+    if (stats.bodies == 0 || !ImGui::CollapsingHeader("Rigid bodies")) {
+        return;
+    }
+    text(std::format("{} bodies in {} spaces, {} awake; {} steps last tick", stats.bodies,
+                     stats.spaces, stats.awake, stats.steps));
+    const auto space = [&](ecs::Entity frame, std::string_view name) {
+        const physics::BodyTotals totals = physics->totals(frame);
+        if (totals.bodies > 0) {
+            text(std::format("{}: {} moving, |p| {:.4g} kg m/s, |L| {:.4g} kg m2/s, KE {:.4g} J",
+                             name, totals.bodies, glm::length(totals.momentum),
+                             glm::length(totals.angular_momentum), totals.kinetic_energy));
+        }
+    };
+    space(ecs::null_entity, "world");
+    for (auto [frame, reference] : world.registry().view<sim::ReferenceFrame>().each()) {
+        const auto* name = world.registry().try_get<ecs::Name>(frame);
+        space(frame, name != nullptr ? name->value : std::string("frame"));
+    }
 }
 
 void gravity_ui(ecs::World& world) {

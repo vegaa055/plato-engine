@@ -1,5 +1,6 @@
 // The job system: parallel_for covers every item once, on valid threads; background jobs
-// run whether or not their handles are kept; waiting inside a job does not deadlock.
+// run whether or not their handles are kept, also when submitted from many threads at
+// once; waiting inside a job does not deadlock.
 #include <plato/core/jobs.hpp>
 
 #include <doctest/doctest.h>
@@ -129,4 +130,30 @@ TEST_CASE("Destroying the job system waits for its jobs") {
         }
     }
     CHECK(ran.load() == 64);
+}
+
+TEST_CASE("Jobs submitted from many threads at once, their handles dropped, all run") {
+    // Each job submits two more until a tree of 2^14 - 1 has run: workers submitting
+    // together, and nobody keeping a handle (as Jolt's job adapter does).
+    JobSystem jobs({.worker_threads = 4});
+    std::atomic<int> ran = 0;
+    struct Tree {
+        JobSystem* jobs;
+        std::atomic<int>* ran;
+        void grow(int depth) const {
+            ran->fetch_add(1);
+            if (depth > 1) {
+                for (int i = 0; i < 2; ++i) {
+                    static_cast<void>(jobs->submit([tree = *this, depth] { tree.grow(depth - 1); },
+                                                   JobPriority::High));
+                }
+            }
+        }
+    };
+    const Tree tree{&jobs, &ran};
+    for (int round = 0; round < 8; ++round) {
+        tree.grow(14);
+        jobs.wait_all();
+    }
+    CHECK(ran.load() == 8 * ((1 << 14) - 1));
 }

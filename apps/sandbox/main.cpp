@@ -104,6 +104,7 @@
 #include <plato/ecs/types.hpp>
 #include <plato/ecs/world_file.hpp>
 #include <plato/geometry/shape.hpp>
+#include <plato/physics/bodies.hpp>
 #include <plato/platform/actions.hpp>
 #include <plato/platform/os.hpp>
 #include <plato/platform/platform.hpp>
@@ -701,6 +702,9 @@ private:
         if (on("Orbit lab")) {
             warp_limit_.tighten(lab_warp_limit(world_));
         }
+        if (on("Rigid bodies")) {
+            warp_limit_.tighten(physics::physics_warp_limit(world_, clock.tick_seconds()));
+        }
         // Thrust is integrated one step a tick: no warp while the engine burns.
         for (auto [entity, controls] : world_.registry().view<ShipControls>().each()) {
             if (controls.thrust != dvec3(0.0)) {
@@ -944,6 +948,7 @@ private:
         orbits_ui(world_, frame.loop.clock().sim_time());
         orbit_lab_ui(world_);
         gravity_ui(world_);
+        rigid_body_ui(world_);
         ImGui::Checkbox("ImGui demo window", &show_demo_);
         ImGui::End();
     }
