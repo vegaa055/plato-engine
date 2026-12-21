@@ -129,6 +129,7 @@
 #include <utility>
 #include <vector>
 
+#include "damage.hpp"
 #include "diagnostics.hpp"
 #include "orbit_lab.hpp"
 #include "orbits.hpp"
@@ -960,6 +961,7 @@ private:
             ImGui::TextDisabled("Edit assets/sandbox/environment.env.json to change them");
         }
         voxel_stats_ui(world_);
+        damage_stats_ui(world_);
         orbits_ui(world_, frame.loop.clock().sim_time());
         orbit_lab_ui(world_);
         gravity_ui(world_);

@@ -139,7 +139,7 @@ const VoxelVolume::Entry* VoxelVolume::find(ivec3 chunk) const noexcept {
 }
 
 usize VoxelVolume::prune() {
-    return std::erase_if(chunks_, [](auto& item) {
+    const usize removed = std::erase_if(chunks_, [](auto& item) {
         Chunk& chunk = item.second.chunk;
         if (chunk.empty()) {
             return true;
@@ -147,11 +147,18 @@ usize VoxelVolume::prune() {
         chunk.compact();
         return false;
     });
+    if (removed > 0) {
+        ++next_revision_;
+    }
+    return removed;
 }
 
 void VoxelVolume::clear() {
     for (const auto& [chunk, entry] : chunks_) {
         dirty_.insert(chunk);
+    }
+    if (!chunks_.empty()) {
+        ++next_revision_;
     }
     chunks_.clear();
 }

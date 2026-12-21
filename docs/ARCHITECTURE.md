@@ -57,8 +57,9 @@ plato-engine/
 │  │              time warp limits, scenarios and their runs
 │  ├─ physics/    Jolt bridge: rigid bodies and colliders, one space per frame,
 │  │              gravity in falling bubbles (tides, turning frames), craft:
-│  │              thrusters, fuel, reaction wheels, flight assist
-│  ├─ voxel/      chunk storage, meshing, generation, voxel collision
+│  │              thrusters, fuel, reaction wheels, flight assist; voxel bodies
+│  │              (chunks as boxes, rebuilt on edit), impact events
+│  ├─ voxel/      chunk storage, meshing, generation, chunks as boxes for colliders
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
 │  ├─ render/     render graph, passes, materials, camera, debug draw
 │  │  └─ shaders/ Slang sources (lib/ for shared modules), compiled at build time
@@ -84,11 +85,13 @@ ui ──► render ──► rhi ──► platform ──► core
  │       └──(reads snapshots only)──► sim
  └──► ecs (world and schedule panels)
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
+physics ──► voxel   (voxel bodies' colliders; ADR 0029)
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
 cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
 sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023. Time warp: ADR 0024. Scenarios: ADR 0025)
-physics ──► sim, ecs, assets, reflect, core; Jolt privately   (ADR 0026. Gravity: ADR 0027.
-                                                              Craft: ADR 0028)
+physics ──► sim, voxel, ecs, assets, reflect, core; Jolt privately   (ADR 0026. Gravity: ADR
+                                                              0027. Craft: ADR 0028. Collision:
+                                                              ADR 0029)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.

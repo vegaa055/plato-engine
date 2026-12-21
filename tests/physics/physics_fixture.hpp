@@ -144,6 +144,9 @@ inline void write_definitions(const TempDir& dir) {
               body("test.ground", R"("collider": "test.colliders.ball", "motion": "static")"));
     dir.write("probe.body.json", body("test.probe", R"("collider": "test.colliders.ball",
         "can_sleep": false, "max_speed": 100000, "max_spin": 1000)"));
+    // Voxel bodies (ADR 0029): their voxels are their solid, so they name no collider.
+    dir.write("rock.body.json", body("test.rock", R"("motion": "static", "density": 2000)"));
+    dir.write("boulder.body.json", body("test.boulder", R"("density": 2000, "can_sleep": false)"));
     // Craft: a 2 x 2 x 4 m hull, its mass the craft's.
     dir.write("hull.collider.json",
               collider("test.colliders.hull", R"({"kind": "box", "half_extents": [1, 1, 2]})"));

@@ -3,6 +3,7 @@
 # No GPU: apps upload the meshes. See ADR 0016.
 
 add_library(plato_voxel
+    src/boxes.cpp
     src/chunk.cpp
     src/generator.cpp
     src/mesher.cpp

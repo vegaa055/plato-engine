@@ -10,6 +10,7 @@
 #include <plato/sim/frames.hpp>
 #include <plato/sim/nbody.hpp>
 #include <plato/sim/rails.hpp>
+#include <plato/voxel/boxes.hpp>
 
 // clang-format off
 #include <Jolt/Jolt.h> // first: the other Jolt headers need what it sets up
@@ -21,9 +22,11 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
@@ -36,9 +39,12 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <tuple>
+#include <unordered_map>
 
 #include "craft_model.hpp"
 #include "jolt_jobs.hpp"
@@ -252,6 +258,171 @@ Result<JPH::RefConst<JPH::Shape>> make_shape(const ColliderDef& collider, f64 de
     return shape;
 }
 
+// --- Voxel shapes (ADR 0029) -------------------------------------------------------------
+
+/// A chunk's solid voxels as one shape, and where its origin goes in the body's axes.
+struct ChunkShape {
+    JPH::RefConst<JPH::Shape> shape;
+    JPH::Vec3 position;
+};
+
+/// The chunk's boxes (voxel::solid_boxes), each voxel `unit` metres along each axis, at
+/// `density`. Nullopt if it has no solid voxel.
+Result<std::optional<ChunkShape>> chunk_shape(const voxel::Chunk& chunk, ivec3 coords,
+                                              const dvec3& unit, f64 density) {
+    const std::vector<voxel::VoxelBox> boxes = voxel::solid_boxes(chunk);
+    if (boxes.empty()) {
+        return std::nullopt;
+    }
+    const auto box_shape = [&](const voxel::VoxelBox& box) {
+        const dvec3 half = 0.5 * dvec3(box.size) * unit;
+        const f64 smallest = std::min({half.x, half.y, half.z});
+        auto* made =
+            new JPH::BoxShapeSettings(to_jolt(half), std::min(JPH::cDefaultConvexRadius,
+                                                              static_cast<float>(0.25 * smallest)));
+        made->SetDensity(static_cast<float>(density));
+        return made;
+    };
+    const auto middle = [&](const voxel::VoxelBox& box) {
+        return (dvec3(box.min) + 0.5 * dvec3(box.size)) * unit;
+    };
+    const dvec3 corner = dvec3(voxel::chunk_origin(coords)) * unit;
+    JPH::Ref<JPH::ShapeSettings> settings;
+    dvec3 position = corner;
+    if (boxes.size() == 1) {
+        settings = box_shape(boxes.front());
+        position += middle(boxes.front());
+    } else {
+        auto* compound = new JPH::StaticCompoundShapeSettings();
+        settings = compound;
+        for (const voxel::VoxelBox& box : boxes) {
+            compound->AddShape(to_jolt(middle(box)), JPH::Quat::sIdentity(), box_shape(box));
+        }
+    }
+    JPH::ShapeSettings::ShapeResult result = settings->Create();
+    if (result.HasError()) {
+        return fail(ErrorCode::InvalidData, "Jolt refused chunk ({}, {}, {}): {}", coords.x,
+                    coords.y, coords.z, result.GetError().c_str());
+    }
+    return ChunkShape{.shape = result.Get(), .position = to_jolt(position)};
+}
+
+bool chunk_less(const ivec3& a, const ivec3& b) {
+    return std::tie(a.x, a.y, a.z) < std::tie(b.x, b.y, b.z);
+}
+
+/// The chunks of `volume`, in coordinate order: the same order on every platform.
+std::vector<ivec3> sorted_chunks(const voxel::VoxelVolume& volume) {
+    std::vector<ivec3> chunks;
+    chunks.reserve(volume.chunk_count());
+    for (const auto& [chunk, entry] : volume.chunks()) {
+        chunks.push_back(chunk);
+    }
+    std::sort(chunks.begin(), chunks.end(), chunk_less);
+    return chunks;
+}
+
+// --- Impacts (ADR 0029) ------------------------------------------------------------------
+
+u64 entity_data(ecs::Entity entity) {
+    return static_cast<u64>(entt::to_integral(entity));
+}
+
+ecs::Entity entity_of(const JPH::Body& body) {
+    return static_cast<ecs::Entity>(static_cast<entt::id_type>(body.GetUserData()));
+}
+
+/// Collects the pairs of bodies that begin to touch during a step. Jolt calls it from its
+/// worker threads.
+class ImpactListener final : public JPH::ContactListener {
+public:
+    void OnContactAdded(const JPH::Body& one, const JPH::Body& two,
+                        const JPH::ContactManifold& manifold,
+                        JPH::ContactSettings& /*settings*/) override {
+        const Impact impact = measure(one, two, manifold);
+        const std::lock_guard lock(mutex_);
+        found_.push_back(impact);
+    }
+
+    /// The step's impacts in `frame`'s space: one per pair of bodies (its hardest), in
+    /// entity order. Jolt reports a pair once for each part of their shapes that touches.
+    void take(ecs::Entity frame, std::vector<Impact>& out) {
+        const std::lock_guard lock(mutex_);
+        const auto key = [](const Impact& i) {
+            return std::pair(entt::to_integral(i.a), entt::to_integral(i.b));
+        };
+        // Hardest first within a pair; ties broken by place, so that the threads' order
+        // does not matter.
+        std::sort(found_.begin(), found_.end(), [&](const Impact& x, const Impact& y) {
+            if (key(x) != key(y)) {
+                return key(x) < key(y);
+            }
+            if (x.energy != y.energy) {
+                return x.energy > y.energy;
+            }
+            if (x.speed != y.speed) {
+                return x.speed > y.speed;
+            }
+            return std::tie(x.point.x, x.point.y, x.point.z) <
+                   std::tie(y.point.x, y.point.y, y.point.z);
+        });
+        for (usize i = 0; i < found_.size(); ++i) {
+            if (i == 0 || key(found_[i]) != key(found_[i - 1])) {
+                Impact impact = found_[i];
+                impact.frame = frame;
+                out.push_back(impact);
+            }
+        }
+        found_.clear();
+    }
+
+private:
+    static Impact measure(const JPH::Body& one, const JPH::Body& two,
+                          const JPH::ContactManifold& manifold) {
+        JPH::Vec3 sum = JPH::Vec3::sZero();
+        const JPH::uint count = manifold.mRelativeContactPointsOn1.size();
+        for (JPH::uint i = 0; i < count; ++i) {
+            sum += manifold.mRelativeContactPointsOn1[i] + manifold.mRelativeContactPointsOn2[i];
+        }
+        const JPH::RVec3 point =
+            manifold.mBaseOffset +
+            JPH::RVec3(count > 0 ? sum / (2.0F * static_cast<float>(count)) : sum);
+        const JPH::Vec3 normal = manifold.mWorldSpaceNormal; // from one towards two
+        const f64 closing = -static_cast<f64>(
+            (two.GetPointVelocity(point) - one.GetPointVelocity(point)).Dot(normal));
+        // How much the pair resists a push along the normal at the point: 1 / that is
+        // their effective mass there.
+        f64 give = 0.0;
+        for (const JPH::Body* body : {&one, &two}) {
+            if (!body->IsDynamic()) {
+                continue;
+            }
+            const JPH::Vec3 r(point - body->GetCenterOfMassPosition());
+            const JPH::Vec3 turn = r.Cross(normal);
+            give += static_cast<f64>(body->GetMotionProperties()->GetInverseMass()) +
+                    static_cast<f64>(turn.Dot(body->GetInverseInertia().Multiply3x3(turn)));
+        }
+        Impact impact{.a = entity_of(one),
+                      .b = entity_of(two),
+                      .frame = ecs::null_entity,
+                      .point = from_jolt(point),
+                      .normal = from_jolt(normal),
+                      .speed = std::max(0.0, closing),
+                      .energy = 0.0};
+        if (give > 0.0) {
+            impact.energy = 0.5 * impact.speed * impact.speed / give;
+        }
+        if (entt::to_integral(impact.b) < entt::to_integral(impact.a)) {
+            std::swap(impact.a, impact.b);
+            impact.normal = -impact.normal;
+        }
+        return impact;
+    }
+
+    std::mutex mutex_;
+    std::vector<Impact> found_;
+};
+
 JPH::EMotionType motion_of(const RigidBodyDef& def) {
     if (def.motion == "static") {
         return JPH::EMotionType::Static;
@@ -378,6 +549,22 @@ struct CraftLink {
 
 /// A simulated body, and what was last written to its entity: anything else there now
 /// was changed from outside, and goes to Jolt.
+/// The chunk a voxel body's shape was last built from.
+struct VoxelPart {
+    u64 revision = 0;
+};
+
+/// A voxel body's shape, and what it was built from (ADR 0029).
+struct VoxelLink {
+    std::shared_ptr<const voxel::VoxelVolume> volume;
+    u64 revision = 0; ///< the volume's, when last brought up to date
+    JPH::Ref<JPH::MutableCompoundShape> shape;
+    std::vector<ivec3> order; ///< the chunk each part of the shape is, by its index
+    std::unordered_map<ivec3, VoxelPart, voxel::ChunkHash> parts; ///< every chunk built
+    dvec3 unit{1.0};      ///< one voxel, m along each axis (voxel size and scale)
+    f64 density = 1000.0; ///< kg/m^3
+};
+
 struct Link {
     ecs::Entity space = ecs::null_entity;
     JPH::BodyID body;
@@ -392,7 +579,8 @@ struct Link {
     dquat rotation{1.0, 0.0, 0.0, 0.0};
     dvec3 velocity{0.0};
     dvec3 angular_velocity{0.0};
-    std::optional<CraftLink> craft; ///< if it is a craft
+    std::optional<CraftLink> craft;  ///< if it is a craft
+    std::optional<VoxelLink> voxels; ///< if it is a voxel body
 };
 
 } // namespace
@@ -406,6 +594,8 @@ struct PhysicsWorld::Impl {
     JPH::TempAllocatorImplWithMallocFallback temp{16u * 1024u * 1024u}; // per step
     JPH::JobSystemSingleThreaded single_thread{JPH::cMaxPhysicsJobs};
     std::unique_ptr<JoltJobs> jolt_jobs;
+    ImpactListener impact_listener; // before the spaces, which call it
+    std::vector<Impact> impacts;    ///< the latest tick's
 
     std::map<ecs::Entity, Space> spaces; ///< by frame; null: the world's
     std::map<ecs::Entity, Link> links;   ///< by entity: ordered, so the same every run
@@ -413,6 +603,9 @@ struct PhysicsWorld::Impl {
     std::map<std::string, assets::AssetHandle<ColliderDef>> colliders;
     std::map<std::string, assets::AssetHandle<ThrusterDef>> thruster_defs;
     std::map<std::string, assets::AssetHandle<FlightAssistDef>> assist_defs;
+    /// Voxel bodies found to have no solid voxel, and the volume's revision then: not
+    /// built again until it changes.
+    std::map<ecs::Entity, std::pair<const voxel::VoxelVolume*, u64>> empty_voxels;
     u32 last_steps = 0;
     sim::Frames frames; ///< as they are this tick (sync_in)
 
@@ -445,6 +638,7 @@ struct PhysicsWorld::Impl {
             space.system->Init(desc.max_bodies, 0, desc.max_bodies, desc.max_contacts,
                                broad_phase_layers, object_vs_broad_phase, object_pairs);
             space.system->SetGravity(JPH::Vec3::sZero()); // gravity is sim's (Phase 5.2)
+            space.system->SetContactListener(&impact_listener);
         }
         return space;
     }
@@ -463,11 +657,19 @@ struct PhysicsWorld::Impl {
         link.body = {};
     }
 
-    void refuse(const ecs::Registry& registry, ecs::Entity entity, std::string reason) {
+    /// Stops simulating a body, for `reason`. A quiet reason is a wait for something
+    /// expected (voxels being generated): not worth a warning.
+    void refuse(const ecs::Registry& registry, ecs::Entity entity, std::string reason,
+                bool quiet = false) {
         auto& kept = refusals[entity];
         if (kept != reason) {
-            PLATO_LOG_WARN("Rigid bodies: {} is not simulated: {}", describe(registry, entity),
-                           reason);
+            if (quiet) {
+                PLATO_LOG_DEBUG("Rigid bodies: {} is not simulated yet: {}",
+                                describe(registry, entity), reason);
+            } else {
+                PLATO_LOG_WARN("Rigid bodies: {} is not simulated: {}", describe(registry, entity),
+                               reason);
+            }
             kept = std::move(reason);
         }
         if (const auto link = links.find(entity); link != links.end()) {
@@ -476,9 +678,12 @@ struct PhysicsWorld::Impl {
         }
     }
 
-    /// Why a body cannot be simulated; empty if it can. Resolves its definitions.
+    /// Why a body cannot be simulated; empty if it can. Resolves its definitions. A
+    /// voxel body gives its voxels and no collider; `quiet` is set for a body waiting for
+    /// its voxels.
     std::string check(ecs::Registry& registry, ecs::Entity entity, RigidBody& body,
-                      const ColliderDef*& collider, u32& collider_version) {
+                      const ColliderDef*& collider, u32& collider_version,
+                      const VoxelCollider*& voxels, bool& quiet) {
         if (registry.any_of<sim::GravityAffected, sim::Coast, sim::Orbit>(entity)) {
             return "it is also moved by gravity, a coast or an orbit (plato.GravityAffected, "
                    "plato.Coast, plato.Orbit): one mover at a time";
@@ -507,7 +712,33 @@ struct PhysicsWorld::Impl {
         if (auto valid = body.def->validate(); !valid) {
             return std::format("its definition '{}': {}", body.def.name, valid.error().message);
         }
+        if (const auto* found = registry.try_get<VoxelCollider>(entity);
+            found != nullptr && found->volume != nullptr) {
+            if (body.def->motion == "dynamic" && body.def->mass != 0.0) {
+                return std::format("it is voxels (plato.VoxelCollider), which weigh themselves: "
+                                   "its definition '{}' must leave mass 0, not {}",
+                                   body.def.name, body.def->mass);
+            }
+            if (registry.all_of<Craft>(entity)) {
+                return "it is voxels (plato.VoxelCollider): a voxel body cannot be a craft "
+                       "(plato.Craft)";
+            }
+            if (const auto empty = empty_voxels.find(entity);
+                empty != empty_voxels.end() &&
+                empty->second == std::pair(found->volume.get(), found->volume->revision())) {
+                return "it has no solid voxels";
+            }
+            empty_voxels.erase(entity);
+            voxels = found;
+            return {};
+        }
         const std::string& name = body.def->collider.name;
+        if (name.empty()) {
+            quiet = true;
+            return std::format("its definition '{}' names no collider, and it has no voxels "
+                               "(plato.VoxelCollider) yet",
+                               body.def.name);
+        }
         auto& handle = colliders[name];
         if (!handle.ready()) {
             auto loaded = desc.assets->load_now<ColliderDef>(name);
@@ -660,19 +891,163 @@ struct PhysicsWorld::Impl {
         c.refresh_status();
     }
 
+    /// A voxel body's shape: a part for each chunk with solid voxels (ADR 0029). No
+    /// shape at all if it has none.
+    static Result<VoxelLink> build_voxels(std::shared_ptr<const voxel::VoxelVolume> volume,
+                                          f64 density, const dvec3& scale) {
+        VoxelLink link;
+        link.volume = std::move(volume);
+        link.revision = link.volume->revision();
+        link.unit = link.volume->voxel_size() * scale;
+        link.density = density;
+        const JPH::Ref<JPH::MutableCompoundShapeSettings> settings =
+            new JPH::MutableCompoundShapeSettings();
+        for (const ivec3 chunk : sorted_chunks(*link.volume)) {
+            const auto* entry = link.volume->find(chunk);
+            auto made = chunk_shape(entry->chunk, chunk, link.unit, density);
+            if (!made) {
+                return std::unexpected(std::move(made.error()));
+            }
+            link.parts[chunk] = {.revision = entry->revision};
+            if (*made) {
+                settings->AddShape((*made)->position, JPH::Quat::sIdentity(),
+                                   (*made)->shape.GetPtr());
+                link.order.push_back(chunk);
+            }
+        }
+        if (link.order.empty()) {
+            return link;
+        }
+        JPH::ShapeSettings::ShapeResult result = settings->Create();
+        if (result.HasError()) {
+            return fail(ErrorCode::InvalidData, "Jolt refused the voxels: {}",
+                        result.GetError().c_str());
+        }
+        link.shape = static_cast<JPH::MutableCompoundShape*>(result.Get().GetPtr());
+        return link;
+    }
+
+    /// Builds again the chunks of a voxel body edited since it was last brought up to
+    /// date, and wakes the bodies about them. Why it cannot go on, if it cannot (it has
+    /// no solid voxel left); empty if it can.
+    std::string update_voxels(Link& link) {
+        VoxelLink& v = *link.voxels;
+        const voxel::VoxelVolume& volume = *v.volume;
+        if (volume.revision() == v.revision) {
+            return {};
+        }
+        v.revision = volume.revision();
+        std::vector<ivec3> stale;
+        for (const auto& [chunk, entry] : volume.chunks()) {
+            const auto part = v.parts.find(chunk);
+            if (part == v.parts.end() || part->second.revision != entry.revision) {
+                stale.push_back(chunk);
+            }
+        }
+        for (const auto& [chunk, part] : v.parts) {
+            if (volume.find(chunk) == nullptr) {
+                stale.push_back(chunk); // removed (prune, clear)
+            }
+        }
+        if (stale.empty()) {
+            return {};
+        }
+        std::sort(stale.begin(), stale.end(), chunk_less);
+        const JPH::Vec3 previous_center = v.shape->GetCenterOfMass();
+        dvec3 low(std::numeric_limits<f64>::infinity());
+        dvec3 high(-std::numeric_limits<f64>::infinity());
+        for (const ivec3 chunk : stale) {
+            if (const auto at = std::find(v.order.begin(), v.order.end(), chunk);
+                at != v.order.end()) {
+                v.shape->RemoveShape(static_cast<JPH::uint>(at - v.order.begin()));
+                v.order.erase(at);
+            }
+            const dvec3 corner = dvec3(voxel::chunk_origin(chunk)) * v.unit;
+            low = glm::min(low, corner);
+            high = glm::max(high, corner + dvec3(voxel::chunk_size) * v.unit);
+            const auto* entry = volume.find(chunk);
+            if (entry == nullptr) {
+                v.parts.erase(chunk);
+                continue;
+            }
+            auto made = chunk_shape(entry->chunk, chunk, v.unit, v.density);
+            if (!made) {
+                return std::format("its voxels: {}", made.error().message);
+            }
+            v.parts[chunk] = {.revision = entry->revision};
+            if (*made) {
+                v.shape->AddShape((*made)->position, JPH::Quat::sIdentity(),
+                                  (*made)->shape.GetPtr());
+                v.order.push_back(chunk);
+            }
+        }
+        if (v.order.empty()) {
+            return "it has no solid voxels";
+        }
+        JPH::BodyInterface& bodies = spaces.at(link.space).system->GetBodyInterface();
+        if (link.dynamic) {
+            // Lighter, its centre of mass elsewhere: the body stays where it is.
+            v.shape->AdjustCenterOfMass();
+            bodies.NotifyShapeChanged(link.body, previous_center, true, JPH::EActivation::Activate);
+            const JPH::BodyLockRead lock(spaces.at(link.space).system->GetBodyLockInterface(),
+                                         link.body);
+            if (lock.Succeeded()) {
+                link.mass =
+                    1.0 / static_cast<f64>(lock.GetBody().GetMotionProperties()->GetInverseMass());
+            }
+        } else {
+            bodies.NotifyShapeChanged(link.body, previous_center, false,
+                                      JPH::EActivation::DontActivate);
+        }
+        // What rested on the old voxels, or was held up by them, moves again.
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        bodies.GetPositionAndRotation(link.body, position, rotation);
+        JPH::AABox around;
+        for (int corner = 0; corner < 8; ++corner) {
+            const dvec3 local((corner & 1) != 0 ? high.x : low.x,
+                              (corner & 2) != 0 ? high.y : low.y,
+                              (corner & 4) != 0 ? high.z : low.z);
+            around.Encapsulate(JPH::Vec3(position + rotation * to_jolt(local)));
+        }
+        around.ExpandBy(JPH::Vec3::sReplicate(0.1F));
+        bodies.ActivateBodiesInAABox(around, JPH::BroadPhaseLayerFilter(),
+                                     JPH::ObjectLayerFilter());
+        return {};
+    }
+
     std::string create(ecs::Registry& registry, ecs::Entity entity, const RigidBody& body,
-                       const ColliderDef& collider, u32 collider_version) {
+                       const ColliderDef* collider, u32 collider_version,
+                       const VoxelCollider* voxels) {
         const RigidBodyDef& def = *body.def;
         const ecs::Transform& transform = registry.get<ecs::Transform>(entity);
-        auto shape = make_shape(collider, def.density, transform.scale);
-        if (!shape) {
-            return std::format("its collider '{}': {}", def.collider.name, shape.error().message);
+        JPH::RefConst<JPH::Shape> shape;
+        std::optional<VoxelLink> voxel_link;
+        if (voxels != nullptr) {
+            auto built = build_voxels(voxels->volume, def.density, transform.scale);
+            if (!built) {
+                return std::format("its voxels: {}", built.error().message);
+            }
+            if (built->order.empty()) {
+                empty_voxels[entity] = {voxels->volume.get(), voxels->volume->revision()};
+                return "it has no solid voxels";
+            }
+            shape = built->shape.GetPtr();
+            voxel_link = std::move(*built);
+        } else {
+            auto made = make_shape(*collider, def.density, transform.scale);
+            if (!made) {
+                return std::format("its collider '{}': {}", def.collider.name,
+                                   made.error().message);
+            }
+            shape = *made;
         }
         const JPH::EMotionType motion = motion_of(def);
         JPH::BodyCreationSettings settings(
-            shape->GetPtr(), to_jolt_position(transform.position), to_jolt(transform.rotation),
+            shape.GetPtr(), to_jolt_position(transform.position), to_jolt(transform.rotation),
             motion,
             motion == JPH::EMotionType::Static ? object_layers::still : object_layers::moving);
+        settings.mUserData = entity_data(entity); // for the impacts
         const auto f = [](f64 value) { return static_cast<float>(value); };
         settings.mFriction = f(def.friction);
         settings.mRestitution = f(def.restitution);
@@ -684,7 +1059,7 @@ struct PhysicsWorld::Impl {
         settings.mAllowSleeping = def.can_sleep;
         settings.mMotionQuality = def.quality == "continuous" ? JPH::EMotionQuality::LinearCast
                                                               : JPH::EMotionQuality::Discrete;
-        if (def.mass > 0.0 && motion == JPH::EMotionType::Dynamic) {
+        if (def.mass > 0.0 && motion == JPH::EMotionType::Dynamic && voxels == nullptr) {
             settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
             settings.mMassPropertiesOverride.mMass = f(def.mass);
         }
@@ -719,6 +1094,7 @@ struct PhysicsWorld::Impl {
             .velocity = body.velocity,
             .angular_velocity = body.angular_velocity,
             .craft = std::nullopt,
+            .voxels = std::move(voxel_link),
         };
         refusals.erase(entity);
         return {};
@@ -929,6 +1305,9 @@ struct PhysicsWorld::Impl {
         std::erase_if(refusals, [&](const auto& each) {
             return !registry.valid(each.first) || !registry.all_of<RigidBody>(each.first);
         });
+        std::erase_if(empty_voxels, [&](const auto& each) {
+            return !registry.valid(each.first) || !registry.all_of<VoxelCollider>(each.first);
+        });
 
         std::vector<ecs::Entity> entities;
         for (const ecs::Entity entity : registry.view<RigidBody, ecs::Transform>()) {
@@ -939,9 +1318,12 @@ struct PhysicsWorld::Impl {
             RigidBody& body = registry.get<RigidBody>(entity);
             const ColliderDef* collider = nullptr;
             u32 collider_version = 0;
-            if (std::string reason = check(registry, entity, body, collider, collider_version);
+            const VoxelCollider* voxels = nullptr;
+            bool quiet = false;
+            if (std::string reason =
+                    check(registry, entity, body, collider, collider_version, voxels, quiet);
                 !reason.empty()) {
-                refuse(registry, entity, std::move(reason));
+                refuse(registry, entity, std::move(reason), quiet);
                 continue;
             }
             CraftParts parts;
@@ -953,9 +1335,13 @@ struct PhysicsWorld::Impl {
             auto found = links.find(entity);
             if (found != links.end()) {
                 const Link& link = found->second;
+                const bool other_voxels =
+                    link.voxels.has_value() != (voxels != nullptr) ||
+                    (voxels != nullptr && link.voxels->volume != voxels->volume);
                 if (link.space != ecs::parent_of(registry, entity) ||
                     link.def_version != body.def.handle.version() ||
-                    link.collider_version != collider_version || link.scale != transform.scale) {
+                    link.collider_version != collider_version || link.scale != transform.scale ||
+                    other_voxels) {
                     remove_body(found->second); // made again, as it is now
                     links.erase(found);
                     found = links.end();
@@ -963,7 +1349,7 @@ struct PhysicsWorld::Impl {
             }
             if (found == links.end()) {
                 if (std::string reason =
-                        create(registry, entity, body, *collider, collider_version);
+                        create(registry, entity, body, collider, collider_version, voxels);
                     !reason.empty()) {
                     refuse(registry, entity, std::move(reason));
                     continue;
@@ -986,6 +1372,14 @@ struct PhysicsWorld::Impl {
                 bodies.ActivateBody(link.body);
                 link.velocity = body.velocity;
                 link.angular_velocity = body.angular_velocity;
+            }
+            if (link.voxels) {
+                if (std::string reason = update_voxels(link); !reason.empty()) {
+                    empty_voxels[entity] = {link.voxels->volume.get(),
+                                            link.voxels->volume->revision()};
+                    refuse(registry, entity, std::move(reason));
+                    continue;
+                }
             }
             update_craft(registry, entity, link, parts);
         }
@@ -1046,6 +1440,7 @@ void PhysicsWorld::step(ecs::World& world, f64 dt, f64 normal_dt, JobSystem* job
     const u32 steps = split ? static_cast<u32>(std::max(1.0, std::round(dt / normal_dt))) : 1;
     const f64 step = split ? normal_dt : dt;
     impl.last_steps = 0;
+    impl.impacts.clear();
     if (dt > 0.0) {
         impl.prepare_gravity(world.registry());
         JPH::JobSystem& jolt_jobs = impl.jolt_jobs_for(jobs);
@@ -1063,6 +1458,7 @@ void PhysicsWorld::step(ecs::World& world, f64 dt, f64 normal_dt, JobSystem* job
                                     "raise PhysicsDesc's limits",
                                     static_cast<u32>(error));
                 }
+                impl.impact_listener.take(frame, impl.impacts);
             }
         }
         impl.last_steps = steps;
@@ -1072,6 +1468,10 @@ void PhysicsWorld::step(ecs::World& world, f64 dt, f64 normal_dt, JobSystem* job
 
 void PhysicsWorld::sync(ecs::World& world) {
     impl_->sync_in(world);
+}
+
+std::span<const Impact> PhysicsWorld::impacts() const {
+    return impl_->impacts;
 }
 
 PhysicsStats PhysicsWorld::stats() const {

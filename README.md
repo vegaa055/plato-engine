@@ -111,6 +111,10 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 - **Shuttle:** a craft in the lab with a main engine, 24 RCS thrusters, reaction wheels and
   flight assist; its fuel burns down as Tsiolkovsky says, and firing thrusters show plumes.
   Tab flies it (ADR 0028).
+- **Collisions:** the voxel asteroids are solid, their colliders rebuilt as they are carved.
+  Fly the shuttle into the small one in the lab and the impact carves a crater by the rock's
+  strength, throws debris out of it and dents the shuttle's hull; the stats panel counts
+  the impacts (ADR 0029).
 - **Time warp:** `[` and `]` go from 1/16 to about a million times real time, and `\` back
   to normal. High warp makes ticks longer, not less exact; what cannot keep up (the star
   cluster, above about x336) holds it back, and the stats panel's Simulation section says

@@ -1,0 +1,8 @@
+{
+  "$type": "plato.RigidBodyDef@1",
+  "$id": "sandbox.bodies.debris",
+  "collider": "sandbox.colliders.box",
+  "density": 2000,
+  "friction": 0.6,
+  "restitution": 0.2
+}

@@ -2,10 +2,12 @@
 // threads and drawn like any model.
 //
 // An entity with sandbox.Voxels names a plato.VoxelBody asset and a material. Once the
-// asset has loaded (in the background), "Voxel bodies" generates the voxels (VoxelBody,
-// never saved) on the job system's threads. A new version of the asset, or another
-// asset named in Voxels (the inspector), generates them again; an asset that failed to
-// load is generated once its file is fixed. Each frame it then
+// asset has loaded (in the background), "Voxel generation" (Input, headless too)
+// generates the voxels (VoxelBody, never saved) on the job system's threads, and gives
+// the entity a plato.VoxelCollider pointing at them: with a plato.RigidBody, they are
+// solid (ADR 0029), and every edit below reaches physics. A new version of the asset, or
+// another asset named in Voxels (the inspector), generates them again; an asset that
+// failed to load is generated once its file is fixed. Each frame "Voxel bodies" then
 //   - casts the mouse ray (VoxelCursor) into every body and remembers the voxel hit;
 //   - carves a sphere there (left click) or builds one on the face hit (middle click or
 //     G), of the type that was hit;
@@ -55,7 +57,8 @@ struct VoxelBody {
     /// Kept while it loads, and when its load failed: a fixed file is generated then.
     assets::AssetHandle<voxel::VoxelBodyDef> def = {};
     u32 version = 0; ///< of the definition the voxels came from (0: none yet)
-    voxel::VoxelVolume volume = {};
+    /// Shared with physics (plato.VoxelCollider), which reads it each tick.
+    std::shared_ptr<voxel::VoxelVolume> volume = std::make_shared<voxel::VoxelVolume>();
     std::shared_ptr<const std::vector<vec3>> colors = {}; ///< by voxel id
 };
 
@@ -105,6 +108,8 @@ Result<> register_voxel_types(reflect::TypeRegistry& types);
 Result<> add_voxel_components(ecs::ComponentTypes& components);
 /// The resources the voxel systems use.
 void init_voxels(ecs::World& world);
+/// "Voxel generation" (Input): headless too, as physics needs the voxels.
+void add_voxel_generation(ecs::Schedule& schedule);
 /// "Voxel bodies" (Extract, after "Collect meshes"). Rendering only.
 void add_voxel_systems(ecs::Schedule& schedule);
 /// Voxel counters for the stats panel.

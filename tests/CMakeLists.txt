@@ -102,6 +102,7 @@ add_test(NAME plato_cook_tests COMMAND plato_cook_tests)
 # --- plato::voxel: chunks, volumes, greedy meshing, generation ---------------------
 add_executable(plato_voxel_tests
     main.cpp
+    voxel/test_boxes.cpp
     voxel/test_voxel.cpp
 )
 target_link_libraries(plato_voxel_tests PRIVATE plato::voxel doctest::doctest)
@@ -181,6 +182,7 @@ add_test(NAME plato_sim_tests COMMAND plato_sim_tests)
 # --- physics: rigid bodies through Jolt -----------------------------------------
 add_executable(plato_physics_tests
     main.cpp
+    physics/test_collision.cpp
     physics/test_craft.cpp
     physics/test_gravity.cpp
     physics/test_physics.cpp

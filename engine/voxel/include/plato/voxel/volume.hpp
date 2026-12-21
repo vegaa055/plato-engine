@@ -94,6 +94,12 @@ public:
     [[nodiscard]] std::vector<ivec3> take_dirty();
     [[nodiscard]] usize dirty_count() const noexcept { return dirty_.size(); }
 
+    /// Changes whenever the voxels do: with every edit, and when chunks are removed
+    /// (prune, clear). Whoever keeps something made from the volume (a collider) compares
+    /// it with the one that was current then, and looks at the chunks' revisions only if
+    /// it differs.
+    [[nodiscard]] u64 revision() const noexcept { return next_revision_; }
+
     /// Solid voxels in every chunk.
     [[nodiscard]] u64 solid_count() const noexcept;
     /// Bytes the chunks hold (see Chunk::memory_bytes).

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <utility>
 
+#include "damage.hpp"
 #include "orbit_lab.hpp"
 #include "orbits.hpp"
 #include "voxels.hpp"
@@ -691,6 +692,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto registered = register_orbit_lab_types(types); !registered) {
         return registered;
     }
+    if (auto registered = register_damage_types(types); !registered) {
+        return registered;
+    }
     return register_voxel_types(types);
 }
 
@@ -700,7 +704,8 @@ Result<> add_components(ecs::ComponentTypes& components) {
           components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
           components.add<Traced>(), components.add<Environment>(), add_voxel_components(components),
           sim::add_components(components), sim::add_scenario_components(components),
-          physics::add_components(components), add_orbit_lab_components(components)}) {
+          physics::add_components(components), add_orbit_lab_components(components),
+          add_damage_components(components)}) {
         if (!added) {
             return added;
         }
@@ -745,6 +750,7 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
     world.resources().emplace<DebugView>();
     world.resources().emplace<render::DebugDraw>();
     init_voxels(world);
+    init_damage(world);
 }
 
 Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
@@ -827,6 +833,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
     sim::add_rail_systems(schedule);
     sim::add_gravity_systems(schedule);
     physics::add_physics_systems(schedule);
+    add_voxel_generation(schedule);
     if (scripted) {
         schedule.add(Phase::Input, "Scripted thrust", scripted_thrust,
                      Access().write<ShipControls>());
@@ -857,6 +864,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
                  Access().read<Velocity>().write<ecs::Transform>());
     schedule.add(Phase::Sim, "Spin", spin, Access().read<Spin>().write<ecs::Transform>());
     schedule.add(Phase::Sim, "Expire", expire, Access().write<Lifetime>());
+    add_damage_systems(schedule);
     add_orbit_lab_systems(schedule, rendering);
     if (rendering) {
         // Trails are for looking at: a headless run does not keep them.

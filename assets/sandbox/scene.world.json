@@ -154,8 +154,17 @@
             "plato.RigidBody": { "def": "sandbox.bodies.shuttle" },
             "plato.Craft": { "def": "sandbox.craft.shuttle" },
             "plato.CraftControls": {},
+            "sandbox.Hull": { "strength": 2000000 },
             "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.hull", "tint": [0.8, 0.82, 0.88] },
             "sandbox.Traced": { "points": 2000, "spacing": 0.25, "color": [0.4, 0.85, 1.0] }
+          }
+        },
+        {
+          "name": "rubble",
+          "components": {
+            "plato.Transform": { "position": [14, 3, -16] },
+            "plato.RigidBody": { "def": "sandbox.bodies.rock" },
+            "sandbox.Voxels": { "body": "sandbox.voxels.rubble", "material": "sandbox.materials.rock" }
           }
         },
         {
@@ -1006,6 +1015,7 @@
       "name": "carvable asteroid",
       "components": {
         "plato.Transform": { "position": [-18, 2, -16] },
+        "plato.RigidBody": { "def": "sandbox.bodies.rock" },
         "sandbox.Voxels": { "body": "sandbox.voxels.asteroid", "material": "sandbox.materials.rock" }
       }
     },

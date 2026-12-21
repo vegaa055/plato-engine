@@ -14,7 +14,7 @@ add_library(plato::physics ALIAS plato_physics)
 
 target_include_directories(plato_physics PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(plato_physics
-    PUBLIC plato::core plato::reflect plato::assets plato::ecs plato::sim
+    PUBLIC plato::core plato::reflect plato::assets plato::ecs plato::sim plato::voxel
     PRIVATE Jolt)
 
 plato_set_compile_options(plato_physics)

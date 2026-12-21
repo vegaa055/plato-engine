@@ -22,6 +22,10 @@
 // inertial and feels every source in full. A frame carried round by a turning frame,
 // away from its origin, does not fall freely: its bodies are refused.
 //
+// Collision (ADR 0029, collision.hpp): a body may be voxels (plato.VoxelCollider), rebuilt
+// chunk by chunk as they are edited, and bodies that begin to touch are reported as
+// plato::physics::Impact events.
+//
 // Each tick "Rigid bodies" reads what changed since it last wrote: a new or removed
 // body, a moved plato.Transform (a teleport), a new velocity, a scale or a reloaded
 // definition. It then steps the spaces, splitting a long tick into normal ones, and
@@ -37,12 +41,14 @@
 #include <plato/ecs/component_types.hpp>
 #include <plato/ecs/schedule.hpp>
 #include <plato/ecs/world.hpp>
+#include <plato/physics/collision.hpp>
 #include <plato/physics/craft.hpp>
 #include <plato/reflect/registry.hpp>
 #include <plato/sim/time_warp.hpp>
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -77,6 +83,7 @@ struct ColliderDef {
 /// plato.RigidBodyDef: how a body moves, and what it is made of.
 struct RigidBodyDef {
     std::string motion = "dynamic"; ///< dynamic, kinematic (moves only as told) or static
+    /// Its solid; may be empty for a voxel body (plato.VoxelCollider), whose voxels are.
     assets::AssetRef<ColliderDef> collider;
     f64 density = 1000.0; ///< kg/m^3, of the shapes that do not give their own
     /// kg; 0: from the shapes' volumes and densities. Otherwise the inertia is scaled with
@@ -124,10 +131,12 @@ struct PhysicsDesc {
     u32 work_per_tick = 20'000;
 };
 
-/// Adds the PhysicsWorld resource to a world. Before add_physics_systems() runs.
+/// Adds the PhysicsWorld resource, and the plato::physics::Impact event queue, to a world.
+/// Before add_physics_systems() runs.
 void init_physics(ecs::World& world, const PhysicsDesc& desc);
 
-/// Adds "Rigid bodies" to the Sim phase. Add it after the sim systems.
+/// Adds "Rigid bodies" to the Sim phase. Add it after the sim systems. It sends the
+/// tick's impacts as plato::physics::Impact events.
 void add_physics_systems(ecs::Schedule& schedule);
 
 /// A body as physics has it: its mass, and its inertia about its centre of mass.
@@ -182,6 +191,8 @@ public:
     [[nodiscard]] std::optional<dvec3> gravity_of(ecs::Entity entity) const;
     /// What a craft did in its latest step; nullopt if it is not a simulated craft.
     [[nodiscard]] std::optional<CraftStatus> craft_of(ecs::Entity entity) const;
+    /// The latest tick's impacts, step by step, each step's in entity order.
+    [[nodiscard]] std::span<const Impact> impacts() const;
     /// The longest tick the bodies can take without more than work_per_tick body-steps.
     [[nodiscard]] sim::WarpLimit warp_limit(f64 normal_dt) const;
 

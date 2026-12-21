@@ -1,0 +1,21 @@
+{
+  "$type": "plato.VoxelBody@1",
+  "$id": "sandbox.voxels.rubble",
+  "voxel_size": 0.25,
+  "radius": 5,
+  "seed": 3,
+  "frequency": 0.25,
+  "octaves": 4,
+  "roughness": 0.35,
+  "crust_depth": 0.5,
+  "types": [
+    { "name": "regolith", "color": [0.55, 0.5, 0.44], "strength": 1e5 },
+    { "name": "rock", "color": [0.34, 0.31, 0.3], "strength": 1e6 },
+    { "name": "ice", "color": [0.6, 0.82, 0.96], "strength": 4e5 }
+  ],
+  "surface": "regolith",
+  "interior": "rock",
+  "vein": "ice",
+  "vein_frequency": 0.4,
+  "vein_width": 0.07
+}

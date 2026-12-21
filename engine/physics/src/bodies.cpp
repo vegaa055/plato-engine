@@ -1,5 +1,6 @@
 // Rigid body definitions: their checks and registration. The systems are in
 // physics_world.cpp, the only place Jolt is seen.
+#include <plato/ecs/events.hpp>
 #include <plato/ecs/world.hpp>
 #include <plato/physics/bodies.hpp>
 #include <plato/physics/craft.hpp>
@@ -78,9 +79,6 @@ Result<> RigidBodyDef::validate() const {
         return fail(ErrorCode::InvalidData, "unknown motion '{}': dynamic, kinematic or static",
                     motion);
     }
-    if (collider.name.empty()) {
-        return fail(ErrorCode::InvalidData, "a rigid body needs a collider");
-    }
     if (!positive(density)) {
         return fail(ErrorCode::InvalidData, "density must be above 0 kg/m^3, not {}", density);
     }
@@ -135,6 +133,7 @@ Result<> add_components(ecs::ComponentTypes& components) {
 
 void init_physics(ecs::World& world, const PhysicsDesc& desc) {
     world.resources().emplace<PhysicsWorld>(desc);
+    ecs::add_events<Impact>(world, ecs::EventCadence::Tick);
 }
 
 void add_physics_systems(ecs::Schedule& schedule) {
@@ -144,6 +143,9 @@ void add_physics_systems(ecs::Schedule& schedule) {
                  [](ecs::World& world, const ecs::SystemContext& context) {
                      if (auto* physics = world.resources().find<PhysicsWorld>()) {
                          physics->step(world, context.dt, context.normal_dt, context.jobs);
+                         for (const Impact& impact : physics->impacts()) {
+                             ecs::send_event(world, impact);
+                         }
                      }
                  });
 }

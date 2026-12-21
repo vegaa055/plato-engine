@@ -29,7 +29,9 @@ TEST_CASE("rigid body definitions: checks") {
         return !copy.validate();
     };
     CHECK(refused([](RigidBodyDef& d) { d.motion = "floating"; }));
-    CHECK(refused([](RigidBodyDef& d) { d.collider.name.clear(); }));
+    def.collider.name.clear(); // allowed: a voxel body's voxels are its solid (ADR 0029)
+    CHECK(def.validate());
+    def.collider.name = "c";
     CHECK(refused([](RigidBodyDef& d) { d.density = 0.0; }));
     CHECK(refused([](RigidBodyDef& d) { d.mass = -1.0; }));
     CHECK(refused([](RigidBodyDef& d) { d.restitution = 1.5; }));

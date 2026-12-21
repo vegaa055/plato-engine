@@ -36,6 +36,11 @@ Result<> VoxelBodyDef::validate() const {
             return fail(ErrorCode::InvalidData,
                         "voxel type names must be unique and not empty ('{}')", type.name);
         }
+        if (!(type.strength > 0.0)) {
+            return fail(ErrorCode::InvalidData,
+                        "voxel type '{}': strength must be above 0 J/m^3, not {}", type.name,
+                        type.strength);
+        }
     }
     for (const auto& [role, name] : {std::pair{"surface", &surface}, {"interior", &interior}}) {
         if (id_of(*name) == empty_voxel) {

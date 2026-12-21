@@ -41,6 +41,9 @@ namespace plato::voxel {
 struct VoxelType {
     std::string name;
     vec3 color{0.5F}; ///< linear RGB
+    /// J/m^3: what it takes to break a cubic metre of it loose. Impacts carve craters by
+    /// it (the sandbox's damage system): regolith is weak, solid rock and ice far less so.
+    f64 strength = 1e5;
 };
 
 /// plato.VoxelBody@1.
@@ -60,7 +63,7 @@ struct VoxelBodyDef {
     f64 vein_width = 0.06;     ///< of the vein noise, either side of 0
 
     /// Sizes positive, at most 4096 voxels across, 1-12 octaves, 1-1000 unique type
-    /// names, and the named types among them.
+    /// names with positive strengths, and the named types among them.
     [[nodiscard]] Result<> validate() const;
     /// The id of the type named `name`, or empty_voxel.
     [[nodiscard]] VoxelId id_of(std::string_view name) const noexcept;

@@ -9,9 +9,9 @@
   "roughness": 0.3,
   "crust_depth": 0.6,
   "types": [
-    { "name": "regolith", "color": [0.52, 0.47, 0.42] },
-    { "name": "rock", "color": [0.3, 0.29, 0.3] },
-    { "name": "ice", "color": [0.55, 0.78, 0.95] }
+    { "name": "regolith", "color": [0.52, 0.47, 0.42], "strength": 1e5 },
+    { "name": "rock", "color": [0.3, 0.29, 0.3], "strength": 1e6 },
+    { "name": "ice", "color": [0.55, 0.78, 0.95], "strength": 4e5 }
   ],
   "surface": "regolith",
   "interior": "rock",

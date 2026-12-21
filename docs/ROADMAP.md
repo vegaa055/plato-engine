@@ -126,7 +126,7 @@ lines and a live energy-drift graph, that also runs headless from `simrun`.
 | 5.1 ✅ | Jolt bridge | Jolt built with `JPH_DOUBLE_PRECISION` (and cross-platform determinism), `RigidBodyDef` / `ColliderDef` assets, component ↔ Jolt body sync, Jolt using the engine job system; one Jolt space per reference frame; what cannot be simulated is named (ADR 0026) |
 | 5.2 ✅ | Gravity coupling | Jolt gravity set to zero; per-body forces from the `sim` gravity field; tidal approximation inside local "physics bubbles": each space falls freely with its frame, feels its own sources in full and the rest as tides, and a turning frame's centrifugal and Coriolis terms (ADR 0027) |
 | 5.3 ✅ | Spacecraft dynamics | `ThrusterDef`, RCS, mass properties that change with fuel (Tsiolkovsky), reaction wheels, 6DOF flight assist (PID controllers as data); thrusters throttled by least squares with torque first, wheels whose momentum turns with the craft (ADR 0028) |
-| 5.4 | Collision | Ship ↔ asteroid, voxel chunk colliders (rebuilt on edit), contact events → damage/debris systems |
+| 5.4 ✅ | Collision | Ship ↔ asteroid, voxel chunk colliders (rebuilt on edit), contact events → damage/debris systems; chunks as greedily merged boxes, impacts with their closing speed and energy, craters by the voxels' strength (ADR 0029) |
 | 5.5 | On-rails ↔ off-rails | Distant bodies propagate analytically and are promoted to full simulation near the action, then demoted again without losing their state |
 | 5.6 | Constraints | Docking (fixed and hinge constraints), tethers, multi-part ships |
 

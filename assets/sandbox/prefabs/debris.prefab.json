@@ -1,0 +1,13 @@
+{
+  "$type": "plato.Prefab@1",
+  "$id": "sandbox.prefabs.debris",
+  "root": {
+    "name": "debris",
+    "components": {
+      "plato.Transform": { "scale": [0.3, 0.3, 0.3] },
+      "plato.RigidBody": { "def": "sandbox.bodies.debris" },
+      "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.rock" },
+      "sandbox.Lifetime": { "seconds": 12 }
+    }
+  }
+}

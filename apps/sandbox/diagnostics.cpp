@@ -16,6 +16,7 @@
 #include <system_error>
 #include <vector>
 
+#include "damage.hpp"
 #include "orbit_lab.hpp"
 #include <imgui.h>
 #include <implot.h>
@@ -276,6 +277,10 @@ void rigid_body_ui(ecs::World& world) {
                          glm::length(status->force), glm::length(status->torque), firing,
                          status->thrusts.size()));
         text(std::format("wheels hold {:.0f} N m s", glm::length(status->wheel_momentum)));
+        if (const auto* hull = world.registry().try_get<Hull>(entity)) {
+            text(std::format("hull {:.0f}%{}", 100.0 * hull->integrity,
+                             hull->integrity <= 0.0 ? ": broken, its controls dead" : ""));
+        }
         if (const auto* controls = world.registry().try_get<physics::CraftControls>(entity)) {
             text(std::format("assist: holds rate of turn {}, holds velocity {} (T)",
                              controls->assist_rotation ? "on" : "off",

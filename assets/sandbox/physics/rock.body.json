@@ -1,0 +1,8 @@
+{
+  "$type": "plato.RigidBodyDef@1",
+  "$id": "sandbox.bodies.rock",
+  "motion": "static",
+  "density": 2000,
+  "friction": 0.8,
+  "restitution": 0.1
+}

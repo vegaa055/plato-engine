@@ -48,9 +48,9 @@ VoxelBodyDef small_body() {
     def.seed = 42;
     def.roughness = 0.25;
     def.crust_depth = 1.0;
-    def.types = {{.name = "regolith", .color = vec3(0.5F)},
-                 {.name = "rock", .color = vec3(0.3F)},
-                 {.name = "ice", .color = vec3(0.6F, 0.8F, 0.95F)}};
+    def.types = {{.name = "regolith", .color = vec3(0.5F), .strength = 2e4},
+                 {.name = "rock", .color = vec3(0.3F), .strength = 3e5},
+                 {.name = "ice", .color = vec3(0.6F, 0.8F, 0.95F), .strength = 1e5}};
     def.surface = "regolith";
     def.interior = "rock";
     def.vein = "ice";
@@ -362,7 +362,10 @@ TEST_CASE("voxel body definitions refuse what they cannot make") {
     def.surface = "cheese";
     CHECK(!def.validate());
     def = small_body();
-    def.types.push_back({.name = "rock", .color = vec3(1.0F)}); // a second "rock"
+    def.types.push_back({.name = "rock", .color = vec3(1.0F), .strength = 1e5}); // a second
+    CHECK(!def.validate());
+    def = small_body();
+    def.types.front().strength = 0.0;
     CHECK(!def.validate());
     def = small_body();
     def.voxel_size = 0.001; // 25 000 voxels across

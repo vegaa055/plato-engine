@@ -2,6 +2,7 @@
 
 #include <plato/core/log.hpp>
 #include <plato/core/time.hpp>
+#include <plato/physics/collision.hpp>
 #include <plato/reflect/registry.hpp>
 #include <plato/render/debug_draw.hpp>
 #include <plato/voxel/generator.hpp>
@@ -41,7 +42,7 @@ BodyFrame frame_of(const ecs::World& world, ecs::Entity entity, const VoxelBody&
     const ecs::Registry& registry = world.registry();
     return {.at = world.resources().get<RenderFrame>().place(
                 registry, entity, ecs::interpolated_world_transform(registry, entity, alpha)),
-            .voxel_size = body.volume.voxel_size()};
+            .voxel_size = body.volume->voxel_size()};
 }
 
 /// The body's voxels, from the definition as it is now. Logs why not, on failure.
@@ -61,7 +62,7 @@ std::optional<VoxelBody> generate_body(VoxelRendering& rendering, const std::str
                      .name = name,
                      .def = def,
                      .version = def.version(),
-                     .volume = std::move(*volume),
+                     .volume = std::make_shared<voxel::VoxelVolume>(std::move(*volume)),
                      .colors = std::make_shared<const std::vector<vec3>>(def->colors())};
 }
 
@@ -88,8 +89,10 @@ void generate_bodies(ecs::World& world, VoxelRendering& rendering, JobSystem* jo
         } else {
             PLATO_LOG_ERROR("Voxel body {}: {}", name, def.error()); // not an asset at all
         }
-        // Replacing drops the old id, and with it the old meshes (update_meshes).
+        // Replacing drops the old id, and with it the old meshes (update_meshes), and
+        // the old voxels stop being solid.
         registry.emplace_or_replace<VoxelBody>(entity, std::move(body));
+        registry.remove<physics::VoxelCollider>(entity);
     }
     for (auto [entity, body] : registry.view<VoxelBody>().each()) {
         if (!body.def.ready() || body.def.version() == body.version) {
@@ -97,6 +100,7 @@ void generate_bodies(ecs::World& world, VoxelRendering& rendering, JobSystem* jo
         }
         if (auto again = generate_body(rendering, body.name, body.def, jobs)) {
             body = std::move(*again); // a new id: the old meshes are dropped below
+            registry.emplace_or_replace<physics::VoxelCollider>(entity, body.volume);
         } else {
             body.version = body.def.version(); // keep the voxels there are
         }
@@ -112,14 +116,14 @@ void use_cursor(ecs::World& world, VoxelRendering& rendering, f64 alpha) {
     }
     ecs::Registry& registry = world.registry();
     for (auto [entity, body] : registry.view<VoxelBody>().each()) {
-        if (body.volume.chunk_count() == 0) {
+        if (body.volume->chunk_count() == 0) {
             continue;
         }
         const BodyFrame frame = frame_of(world, entity, body, alpha);
         const dvec3 direction = frame.direction_to_local(cursor.direction);
         const f64 voxels_per_metre = glm::length(direction);
-        const auto hit = body.volume.raycast(frame.to_local(cursor.origin), direction,
-                                             cursor_reach * voxels_per_metre);
+        const auto hit = body.volume->raycast(frame.to_local(cursor.origin), direction,
+                                              cursor_reach * voxels_per_metre);
         if (!hit) {
             continue;
         }
@@ -140,12 +144,12 @@ void use_cursor(ecs::World& world, VoxelRendering& rendering, f64 alpha) {
     // Carve around the voxel hit; build around the empty one in front of its face, with
     // the type that was hit.
     const ivec3 center = cursor.carve ? hover.voxel : hover.voxel + hover.normal;
-    const u32 changed = body.volume.fill_sphere(dvec3(center) + 0.5, cursor.brush_radius,
-                                                cursor.carve ? voxel::empty_voxel : hover.id);
+    const u32 changed = body.volume->fill_sphere(dvec3(center) + 0.5, cursor.brush_radius,
+                                                 cursor.carve ? voxel::empty_voxel : hover.id);
     if (changed > 0) {
         ++rendering.edits;
         if (cursor.carve) {
-            body.volume.prune(); // chunks carved out entirely go
+            body.volume->prune(); // chunks carved out entirely go
         }
     }
 }
@@ -161,10 +165,10 @@ void update_meshes(ecs::World& world, VoxelRendering& rendering, render::Rendere
         }
         alive.insert(body.id);
         VoxelRendering::ChunkMeshes& shown = rendering.bodies[body.id];
-        for (const ivec3 chunk : body.volume.take_dirty()) {
+        for (const ivec3 chunk : body.volume->take_dirty()) {
             // A neighbour that never held voxels has nothing to mesh or take down.
-            if (body.volume.find(chunk) != nullptr || shown.contains(chunk)) {
-                rendering.queue->submit(body.id, body.volume, chunk, body.colors);
+            if (body.volume->find(chunk) != nullptr || shown.contains(chunk)) {
+                rendering.queue->submit(body.id, *body.volume, chunk, body.colors);
             }
         }
     }
@@ -241,7 +245,7 @@ void show_bodies(ecs::World& world, const VoxelRendering& rendering, f64 alpha) 
                                  .tint = voxels.tint});
             if (view.enabled && view.chunks) {
                 draw.box(frame.to_world(corner + chunk_half),
-                         dvec3(chunk_half * body.volume.voxel_size()) * frame.at.scale,
+                         dvec3(chunk_half * body.volume->voxel_size()) * frame.at.scale,
                          frame.at.rotation, render::debug_colors::bounds);
             }
         }
@@ -250,13 +254,17 @@ void show_bodies(ecs::World& world, const VoxelRendering& rendering, f64 alpha) 
         const VoxelHover& hover = *rendering.hover;
         const auto& body = registry.get<VoxelBody>(hover.entity);
         const BodyFrame frame = frame_of(world, hover.entity, body, alpha);
-        const dvec3 half = dvec3(0.5 * body.volume.voxel_size()) * frame.at.scale;
+        const dvec3 half = dvec3(0.5 * body.volume->voxel_size()) * frame.at.scale;
         draw.box(frame.to_world(dvec3(hover.voxel) + 0.5), half * 1.02, frame.at.rotation,
                  render::debug_colors::selection, render::DepthTest::Off);
         // Where a build would go.
         draw.box(frame.to_world(dvec3(hover.voxel + hover.normal) + 0.5), half, frame.at.rotation,
                  vec4(vec3(render::debug_colors::selection), 0.25F), render::DepthTest::Off);
     }
+}
+
+void voxel_generation(ecs::World& world, const ecs::SystemContext& context) {
+    generate_bodies(world, world.resources().get<VoxelRendering>(), context.jobs);
 }
 
 void voxel_bodies(ecs::World& world, const ecs::SystemContext& context) {
@@ -268,7 +276,6 @@ void voxel_bodies(ecs::World& world, const ecs::SystemContext& context) {
     if (!rendering.queue) {
         rendering.queue = std::make_unique<voxel::MeshingQueue>(context.jobs);
     }
-    generate_bodies(world, rendering, context.jobs);
     use_cursor(world, rendering, context.alpha);
     update_meshes(world, rendering, *request.renderer);
     show_bodies(world, rendering, context.alpha);
@@ -295,6 +302,11 @@ void init_voxels(ecs::World& world) {
     world.resources().emplace<VoxelCursor>();
 }
 
+void add_voxel_generation(ecs::Schedule& schedule) {
+    // Loads assets and uses the job system: runs alone (no Access).
+    schedule.add(ecs::Phase::Input, "Voxel generation", voxel_generation);
+}
+
 void add_voxel_systems(ecs::Schedule& schedule) {
     // Uses the renderer, which is not thread-safe: runs alone (no Access). After
     // "Collect meshes", which empties the RenderList this adds to.
@@ -314,9 +326,9 @@ void voxel_stats_ui(ecs::World& world) {
     usize bytes = 0;
     for (auto [entity, body] : registry.view<VoxelBody>().each()) {
         ++bodies;
-        chunks += body.volume.chunk_count();
-        solid += body.volume.solid_count();
-        bytes += body.volume.memory_bytes();
+        chunks += body.volume->chunk_count();
+        solid += body.volume->solid_count();
+        bytes += body.volume->memory_bytes();
     }
     usize meshes = 0;
     u64 triangles = 0;
