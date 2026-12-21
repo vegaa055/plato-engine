@@ -127,7 +127,7 @@ lines and a live energy-drift graph, that also runs headless from `simrun`.
 | 5.2 ✅ | Gravity coupling | Jolt gravity set to zero; per-body forces from the `sim` gravity field; tidal approximation inside local "physics bubbles": each space falls freely with its frame, feels its own sources in full and the rest as tides, and a turning frame's centrifugal and Coriolis terms (ADR 0027) |
 | 5.3 ✅ | Spacecraft dynamics | `ThrusterDef`, RCS, mass properties that change with fuel (Tsiolkovsky), reaction wheels, 6DOF flight assist (PID controllers as data); thrusters throttled by least squares with torque first, wheels whose momentum turns with the craft (ADR 0028) |
 | 5.4 ✅ | Collision | Ship ↔ asteroid, voxel chunk colliders (rebuilt on edit), contact events → damage/debris systems; chunks as greedily merged boxes, impacts with their closing speed and energy, craters by the voxels' strength (ADR 0029) |
-| 5.5 | On-rails ↔ off-rails | Distant bodies propagate analytically and are promoted to full simulation near the action, then demoted again without losing their state |
+| 5.5 ✅ | On-rails ↔ off-rails | Distant bodies propagate analytically and are promoted to full simulation near the action, then demoted again without losing their state; rail switches about foci, handed over at the end of a tick (ADR 0030) |
 | 5.6 | Constraints | Docking (fixed and hinge constraints), tethers, multi-part ships |
 
 **Milestone 5:** fly a Newtonian ship around a voxel asteroid that is itself in orbit, collide

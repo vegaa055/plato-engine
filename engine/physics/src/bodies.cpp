@@ -7,6 +7,8 @@
 
 #include <cmath>
 
+#include "rail_switch.hpp"
+
 namespace plato::physics {
 
 namespace {
@@ -134,6 +136,7 @@ Result<> add_components(ecs::ComponentTypes& components) {
 void init_physics(ecs::World& world, const PhysicsDesc& desc) {
     world.resources().emplace<PhysicsWorld>(desc);
     ecs::add_events<Impact>(world, ecs::EventCadence::Tick);
+    world.resources().emplace<RailStats>();
 }
 
 void add_physics_systems(ecs::Schedule& schedule) {
@@ -148,6 +151,8 @@ void add_physics_systems(ecs::Schedule& schedule) {
                          }
                      }
                  });
+    // Alone too: it adds and removes bodies' rails state, and reads physics.
+    schedule.add(ecs::Phase::PostSim, "Rail switch", detail::switch_rails);
 }
 
 sim::WarpLimit physics_warp_limit(const ecs::World& world, f64 normal_dt) {

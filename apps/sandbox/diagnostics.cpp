@@ -258,6 +258,13 @@ void rigid_body_ui(ecs::World& world) {
                              glm::length(totals.angular_momentum), totals.kinetic_energy));
         }
     };
+    if (const auto* rails = world.resources().find<physics::RailStats>();
+        rails != nullptr && rails->on_rails + rails->off_rails > 0) {
+        text(std::format("rail switches: {} on rails, {} simulated in full; {} promoted, {} "
+                         "demoted{}",
+                         rails->on_rails, rails->off_rails, rails->promotions, rails->demotions,
+                         rails->held.empty() ? "" : std::format(", {} held", rails->held.size())));
+    }
     space(ecs::null_entity, "world");
     for (auto [frame, reference] : world.registry().view<sim::ReferenceFrame>().each()) {
         const auto* name = world.registry().try_get<ecs::Name>(frame);

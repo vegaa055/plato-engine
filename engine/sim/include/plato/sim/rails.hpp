@@ -26,6 +26,11 @@
 // moon's sphere it becomes a child of the moon, with its position and velocity measured
 // from there, and when it leaves, the planet's again.
 //
+// On rails and off (ADR 0030): a body with a plato.RailSwitch as well is on its rails (its
+// Orbit or Coast) while it is far from every plato.Focus, and simulated in full near one
+// (as a rigid body: physics switches it, plato/physics/bodies.hpp). While it is off rails,
+// "Orbits" and "Coast" leave it alone.
+//
 // "Orbits" (Sim) moves the orbits and their frames and rebuilds the Celestials resource;
 // "Coast" then moves the craft. Both give the state at the end of the tick. A body's
 // surface-fixed frame is a child of its own that turns: things on rails are not in it.
@@ -79,6 +84,30 @@ struct Coast {
     [[nodiscard]] Result<> validate() const;
 };
 
+/// plato.RailSwitch: on rails far from the action, simulated in full near it (ADR 0030).
+/// Distances are from each plato.Focus, scaled by its `reach`; between the two, it stays
+/// as it is, so it does not switch back and forth at the edge.
+struct RailSwitch {
+    f64 promote = 1000.0;   ///< m: nearer than this to a focus, it leaves its rails
+    f64 demote = 1500.0;    ///< m: farther than this from every focus, it goes back on them
+    bool off_rails = false; ///< which it is now: physics moves it, not its rails
+
+    /// 0 < promote <= demote, both finite.
+    [[nodiscard]] Result<> validate() const;
+};
+
+/// plato.Focus: where the action is, such as the player's craft. Its position is its
+/// Transform's, in its parent, which is a frame or nothing.
+struct Focus {
+    f64 reach = 1.0; ///< scales every RailSwitch's distances, for this focus
+
+    /// Positive and finite.
+    [[nodiscard]] Result<> validate() const;
+};
+
+/// Whether an entity is off rails now: moved by something else (physics), not its rails.
+[[nodiscard]] bool off_rails(const ecs::Registry& registry, ecs::Entity entity);
+
 /// A coasting craft's path, from where it is now (derived, never saved). It flies along
 /// this very path, so what is drawn of it is where it will go.
 struct CoastRun {
@@ -107,9 +136,10 @@ struct Celestials {
 /// source's. 0 if neither says.
 [[nodiscard]] f64 orbit_gm(const ecs::Registry& registry, ecs::Entity entity);
 
-/// Registers plato.OrbitalElements, plato.Orbit and plato.Coast.
+/// Registers plato.OrbitalElements, plato.Orbit, plato.Coast, plato.RailSwitch and
+/// plato.Focus.
 [[nodiscard]] Result<> register_rail_types(reflect::TypeRegistry& types);
-/// Lets world files hold plato.Orbit and plato.Coast.
+/// Lets world files hold plato.Orbit, plato.Coast, plato.RailSwitch and plato.Focus.
 [[nodiscard]] Result<> add_rail_components(ecs::ComponentTypes& components);
 
 /// Puts every Orbit where it is at `time` and brings Celestials up to date (adding it if

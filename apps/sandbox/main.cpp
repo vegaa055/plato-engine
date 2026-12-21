@@ -546,6 +546,7 @@ public:
             toggle_pilot();
         }
         world_.resources().get<InputFocus>().camera_flying = update_camera(frame.real_dt);
+        place_viewpoint();
         update_voxel_cursor(input, ui_has_mouse, frame.index);
         schedule_.run(ecs::Phase::Input, world_, context(frame));
         limit_warp(clock);
@@ -654,6 +655,9 @@ public:
     /// Saves the world as a world file with the asset ID `id`.
     Result<> save_world_to(const std::filesystem::path& path, f64 time,
                            const std::string& id = "sandbox.quicksave") {
+        if (world_.alive(viewpoint_)) {
+            world_.destroy(viewpoint_); // the camera's: not part of the world (placed again)
+        }
         auto saved = ecs::save_world(world_, *services().components).and_then([&](auto def) {
             def.time = time;
             return reflect::to_json(*types_, def, {{"$id", id}});
@@ -1085,6 +1089,33 @@ private:
     }
 
     /// The camera's frame, by name ("world" for the root).
+    /// Where the camera is, as a plato.Focus (ADR 0030): bodies near it leave their rails.
+    /// It is at the followed ship when the camera follows one.
+    void place_viewpoint() {
+        ecs::Registry& registry = world_.registry();
+        if (!world_.alive(viewpoint_)) {
+            viewpoint_ = world_.create();
+            registry.emplace<ecs::Name>(viewpoint_, "camera viewpoint");
+            registry.emplace<ecs::Transform>(viewpoint_);
+            registry.emplace<sim::Focus>(viewpoint_);
+        }
+        ecs::Entity frame = camera_frame_;
+        dvec3 position = camera_.position;
+        if (follow_ && world_.alive(followed())) {
+            frame = ecs::parent_of(registry, followed());
+            position = registry.get<ecs::Transform>(followed()).position;
+        }
+        if (frame != ecs::null_entity && !registry.valid(frame)) {
+            return; // its frame went (a reload): placed next frame
+        }
+        if (ecs::parent_of(registry, viewpoint_) != frame) {
+            if (auto moved = ecs::set_parent(world_, viewpoint_, frame); !moved) {
+                return;
+            }
+        }
+        registry.get<ecs::Transform>(viewpoint_).position = position;
+    }
+
     [[nodiscard]] std::string camera_frame_name() const {
         return world_.resources().get<RenderFrame>().frames.name(camera_frame_);
     }
@@ -1341,6 +1372,7 @@ private:
     bool follow_ = false;
     dvec3 ship_shown_{0.0};
     ecs::Entity camera_frame_ = ecs::null_entity; ///< the camera's frame; null: the world's
+    ecs::Entity viewpoint_ = ecs::null_entity;    ///< the camera, as a plato.Focus
     bool auto_frames_ = true;                     ///< move the camera between frames as it flies
     f64 title_timer_ = 0.0;
 };

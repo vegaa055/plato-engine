@@ -43,6 +43,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <tuple>
 #include <unordered_map>
 
@@ -600,6 +601,7 @@ struct PhysicsWorld::Impl {
     std::map<ecs::Entity, Space> spaces; ///< by frame; null: the world's
     std::map<ecs::Entity, Link> links;   ///< by entity: ordered, so the same every run
     std::map<ecs::Entity, std::string> refusals;
+    std::set<ecs::Entity> waiting; ///< refused for something expected (quietly)
     std::map<std::string, assets::AssetHandle<ColliderDef>> colliders;
     std::map<std::string, assets::AssetHandle<ThrusterDef>> thruster_defs;
     std::map<std::string, assets::AssetHandle<FlightAssistDef>> assist_defs;
@@ -672,6 +674,11 @@ struct PhysicsWorld::Impl {
             }
             kept = std::move(reason);
         }
+        if (quiet) {
+            waiting.insert(entity);
+        } else {
+            waiting.erase(entity);
+        }
         if (const auto link = links.find(entity); link != links.end()) {
             remove_body(link->second);
             links.erase(link);
@@ -684,9 +691,24 @@ struct PhysicsWorld::Impl {
     std::string check(ecs::Registry& registry, ecs::Entity entity, RigidBody& body,
                       const ColliderDef*& collider, u32& collider_version,
                       const VoxelCollider*& voxels, bool& quiet) {
-        if (registry.any_of<sim::GravityAffected, sim::Coast, sim::Orbit>(entity)) {
+        if (const auto* rails = registry.try_get<sim::RailSwitch>(entity); rails != nullptr) {
+            // On rails far from the action, physics near it (ADR 0030).
+            if (registry.all_of<sim::GravityAffected>(entity)) {
+                return "it is also moved by gravity (plato.GravityAffected): one mover at a "
+                       "time";
+            }
+            if (!registry.any_of<sim::Coast, sim::Orbit>(entity)) {
+                return "it has a plato.RailSwitch but no rails to go back on: give it a "
+                       "plato.Coast or a plato.Orbit";
+            }
+            if (!rails->off_rails) {
+                quiet = true;
+                return "it is on its rails (plato.RailSwitch): far from every plato.Focus";
+            }
+        } else if (registry.any_of<sim::GravityAffected, sim::Coast, sim::Orbit>(entity)) {
             return "it is also moved by gravity, a coast or an orbit (plato.GravityAffected, "
-                   "plato.Coast, plato.Orbit): one mover at a time";
+                   "plato.Coast, plato.Orbit): one mover at a time; a plato.RailSwitch lets "
+                   "a coast or an orbit hand it over";
         }
         if (registry.all_of<sim::GravitySource>(entity)) {
             return "it is also a gravity source (plato.GravitySource): rigid bodies do not "
@@ -1097,6 +1119,7 @@ struct PhysicsWorld::Impl {
             .voxels = std::move(voxel_link),
         };
         refusals.erase(entity);
+        waiting.erase(entity);
         return {};
     }
 
@@ -1305,6 +1328,7 @@ struct PhysicsWorld::Impl {
         std::erase_if(refusals, [&](const auto& each) {
             return !registry.valid(each.first) || !registry.all_of<RigidBody>(each.first);
         });
+        std::erase_if(waiting, [&](ecs::Entity each) { return !refusals.contains(each); });
         std::erase_if(empty_voxels, [&](const auto& each) {
             return !registry.valid(each.first) || !registry.all_of<VoxelCollider>(each.first);
         });
@@ -1533,6 +1557,10 @@ BodyTotals PhysicsWorld::totals(ecs::Entity frame) const {
 std::string PhysicsWorld::refusal(ecs::Entity entity) const {
     const auto found = impl_->refusals.find(entity);
     return found != impl_->refusals.end() ? found->second : std::string();
+}
+
+bool PhysicsWorld::waiting(ecs::Entity entity) const {
+    return impl_->waiting.contains(entity);
 }
 
 std::optional<dvec3> PhysicsWorld::gravity_of(ecs::Entity entity) const {

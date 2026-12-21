@@ -91,7 +91,8 @@ cook   ──► geometry, assets, reflect, core   (tools and development builds
 sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023. Time warp: ADR 0024. Scenarios: ADR 0025)
 physics ──► sim, voxel, ecs, assets, reflect, core; Jolt privately   (ADR 0026. Gravity: ADR
                                                               0027. Craft: ADR 0028. Collision:
-                                                              ADR 0029)
+                                                              ADR 0029. On rails and off:
+                                                              ADR 0030)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.

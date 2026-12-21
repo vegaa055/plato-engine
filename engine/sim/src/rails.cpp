@@ -211,6 +211,28 @@ Result<> Coast::validate() const {
     return {};
 }
 
+Result<> RailSwitch::validate() const {
+    if (!(promote > 0.0) || !(demote >= promote) || !std::isfinite(demote)) {
+        return fail(ErrorCode::InvalidData,
+                    "promote must be above 0 m and demote no less, both finite (promote {}, "
+                    "demote {})",
+                    promote, demote);
+    }
+    return {};
+}
+
+Result<> Focus::validate() const {
+    if (!(reach > 0.0) || !std::isfinite(reach)) {
+        return fail(ErrorCode::InvalidData, "reach must be above 0, not {}", reach);
+    }
+    return {};
+}
+
+bool off_rails(const ecs::Registry& registry, ecs::Entity entity) {
+    const auto* rails = registry.try_get<RailSwitch>(entity);
+    return rails != nullptr && rails->off_rails;
+}
+
 i32 Celestials::find(ecs::Entity entity) const {
     const auto found = index.find(entity);
     return found != index.end() ? found->second : -1;
@@ -230,8 +252,10 @@ f64 orbit_gm(const ecs::Registry& registry, ecs::Entity entity) {
 }
 
 Result<> register_rail_types(reflect::TypeRegistry& types) {
-    for (auto added : {types.add<OrbitalElements>("plato.OrbitalElements"),
-                       types.add<Orbit>("plato.Orbit"), types.add<Coast>("plato.Coast")}) {
+    for (auto added :
+         {types.add<OrbitalElements>("plato.OrbitalElements"), types.add<Orbit>("plato.Orbit"),
+          types.add<Coast>("plato.Coast"), types.add<RailSwitch>("plato.RailSwitch"),
+          types.add<Focus>("plato.Focus")}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }
@@ -240,15 +264,21 @@ Result<> register_rail_types(reflect::TypeRegistry& types) {
 }
 
 Result<> add_rail_components(ecs::ComponentTypes& components) {
-    if (auto added = components.add<Orbit>(); !added) {
-        return added;
+    for (auto added : {components.add<Orbit>(), components.add<Coast>(),
+                       components.add<RailSwitch>(), components.add<Focus>()}) {
+        if (!added) {
+            return added;
+        }
     }
-    return components.add<Coast>();
+    return {};
 }
 
 void move_orbits(ecs::World& world, f64 time) {
     ecs::Registry& registry = world.registry();
     for (auto [entity, orbit, transform] : registry.view<Orbit, ecs::Transform>().each()) {
+        if (off_rails(registry, entity)) {
+            continue; // physics moves it (ADR 0030)
+        }
         const f64 gm = orbit_gm(registry, entity);
         if (!(gm > 0.0)) {
             continue; // nothing to go round: it stays where it is
@@ -287,7 +317,9 @@ void move_coasts(ecs::World& world, f64 from, f64 to) {
     // Listed first: a craft may change parents as they go.
     std::vector<ecs::Entity> craft;
     for (const ecs::Entity entity : world.registry().view<Coast, ecs::Transform>()) {
-        craft.push_back(entity);
+        if (!off_rails(world.registry(), entity)) { // else physics moves it (ADR 0030)
+            craft.push_back(entity);
+        }
     }
     for (const ecs::Entity entity : craft) {
         move_coast(world, entity, *celestials, from, to);
@@ -297,7 +329,9 @@ void move_coasts(ecs::World& world, f64 from, f64 to) {
 void place_on_rails(ecs::World& world, f64 time) {
     move_orbits(world, time);
     for (const ecs::Entity entity : world.registry().view<Orbit, ecs::Transform>()) {
-        ecs::settle(world, entity);
+        if (!off_rails(world.registry(), entity)) {
+            ecs::settle(world, entity);
+        }
     }
 }
 

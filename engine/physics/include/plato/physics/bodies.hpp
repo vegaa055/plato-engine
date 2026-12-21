@@ -26,6 +26,11 @@
 // chunk by chunk as they are edited, and bodies that begin to touch are reported as
 // plato::physics::Impact events.
 //
+// On rails and off (ADR 0030): a body with a plato.RailSwitch and an Orbit or a Coast
+// (sim/rails.hpp) is on its rails far from every plato.Focus, and a rigid body near one.
+// "Rail switch" (PostSim) hands it from one to the other at the end of a tick, its state
+// carried across; physics leaves it alone while it is on its rails.
+//
 // Each tick "Rigid bodies" reads what changed since it last wrote: a new or removed
 // body, a moved plato.Transform (a teleport), a new velocity, a scale or a reloaded
 // definition. It then steps the spaces, splitting a long tick into normal ones, and
@@ -48,6 +53,7 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -135,8 +141,8 @@ struct PhysicsDesc {
 /// Before add_physics_systems() runs.
 void init_physics(ecs::World& world, const PhysicsDesc& desc);
 
-/// Adds "Rigid bodies" to the Sim phase. Add it after the sim systems. It sends the
-/// tick's impacts as plato::physics::Impact events.
+/// Adds "Rigid bodies" to the Sim phase, and "Rail switch" to PostSim. Add them after the
+/// sim systems. "Rigid bodies" sends the tick's impacts as plato::physics::Impact events.
 void add_physics_systems(ecs::Schedule& schedule);
 
 /// A body as physics has it: its mass, and its inertia about its centre of mass.
@@ -186,6 +192,9 @@ public:
     [[nodiscard]] BodyTotals totals(ecs::Entity frame) const;
     /// Why physics does not simulate a body with a plato.RigidBody; empty if it does.
     [[nodiscard]] std::string refusal(ecs::Entity entity) const;
+    /// Whether that refusal is a wait for something expected (its voxels, say, or its
+    /// rails handing it over), which passes by itself.
+    [[nodiscard]] bool waiting(ecs::Entity entity) const;
     /// The acceleration gravity and its frame's turning gave a body in its latest awake
     /// step, m/s^2 in its frame's axes; nullopt if it is not simulated, or not dynamic.
     [[nodiscard]] std::optional<dvec3> gravity_of(ecs::Entity entity) const;
@@ -199,6 +208,16 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+};
+
+/// What "Rail switch" has done (ADR 0030): a resource init_physics() adds.
+struct RailStats {
+    u32 on_rails = 0;  ///< bodies with a plato.RailSwitch on their rails, after the latest tick
+    u32 off_rails = 0; ///< and simulated in full
+    u64 promotions = 0;
+    u64 demotions = 0;
+    /// Promoted, but physics would not take them: kept on their rails (and named in the log).
+    std::set<ecs::Entity> held;
 };
 
 /// The longest tick rigid bodies allow (no limit without a PhysicsWorld).

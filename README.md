@@ -115,6 +115,10 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   Fly the shuttle into the small one in the lab and the impact carves a crater by the rock's
   strength, throws debris out of it and dents the shuttle's hull; the stats panel counts
   the impacts (ADR 0029).
+- **On rails and off:** a voxel moonlet, the relay and the courier go round the planet on
+  their rails, and become rigid bodies when the camera or the shuttle comes within 250 m.
+  Beyond 350 m they go back on their rails, on the orbit physics left them on. The stats
+  panel's Rigid bodies section counts the switches (ADR 0030).
 - **Time warp:** `[` and `]` go from 1/16 to about a million times real time, and `\` back
   to normal. High warp makes ticks longer, not less exact; what cannot keep up (the star
   cluster, above about x336) holds it back, and the stats panel's Simulation section says

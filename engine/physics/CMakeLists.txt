@@ -9,6 +9,7 @@ add_library(plato_physics
     src/craft.cpp
     src/jolt_jobs.cpp
     src/physics_world.cpp
+    src/rail_switch.cpp
 )
 add_library(plato::physics ALIAS plato_physics)
 

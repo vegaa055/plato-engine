@@ -186,6 +186,7 @@ add_executable(plato_physics_tests
     physics/test_craft.cpp
     physics/test_gravity.cpp
     physics/test_physics.cpp
+    physics/test_rails.cpp
 )
 target_link_libraries(plato_physics_tests PRIVATE plato::physics doctest::doctest)
 plato_set_compile_options(plato_physics_tests)
