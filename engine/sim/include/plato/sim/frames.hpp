@@ -16,9 +16,10 @@
 //
 // A frame's own motion is part of the component: "Move frames" moves it by `velocity`
 // and spins it by `angular_velocity` each tick, unless the frame is a body's on rails: then
-// its plato.Orbit moves it (rails.hpp). Each tick "Build frames" snapshots the tree into the Frames
-// resource; for drawing, Frames::build(registry, alpha) gives one interpolated
-// between ticks like everything else.
+// its plato.Orbit moves it (rails.hpp). One that gravity moves (plato.GravityAffected, nbody.hpp)
+// leaves `velocity` 0: the tree takes gravity's. Each tick "Build frames" snapshots the tree into
+// the Frames resource; for drawing, Frames::build(registry, alpha) gives one interpolated between
+// ticks like everything else.
 //
 // Frames converts between frames named by entity (null_entity: the world's): whole
 // transforms, points, directions, states. To draw, put everything in the camera's

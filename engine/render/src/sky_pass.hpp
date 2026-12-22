@@ -85,9 +85,9 @@ public:
                                                 VkFormat color, VkFormat depth,
                                                 u32 cube_size = 512);
 
-    /// Before the frame's uploads are recorded: new stars if their settings changed
-    /// (the old buffer is retired after `in_use_until`).
-    [[nodiscard]] Result<> update_stars(const Sky& sky, rhi::StagingUploader& uploader,
+    /// Before the frame's uploads are recorded: new stars if the view's, or the settings
+    /// they are generated from, changed (the old buffer is retired after `in_use_until`).
+    [[nodiscard]] Result<> update_stars(const FrameView& view, rhi::StagingUploader& uploader,
                                         rhi::DeletionQueue& deletions, u64 in_use_until);
     /// Outside rendering: bake the cube map if the sky or the bake shader changed.
     void bake(VkCommandBuffer cmd, const Sky& sky);
@@ -122,7 +122,8 @@ private:
     VkPipeline baked_with_ = VK_NULL_HANDLE;
     u32 bakes_ = 0;
 
-    std::optional<StarFieldDesc> stars_made_;
+    std::optional<StarFieldDesc> stars_made_; ///< generated from this
+    u64 stars_given_ = 0;                     ///< or FrameView::stars_version
     rhi::Buffer star_buffer_;
     u32 star_count_ = 0;
 };

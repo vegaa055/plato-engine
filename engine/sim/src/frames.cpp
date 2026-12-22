@@ -88,6 +88,10 @@ Frames Frames::build(const ecs::Registry& registry, f64 alpha, bool now) {
         const dquat parent_rotation = parent != ecs::null_entity && parent != enclosing
                                           ? shown(registry, parent, alpha, now).rotation
                                           : dquat(1.0, 0.0, 0.0, 0.0);
+        // A body that gravity moves is a frame that moves as it does.
+        const auto* affected = registry.try_get<GravityAffected>(entity);
+        const dvec3 velocity =
+            frame.velocity + (affected != nullptr ? affected->velocity : dvec3(0.0));
         const auto* name = registry.try_get<ecs::Name>(entity);
         const FrameId id =
             frames.tree_.add(name != nullptr && !name->value.empty()
@@ -95,7 +99,7 @@ Frames Frames::build(const ecs::Registry& registry, f64 alpha, bool now) {
                                  : std::format("frame {}", entt::to_integral(entity)),
                              frames.id(enclosing),
                              {.position = at.position,
-                              .velocity = parent_rotation * frame.velocity,
+                              .velocity = parent_rotation * velocity,
                               .orientation = at.rotation,
                               .angular_velocity = parent_rotation * frame.angular_velocity},
                              frame.extent);
@@ -261,7 +265,7 @@ void add_frame_systems(ecs::Schedule& schedule) {
             world.resources().get<Frames>() = Frames::build(world.registry());
         },
         Access()
-            .read<ReferenceFrame, ecs::WorldTransform, ecs::Hierarchy, ecs::Name>()
+            .read<ReferenceFrame, GravityAffected, ecs::WorldTransform, ecs::Hierarchy, ecs::Name>()
             .write_resource<Frames>());
 }
 

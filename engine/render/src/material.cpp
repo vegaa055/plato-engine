@@ -1,6 +1,7 @@
 #include <plato/reflect/registry.hpp>
 #include <plato/render/environment.hpp>
 #include <plato/render/material.hpp>
+#include <plato/render/starfield.hpp>
 
 #include <array>
 #include <utility>
@@ -78,6 +79,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
         return std::unexpected(std::move(added.error()));
     }
     if (auto added = types.add<EnvironmentDef>("plato.Environment"); !added) {
+        return std::unexpected(std::move(added.error()));
+    }
+    if (auto added = types.add<StarCatalogDef>("plato.StarCatalog"); !added) {
         return std::unexpected(std::move(added.error()));
     }
     return {};

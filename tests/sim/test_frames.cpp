@@ -7,6 +7,7 @@
 #include <plato/ecs/world_file.hpp>
 #include <plato/reflect/registry.hpp>
 #include <plato/sim/frames.hpp>
+#include <plato/sim/nbody.hpp>
 
 #include <doctest/doctest.h>
 
@@ -179,6 +180,18 @@ TEST_CASE("frames move and turn with their motion; their contents go with them")
     const dvec3 expected =
         dvec3(20'000.0, 0.0, 100.0) + glm::angleAxis(0.1, dvec3(0, 1, 0)) * dvec3(0, 0, -1000.0);
     CHECK(near(there, expected, 1e-6));
+}
+
+TEST_CASE("a frame that gravity moves has the velocity gravity gives it") {
+    Fixture fixture;
+    fixture.load(system_text);
+    ecs::Registry& registry = fixture.world.registry();
+    const ecs::Entity moon = fixture.named("moon");
+    const StateVector still;
+    const dvec3 before = Frames::build(registry).state(still, moon, ecs::null_entity).velocity;
+    registry.emplace<GravityAffected>(moon, dvec3(0.0, 7.0, 0.0));
+    const dvec3 after = Frames::build(registry).state(still, moon, ecs::null_entity).velocity;
+    CHECK(near(after, before + dvec3(0.0, 7.0, 0.0)));
 }
 
 TEST_CASE("removing a frame puts its contents back in the frame above") {

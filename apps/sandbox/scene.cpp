@@ -1,5 +1,6 @@
 #include "scene.hpp"
 
+#include <plato/astro/ephemeris_components.hpp>
 #include <plato/cook/cook.hpp>
 #include <plato/core/log.hpp>
 #include <plato/ecs/commands.hpp>
@@ -361,6 +362,7 @@ void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
     instances.clear();
     const RenderLibrary& library = world.resources().get<RenderLibrary>();
     const RenderFrame& render_frame = world.resources().get<RenderFrame>();
+    const DrawRequest& request = world.resources().get<DrawRequest>();
     const ecs::Registry& registry = world.registry();
     for (auto [entity, model, latest] : registry.view<Model, ecs::WorldTransform>().each()) {
         const render::MeshHandle mesh = library.find_mesh(model.mesh);
@@ -369,16 +371,78 @@ void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
         }
         const ecs::Transform shown = render_frame.place(
             registry, entity, ecs::interpolated_world_transform(registry, entity, context.alpha));
+        f64 grown = 1.0;
+        if (model.min_pixels > 0.0) {
+            const f64 distance = glm::length(shown.position - request.camera.position);
+            const f64 pixels = std::max({std::abs(shown.scale.x), std::abs(shown.scale.y),
+                                         std::abs(shown.scale.z)}) *
+                               request.lines /
+                               (2.0 * std::tan(request.camera.vertical_fov / 2.0) * distance);
+            grown = std::max(1.0, model.min_pixels / pixels);
+        }
         instances.push_back({.mesh = mesh,
                              .material = library.find_material(model.material),
                              .position = shown.position,
                              .orientation = shown.rotation,
-                             .scale = shown.scale,
+                             .scale = shown.scale * grown,
                              .tint = model.tint});
     }
 }
 
-void apply_environment(ecs::World& world, const ecs::SystemContext& /*context*/) {
+/// The stars of the sky's catalogue, if it names one, read again when its file changes.
+void read_star_catalog(DrawRequest& request, assets::AssetRegistry& assets) {
+    const std::string& name = request.sky.star_catalog;
+    if (name.empty() || name == request.star_catalog_failed) {
+        return;
+    }
+    if (!request.star_catalog.valid() || request.star_catalog.name() != name) {
+        auto loaded = assets.load_now<render::StarCatalogDef>(name);
+        if (!loaded) {
+            PLATO_LOG_ERROR("Star catalogue {}: {}", name, loaded.error());
+            request.star_catalog_failed = name;
+            return;
+        }
+        request.star_catalog = std::move(*loaded);
+        request.star_catalog_read = 0;
+    }
+    if (request.star_catalog.ready() &&
+        request.star_catalog_read != request.star_catalog.version()) {
+        request.star_catalog_read = request.star_catalog.version();
+        request.stars = render::stars_of(*request.star_catalog);
+        ++request.stars_version;
+        PLATO_LOG_INFO("Star catalogue {}: {} stars ({})", name, request.stars.size(),
+                       request.star_catalog->credit);
+    }
+}
+
+/// Lights the scene from its SunLight, if it has one, as seen from the camera.
+void light_from_sun(const ecs::World& world, DrawRequest& request, f64 alpha) {
+    const ecs::Registry& registry = world.registry();
+    const RenderFrame& render_frame = world.resources().get<RenderFrame>();
+    for (auto [entity, light, latest] : registry.view<SunLight, ecs::WorldTransform>().each()) {
+        if (!light.enabled) {
+            continue;
+        }
+        const ecs::Transform shown = render_frame.place(
+            registry, entity, ecs::interpolated_world_transform(registry, entity, alpha));
+        const dvec3 to_sun = shown.position - request.camera.position;
+        const f64 distance = glm::length(to_sun);
+        const auto* source = registry.try_get<sim::GravitySource>(entity);
+        if (!(distance > 0.0)) {
+            return;
+        }
+        // The Environment's light is in the world's axes, and so is this.
+        request.lighting.sun_direction = vec3(
+            render_frame.frames.direction(to_sun / distance, render_frame.frame, ecs::null_entity));
+        if (source != nullptr && source->radius > 0.0) {
+            request.sky.sun_diameter = static_cast<f32>(
+                glm::degrees(2.0 * std::asin(std::min(source->radius / distance, 1.0))));
+        }
+        return;
+    }
+}
+
+void apply_environment(ecs::World& world, const ecs::SystemContext& context) {
     DrawRequest& request = world.resources().get<DrawRequest>();
     request.lighting = {};
     request.sky = {};
@@ -400,6 +464,8 @@ void apply_environment(ecs::World& world, const ecs::SystemContext& /*context*/)
             request.sky = def.handle->sky;
         }
     }
+    read_star_catalog(request, *services.assets);
+    light_from_sun(world, request, context.alpha);
     const DebugView& debug = world.resources().get<DebugView>();
     request.lighting.shadows.enabled = request.lighting.shadows.enabled && debug.shadows;
     request.lighting.shadows.show_cascades =
@@ -412,16 +478,18 @@ void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
     if (request.renderer == nullptr) {
         return;
     }
-    const auto drawn =
-        request.renderer->draw({.camera = request.camera,
-                                .meshes = world.resources().get<RenderList>().instances,
-                                .lighting = request.lighting,
-                                .sky = request.sky,
-                                .sky_orientation = request.sky_orientation,
-                                .terrain = world.resources().get<TerrainRendering>().views,
-                                .particles = world.resources().get<ParticleClouds>().views,
-                                .debug = &world.resources().get<render::DebugDraw>(),
-                                .overlay = request.overlay});
+    const auto drawn = request.renderer->draw(
+        {.camera = request.camera,
+         .meshes = world.resources().get<RenderList>().instances,
+         .lighting = request.lighting,
+         .sky = request.sky,
+         .sky_orientation = request.sky_orientation,
+         .stars = request.stars,
+         .stars_version = request.sky.star_catalog.empty() ? 0 : request.stars_version,
+         .terrain = world.resources().get<TerrainRendering>().views,
+         .particles = world.resources().get<ParticleClouds>().views,
+         .debug = &world.resources().get<render::DebugDraw>(),
+         .overlay = request.overlay});
     // Immediate mode: what was drawn this frame is forgotten.
     world.resources().get<render::DebugDraw>().clear();
     if (!drawn) {
@@ -682,7 +750,8 @@ Result<> register_types(reflect::TypeRegistry& types) {
          {types.add<ShipDef>("sandbox.ShipDef", 2), types.add<Velocity>("sandbox.Velocity"),
           types.add<Spin>("sandbox.Spin"), types.add<Model>("sandbox.Model", 2),
           types.add<ShipTuning>("sandbox.ShipTuning"), types.add<Lifetime>("sandbox.Lifetime"),
-          types.add<Traced>("sandbox.Traced"), types.add<Environment>("sandbox.Environment")}) {
+          types.add<Traced>("sandbox.Traced"), types.add<Environment>("sandbox.Environment"),
+          types.add<SunLight>("sandbox.SunLight")}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }
@@ -697,6 +766,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
         return registered;
     }
     if (auto registered = sim::register_scenario_types(types); !registered) {
+        return registered;
+    }
+    if (auto registered = astro::register_types(types); !registered) {
         return registered;
     }
     if (auto registered = physics::register_types(types); !registered) {
@@ -718,13 +790,21 @@ Result<> add_components(ecs::ComponentTypes& components) {
     for (auto added :
          {components.add<ecs::Transform>(), components.add<Velocity>(), components.add<Spin>(),
           components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
-          components.add<Traced>(), components.add<Environment>(), add_voxel_components(components),
-          add_terrain_components(components), sim::add_components(components),
-          sim::add_scenario_components(components), physics::add_components(components),
+          components.add<Traced>(), components.add<Environment>(), components.add<SunLight>(),
+          add_voxel_components(components), add_terrain_components(components),
+          sim::add_components(components), sim::add_scenario_components(components),
+          astro::add_components(components), physics::add_components(components),
           add_orbit_lab_components(components), add_damage_components(components)}) {
         if (!added) {
             return added;
         }
+    }
+    return {};
+}
+
+Result<> Model::validate() const {
+    if (!(min_pixels >= 0.0 && min_pixels <= 1000.0)) {
+        return fail(ErrorCode::InvalidData, "min_pixels must be 0-1000, not {}", min_pixels);
     }
     return {};
 }
@@ -787,6 +867,11 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
         if (auto made = sim::apply_initial_clusters(trial, *context.components); !made) {
             return std::unexpected(std::move(made.error()));
         }
+        if (auto placed = astro::apply_initial_ephemerides(trial, scene.time, services.kernels,
+                                                           services.date);
+            !placed) {
+            return std::unexpected(std::move(placed.error()));
+        }
         if (auto placed = sim::apply_initial_orbits(trial); !placed) {
             return std::unexpected(std::move(placed.error()));
         }
@@ -813,6 +898,11 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
     }
     if (auto made = sim::apply_initial_clusters(world, *context.components); !made) {
         return std::unexpected(std::move(made.error()));
+    }
+    if (auto placed =
+            astro::apply_initial_ephemerides(world, scene.time, services.kernels, services.date);
+        !placed) {
+        return std::unexpected(std::move(placed.error()));
     }
     sim::place_on_rails(world, scene.time);
     if (auto placed = sim::apply_initial_orbits(world); !placed) {
@@ -912,7 +1002,9 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
         schedule.add(Phase::Extract, "Environment", apply_environment,
                      Access()
                          .write<Environment>() // resolves its asset reference
-                         .read_resource<SceneServices, DebugView>()
+                         .read<SunLight, sim::GravitySource, ecs::Hierarchy, ecs::FrameOrigin,
+                               ecs::WorldTransform, ecs::PreviousWorldTransform>()
+                         .read_resource<SceneServices, DebugView, RenderFrame>()
                          .write_resource<DrawRequest>());
         // The renderer is not thread-safe: these two run alone (no Access).
         schedule.add(Phase::Extract, "Collect meshes", collect_meshes);

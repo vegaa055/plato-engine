@@ -1,11 +1,13 @@
 // simrun: runs a scenario without a window, and writes what it records (ADR 0025).
 //
-//   simrun SCENARIO [--out FILE] [--duration S] [--theta X] [--threads N]
-//                   [--no-parallel] [--assets DIR] [--quiet]
+//   simrun SCENARIO [--out FILE] [--duration S] [--date UTC] [--theta X]
+//                   [--threads N] [--no-parallel] [--assets DIR] [--quiet]
 //
 //   SCENARIO       a plato.Scenario file (assets/scenarios/sun_earth_moon.scenario.json)
 //   --out FILE     write the scenario's record as CSV (default: nothing written)
 //   --duration S   run this long instead, s (a whole number of the scenario's ticks)
+//   --date UTC     start a scenario of the real solar system on this date, such as
+//                  2026-12-22T18:00:00Z, instead of its own
 //   --theta X      every gravity system's Barnes-Hut opening angle instead of the
 //                  scenario's: 0 (the direct sum) to 1
 //   --threads N    worker threads (default: one fewer than the hardware threads)
@@ -21,6 +23,8 @@
 // if the scenario cannot be read or run.
 
 #include <plato/assets/asset_registry.hpp>
+#include <plato/astro/ephemeris_components.hpp>
+#include <plato/astro/time_scales.hpp>
 #include <plato/core/file.hpp>
 #include <plato/core/jobs.hpp>
 #include <plato/core/log.hpp>
@@ -66,6 +70,7 @@ struct Options {
     std::filesystem::path scenario;
     std::filesystem::path out;
     std::optional<f64> duration;
+    std::optional<f64> date; ///< TDB seconds from J2000
     std::optional<f64> theta;
     std::optional<u32> threads;
     std::filesystem::path assets;
@@ -74,8 +79,8 @@ struct Options {
 };
 
 void usage() {
-    println("usage: simrun SCENARIO [--out FILE] [--duration S] [--theta X] [--threads N]\n"
-            "                       [--no-parallel] [--assets DIR] [--quiet]");
+    println("usage: simrun SCENARIO [--out FILE] [--duration S] [--date UTC] [--theta X]\n"
+            "                       [--threads N] [--no-parallel] [--assets DIR] [--quiet]");
 }
 
 template <class T>
@@ -103,7 +108,8 @@ int run(const Options& options) {
     reflect::TypeRegistry types;
     if (auto registered = ecs::register_types(types)
                               .and_then([&] { return sim::register_types(types); })
-                              .and_then([&] { return sim::register_scenario_types(types); });
+                              .and_then([&] { return sim::register_scenario_types(types); })
+                              .and_then([&] { return astro::register_types(types); });
         !registered) {
         eprintln("simrun: could not register types: {}", registered.error().message);
         return EXIT_FAILURE;
@@ -111,7 +117,8 @@ int run(const Options& options) {
     ecs::ComponentTypes components(types);
     if (auto added = components.add<ecs::Transform>()
                          .and_then([&] { return sim::add_components(components); })
-                         .and_then([&] { return sim::add_scenario_components(components); });
+                         .and_then([&] { return sim::add_scenario_components(components); })
+                         .and_then([&] { return astro::add_components(components); });
         !added) {
         eprintln("simrun: could not list the components: {}", added.error().message);
         return EXIT_FAILURE;
@@ -140,15 +147,24 @@ int run(const Options& options) {
         return EXIT_FAILURE;
     }
 
+    const auto prepare = [&options](ecs::World& world, f64 time) {
+        return astro::apply_initial_ephemerides(world, time, executable_directory() / "kernels",
+                                                options.date);
+    };
     auto started = sim::ScenarioRun::start(*scenario, {.components = &components,
                                                        .assets = &*registry,
                                                        .jobs = options.parallel ? &*jobs : nullptr,
+                                                       .prepare = prepare,
                                                        .skip_unknown = true});
     if (!started) {
         eprintln("simrun: {}: {}", options.scenario.string(), started.error().message);
         return EXIT_FAILURE;
     }
     sim::ScenarioRun& run = **started;
+    if (options.date && run.world().registry().view<astro::Epoch>().empty()) {
+        eprintln("simrun: --date: the scenario has no date (a plato.Epoch) to change");
+        return EXIT_FAILURE;
+    }
     if (options.theta) {
         for (auto [entity, system] : run.world().registry().view<sim::GravitySystem>().each()) {
             system.theta = *options.theta;
@@ -267,6 +283,13 @@ int main(int argc, char** argv) {
                 eprintln("simrun: --duration takes seconds, not '{}'", args[i]);
                 return EXIT_FAILURE;
             }
+        } else if (arg == "--date" && has_value) {
+            const auto date = astro::parse_utc(args[++i]);
+            if (!date) {
+                eprintln("simrun: --date: {}", date.error().message);
+                return EXIT_FAILURE;
+            }
+            options.date = astro::tdb_of(*date);
         } else if (arg == "--theta" && has_value) {
             options.theta = parse<f64>(args[++i]);
             if (!options.theta || !(*options.theta >= 0.0 && *options.theta <= sim::max_theta)) {

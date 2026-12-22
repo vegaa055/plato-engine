@@ -1,3 +1,4 @@
+#include <plato/core/celestial_axes.hpp>
 #include <plato/core/random.hpp>
 #include <plato/render/environment.hpp>
 #include <plato/render/starfield.hpp>
@@ -28,6 +29,12 @@ f32 sample_temperature(Pcg32& random) {
         return static_cast<f32>(random.uniform(10000.0, 30000.0)); // B and A
     }
     return static_cast<f32>(3000.0 + 5000.0 * std::pow(random.uniform(), 1.6)); // M to F
+}
+
+/// How a star that hot looks: paler than a black body, as the eye sees stars.
+vec3 star_color(f32 temperature) noexcept {
+    const vec3 color = glm::mix(blackbody_color(temperature), vec3(1.0F), 0.35F);
+    return color / std::max({color.r, color.g, color.b});
 }
 
 } // namespace
@@ -68,6 +75,43 @@ vec3 blackbody_color(f32 kelvin) noexcept {
     return color / std::max({color.r, color.g, color.b});
 }
 
+Result<> StarCatalogDef::validate() const {
+    if (stars.size() > 100'000) {
+        return fail(ErrorCode::InvalidData, "stars: up to 100000, not {}", stars.size());
+    }
+    for (usize i = 0; i < stars.size(); ++i) {
+        const vec4& star = stars[i];
+        if (!(star.x >= 0.0F && star.x <= 360.0F) || !(std::abs(star.y) <= 90.0F) ||
+            !(star.z >= -2.0F && star.z <= 30.0F) || !(std::abs(star.w) <= 10.0F)) {
+            return fail(ErrorCode::InvalidData,
+                        "stars[{}]: right ascension 0-360, declination -90 to 90, magnitude "
+                        "-2 to 30, B-V -10 to 10",
+                        i);
+        }
+    }
+    return {};
+}
+
+std::vector<Star> stars_of(const StarCatalogDef& catalog) {
+    std::vector<Star> stars;
+    stars.reserve(catalog.stars.size());
+    for (const vec4& star : catalog.stars) {
+        const f32 temperature = star_temperature(star.w);
+        stars.push_back({.direction = vec3(from_equatorial(glm::radians(static_cast<f64>(star.x)),
+                                                           glm::radians(static_cast<f64>(star.y)))),
+                         .magnitude = star.z,
+                         .color = star_color(temperature),
+                         .temperature = temperature});
+    }
+    return stars;
+}
+
+f32 star_temperature(f32 b_minus_v) noexcept {
+    // Outside this range the formula means nothing.
+    const f32 colour = std::clamp(b_minus_v, -0.35F, 3.0F);
+    return 4600.0F * (1.0F / (0.92F * colour + 1.7F) + 1.0F / (0.92F * colour + 0.62F));
+}
+
 std::vector<Star> generate_starfield(const StarFieldDesc& desc) {
     std::vector<Star> stars;
     stars.reserve(desc.count);
@@ -97,11 +141,9 @@ std::vector<Star> generate_starfield(const StarFieldDesc& desc) {
             direction = random.unit_vector();
         }
         const f32 temperature = sample_temperature(random);
-        // Paler than a black body, as the eye sees stars.
-        const vec3 color = glm::mix(blackbody_color(temperature), vec3(1.0F), 0.35F);
         stars.push_back({.direction = vec3(glm::normalize(direction)),
                          .magnitude = sample_magnitude(random),
-                         .color = color / std::max({color.r, color.g, color.b}),
+                         .color = star_color(temperature),
                          .temperature = temperature});
     }
     return stars;

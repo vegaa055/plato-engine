@@ -41,6 +41,7 @@
 #include <plato/sim/gravity_tree.hpp>
 #include <plato/sim/orbit.hpp>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -139,6 +140,9 @@ struct RunContext {
     const ecs::ComponentTypes* components = nullptr; ///< what the world may hold
     assets::AssetRegistry* assets = nullptr;         ///< where prefabs are found; may be null
     JobSystem* jobs = nullptr;                       ///< null: everything on this thread
+    /// Called with the world as it was read and its time, before orbits are placed: for
+    /// places that come from elsewhere (astro::apply_initial_ephemerides). May be empty.
+    std::function<Result<>(ecs::World& world, f64 time)> prepare = {};
     /// Skip components of unknown types other than plato.*, naming them in skipped().
     bool skip_unknown = false;
 };

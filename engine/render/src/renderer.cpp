@@ -370,8 +370,7 @@ void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const F
 
     // New stars join the uploads; the old ones may be in use until the last submission.
     if (sky) {
-        if (auto updated =
-                sky->update_stars(view.sky, uploader, deletions, timeline->last_submitted());
+        if (auto updated = sky->update_stars(view, uploader, deletions, timeline->last_submitted());
             !updated) {
             PLATO_LOG_ERROR("Stars not generated: {}", updated.error());
         }

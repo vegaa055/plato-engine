@@ -2,8 +2,8 @@
 //
 // Lighting is a distant sun (with shadows), a fill from the opposite side, and ambient
 // light. Sky is everything at infinity: the deep-space colour, a nebula band, the stars
-// (point sprites, generated from a seed), and the sun's disc, drawn where the sun light
-// comes from. Both travel in every FrameView; an EnvironmentDef (plato.Environment,
+// (point sprites, generated from a seed or from a catalogue), and the sun's disc, drawn where the
+// sun light comes from. Both travel in every FrameView; an EnvironmentDef (plato.Environment,
 // registered by render::register_types) is the two together as a definition file, so
 // a scene's look is data:
 //
@@ -23,6 +23,8 @@
 #include <plato/core/math.hpp>
 #include <plato/core/result.hpp>
 #include <plato/core/types.hpp>
+
+#include <string>
 
 namespace plato::render {
 
@@ -60,6 +62,9 @@ struct Sky {
     f32 milky_way = 0.5F;                   ///< glow of unresolved stars along the band
     vec3 galactic_pole{0.25F, 0.9F, 0.35F}; ///< normal of the galactic band (any length)
     f32 band_width = 0.3F;                  ///< radians, either side of the band's plane
+    /// The real stars: a plato.StarCatalog's name. The app loads it into the FrameView; the
+    /// four settings below then say nothing. Empty: stars generated from them.
+    std::string star_catalog;
     // The stars, generated when the first four change.
     u32 star_seed = 1;
     u32 star_count = 12000;     ///< up to 100 000

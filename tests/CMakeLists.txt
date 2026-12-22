@@ -139,7 +139,9 @@ target_include_directories(plato_render_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/engine/render/src # internal headers under test
 )
 target_link_libraries(plato_render_tests PRIVATE plato::render doctest::doctest)
-target_compile_definitions(plato_render_tests PRIVATE PLATO_SLANGC="${PLATO_SLANGC}")
+target_compile_definitions(plato_render_tests PRIVATE
+    PLATO_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets"
+    PLATO_SLANGC="${PLATO_SLANGC}")
 plato_set_compile_options(plato_render_tests)
 add_test(NAME plato_render_tests COMMAND plato_render_tests)
 
@@ -223,6 +225,23 @@ target_link_libraries(plato_physics_tests PRIVATE plato::physics doctest::doctes
 plato_set_compile_options(plato_physics_tests)
 add_test(NAME plato_physics_tests COMMAND plato_physics_tests)
 
+# --- plato::astro -------------------------------------------------------------
+# Links CSPICE directly as well: the tests compare our time scales with its.
+add_executable(plato_astro_tests
+    main.cpp
+    astro/test_ephemeris.cpp
+    astro/test_real_solar_system.cpp
+    astro/test_time_scales.cpp
+)
+target_include_directories(plato_astro_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(plato_astro_tests PRIVATE plato::astro plato_cspice doctest::doctest)
+target_compile_definitions(plato_astro_tests PRIVATE
+    PLATO_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets"
+    PLATO_KERNELS="${PLATO_KERNEL_DIR}"
+    PLATO_DOWNLOADS="${PLATO_DOWNLOAD_DIR}")
+plato_set_compile_options(plato_astro_tests)
+add_test(NAME plato_astro_tests COMMAND plato_astro_tests)
+
 # --- simrun: the shipped scenarios, a little of each, as program runs -------------
 add_test(NAME simrun_cluster_collision
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/cluster_collision.scenario.json
@@ -239,6 +258,10 @@ add_test(NAME simrun_planet_rings
 add_test(NAME simrun_planet_terrain
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/planet_terrain.scenario.json
                  --duration 2592000 --quiet)
+add_test(NAME simrun_real_solar_system
+         COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/real_solar_system.scenario.json
+                 --date 2017-08-21T18:25:32Z --duration 2592000 --quiet
+                 --assets ${PROJECT_SOURCE_DIR}/assets)
 add_test(NAME simrun_sun_earth_moon
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/sun_earth_moon.scenario.json
                  --duration 2592000 --quiet --assets ${PROJECT_SOURCE_DIR}/assets)

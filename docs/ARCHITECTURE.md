@@ -56,6 +56,8 @@ plato-engine/
 │  ├─ sim/        reference frames, integrators, N-body gravity (direct and Barnes–Hut),
 │  │              diagnostics, orbits, time warp limits, star clusters, scenarios and
 │  │              their runs
+│  ├─ astro/      the real sky: UTC and TDB, JPL's ephemeris (CSPICE), worlds that start on
+│  │              a date (ADR 0037)
 │  ├─ physics/    Jolt bridge: rigid bodies and colliders, one space per frame,
 │  │              gravity in falling bubbles (tides, turning frames), craft:
 │  │              thrusters, fuel, reaction wheels, flight assist; voxel bodies
@@ -413,7 +415,7 @@ FetchContent. See [decision 0001](decisions/0001-build-and-dependencies.md).
 | Hot reload | Plato's own polling `FileWatcher` (core); **efsw** if polling stops scaling | Watch files, reload assets and shaders |
 | Random | **PCG** (PCG32, written out in `core/random.hpp`) | Small, fast, seedable, reproducible on every platform |
 | Audio | **miniaudio** (or SDL3 audio) | Simple, embeddable |
-| Astronomy data | **CSPICE** (JPL ephemerides), **ERFA** (time scales) | Real solar-system positions; TDB/UTC/TAI conversions |
+| Astronomy data | **CSPICE** (in `astro`; JPL's DE440), fetched and built by CMake; **HYG** (stars, CC BY-SA 4.0) | Real solar-system positions and night sky. UTC and TDB are Plato's own (ADR 0037) |
 | Scripting (later) | **Lua + sol2** | Gameplay scripts that only read and write components |
 | Game UI (later) | **RmlUi** | HTML/CSS-like in-game UI |
 

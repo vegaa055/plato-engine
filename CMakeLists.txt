@@ -35,6 +35,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/lib)
 list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
 include(PlatoCompilerOptions)
 include(PlatoDependencies)
+include(PlatoAstronomy)
 include(PlatoShaders)
 
 # Source assets (assets/), copied to <build>/bin/assets, where apps look for them.

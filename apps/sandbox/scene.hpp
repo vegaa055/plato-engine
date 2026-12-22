@@ -68,6 +68,7 @@
 #include <plato/geometry/shape.hpp>
 #include <plato/platform/actions.hpp>
 #include <plato/render/renderer.hpp>
+#include <plato/render/starfield.hpp>
 #include <plato/sim/frames.hpp>
 #include <plato/sim/nbody.hpp>
 #include <plato/sim/rails.hpp>
@@ -129,6 +130,11 @@ struct Model {
     std::string mesh;
     vec3 tint{1.0F};
     std::string material;
+    /// Never drawn smaller than this across, in pixels: a planet seen from another stays a
+    /// point of light. 0: as small as it is.
+    f64 min_pixels = 0.0;
+
+    [[nodiscard]] Result<> validate() const;
 };
 
 struct Velocity {
@@ -151,6 +157,12 @@ struct Traced {
 /// file show at once.
 struct Environment {
     assets::AssetRef<render::EnvironmentDef> def;
+};
+
+/// The sun light comes from this entity (the Sun), and the sky's disc of it is as large as
+/// its plato.GravitySource's radius makes it from where the camera is. The first one counts.
+struct SunLight {
+    bool enabled = true;
 };
 
 /// A Traced entity's trail so far (added by "Record traces"; never saved). Cleared when
@@ -237,6 +249,8 @@ struct RenderFrame {
 struct SceneServices {
     assets::AssetRegistry* assets = nullptr;
     const ecs::ComponentTypes* components = nullptr;
+    std::filesystem::path kernels; ///< the ephemeris's data files (plato::astro)
+    std::optional<f64> date;       ///< start the real sky's worlds then instead: TDB from J2000
     assets::AssetHandle<ecs::PrefabDef> puff; ///< left by a boost; none if it failed to load
 
     [[nodiscard]] ecs::SpawnContext spawn_context() const {
@@ -306,7 +320,13 @@ struct DrawRequest {
     render::Renderer* renderer = nullptr;
     render::Camera camera;     ///< from before Extract on
     f32 aspect = 16.0F / 9.0F; ///< the picture's width over its height
+    f64 lines = 720.0;         ///< and its height, pixels
     render::Overlay* overlay = nullptr;
+    std::vector<render::Star> stars; ///< the sky's catalogue, if it names one
+    u64 stars_version = 0;           ///< goes up when they change
+    assets::AssetHandle<render::StarCatalogDef> star_catalog;
+    u32 star_catalog_read = 0;       ///< the version of it `stars` holds
+    std::string star_catalog_failed; ///< its name, so it is not tried again every frame
     render::Lighting lighting;
     render::Sky sky;                           ///< from the Environment; the app may then tint it
     dquat sky_orientation{1.0, 0.0, 0.0, 0.0}; ///< the render frame's axes in the sky's

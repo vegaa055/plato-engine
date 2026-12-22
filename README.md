@@ -104,6 +104,26 @@ build\release\bin\sandbox.exe --scenario assets\scenarios\depth_range.scenario.j
 `python tools/scenes/check_depth_range.py` takes its pictures and counts the wrong pixels (it
 needs a GPU, numpy and Pillow).
 
+`real_solar_system.scenario.json` is the Sun, the planets, the Moon and Pluto where they are on
+a date, under the real stars (ADR 0037). `--date` picks the date, in UTC or `now`, from 1849 to
+2150; `simrun` takes it too:
+
+```powershell
+build\release\bin\sandbox.exe --scenario assets\scenarios\real_solar_system.scenario.json --date now --camera-frame Earth --eye 24e6,12e6,-15e6,0,0,0
+```
+
+This is the solar eclipse of 21 August 2017, seen from Kentucky:
+
+```powershell
+build\release\bin\sandbox.exe --scenario assets\scenarios\real_solar_system.scenario.json --date 2017-08-21T18:26:40Z --camera-frame "Earth's ground" --eye 206941,3831559,5085985,-100387564,209523370,978518892 --no-debug-draw
+```
+
+Its data is not in the repository. The first configure downloads it (77 MB, once for all
+presets) into `build/downloads`: the CSPICE library and the DE440 ephemeris, by NASA's
+[NAIF](https://naif.jpl.nasa.gov) at JPL. The stars are in the repository, in `assets/sky/`:
+they come from the [HYG database](https://github.com/astronexus/HYG-Database) by David Nash and
+are licensed [CC BY-SA 4.0](assets/sky/LICENSE.md).
+
 ### Shader hot reload
 
 Shaders are written in [Slang](https://shader-slang.org) (`engine/render/shaders/`, shared
@@ -240,6 +260,8 @@ engine/sim/       the simulation's model of space: reference frames (a tree of f
                   (plato.GravitySystem entities whose children pull and are pulled; a
                   Barnes-Hut tree for thousands of them; star clusters to start from) and
                   diagnostics (plato.GravityProbe: energy and momentum drift, CSV)
+engine/astro/     the real sky: UTC and TDB time scales, JPL's ephemeris through CSPICE,
+                  worlds that start on a date (plato.Epoch, plato.InitialEphemeris)
 engine/ecs/       entities and components (EnTT): transforms with parent-child hierarchy,
                   system phases (Input, Sim, PostSim, Extract, Render) and their schedule,
                   which runs non-conflicting systems in parallel by declared access,
@@ -283,6 +305,7 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--camera-frame NAME` (start the camera in a reference frame),
                `--over LAT,LON,ALT[,HEADING[,PITCH]]` (start above a planet's ground),
                `--eye X,Y,Z,TOX,TOY,TOZ` (start at a place in the camera's frame),
+               `--date UTC|now` (start a scenario of the real sky on this date),
                `--near M` (nothing nearer is drawn), `--no-debug-draw`,
                `--show-levels` (tint each level of its detail),
                `--pilot NAME` (fly a craft, followed);

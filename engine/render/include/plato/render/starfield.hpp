@@ -7,13 +7,17 @@
 // black body, softened towards white, as stars look to the eye. A share of the stars
 // crowds into the galactic band, the plane around `galactic_pole` the nebula follows.
 //
+// Or the real ones: a plato.StarCatalog lists them, and stars_of() makes Stars of it.
+//
 // Plain CPU data: the renderer generates it when the sky's star settings change and
 // uploads it as it is (Star is the GPU's layout).
 #pragma once
 
 #include <plato/core/math.hpp>
+#include <plato/core/result.hpp>
 #include <plato/core/types.hpp>
 
+#include <string>
 #include <vector>
 
 namespace plato::render {
@@ -45,6 +49,24 @@ inline constexpr f32 faintest_magnitude = 6.5F;
 
 /// `desc.count` stars, the same for the same desc.
 [[nodiscard]] std::vector<Star> generate_starfield(const StarFieldDesc& desc);
+
+/// plato.StarCatalog@1: real stars, as a definition file.
+struct StarCatalogDef {
+    std::string credit; ///< whose work it is, and its licence
+    /// Of each: right ascension and declination (ICRS, degrees), apparent magnitude, and
+    /// B - V, its colour as astronomers measure it (-0.4 blue to 2 and more, red).
+    std::vector<vec4> stars;
+
+    /// Up to 100 000 stars, all numbers within what they can be.
+    [[nodiscard]] Result<> validate() const;
+};
+
+/// The catalogue's stars where they are in the engine's sky: +y the ecliptic's north pole,
+/// +x the vernal equinox (core/celestial_axes.hpp).
+[[nodiscard]] std::vector<Star> stars_of(const StarCatalogDef& catalog);
+
+/// A star's temperature, kelvin, from its B - V (Ballesteros 2012).
+[[nodiscard]] f32 star_temperature(f32 b_minus_v) noexcept;
 
 /// A black body's colour at `kelvin` (1000-40000), linear RGB, brightest channel 1.
 [[nodiscard]] vec3 blackbody_color(f32 kelvin) noexcept;

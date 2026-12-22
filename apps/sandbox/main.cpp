@@ -79,6 +79,8 @@
 //                                            there (degrees), of the planet with terrain
 //                                            nearest to it, looking along HEADING (0 north,
 //                                            90 east), PITCH degrees up
+//   --date UTC|now                           start a scenario of the real sky on this date
+//                                            (2026-12-22T18:00:00Z)
 //   --eye X,Y,Z,TOX,TOY,TOZ                  start the camera at a place in its frame
 //                                            (--camera-frame), looking at another; metres
 //   --no-debug-draw                          start with debug drawing off (F3)
@@ -104,6 +106,8 @@
 // A windowed run exits with a failure code if the validation layer reported errors.
 
 #include <plato/assets/asset_registry.hpp>
+#include <plato/astro/ephemeris_components.hpp>
+#include <plato/astro/time_scales.hpp>
 #include <plato/core/file.hpp>
 #include <plato/core/jobs.hpp>
 #include <plato/core/log.hpp>
@@ -202,6 +206,7 @@ struct Options {
     std::string camera_frame;       ///< start the camera in this frame (by name)
     std::string pilot;              ///< fly this craft at start, followed (by name)
     std::optional<OverGround> over; ///< start the camera there
+    std::optional<f64> date;        ///< TDB seconds from J2000
     std::optional<EyeAt> eye;       ///< start the camera there, in its frame
     std::optional<f64> near_plane;  ///< metres
     bool debug_draw = true;
@@ -339,6 +344,15 @@ Options parse_options(std::span<char*> args) {
             options.show_levels = true;
         } else if (arg == "--no-debug-draw") {
             options.debug_draw = false;
+        } else if (arg == "--date" && has_value) {
+            const std::string_view text(args[++i]);
+            if (text == "now") {
+                options.date = astro::tdb_now();
+            } else if (const auto date = astro::parse_utc(text)) {
+                options.date = astro::tdb_of(*date);
+            } else {
+                PLATO_LOG_WARN("Ignoring --date: {}", date.error().message);
+            }
         } else if (arg == "--eye" && has_value) {
             const std::string_view text(args[++i]);
             options.eye = parse_eye(text);
@@ -710,6 +724,7 @@ public:
                 const ivec2 pixels = window_->size_in_pixels();
                 if (pixels.x > 0 && pixels.y > 0) {
                     request.aspect = static_cast<f32>(pixels.x) / static_cast<f32>(pixels.y);
+                    request.lines = pixels.y;
                 }
             }
             const ecs::SystemContext frame_context = context(frame);
@@ -760,12 +775,20 @@ public:
             has_ship() ? std::format(" | ship ({:+.1f}, {:+.1f}) m, ({:+.1f}, {:+.1f}) m/s",
                                      shown.x, shown.y, ship.velocity.x, ship.velocity.y)
                        : std::string();
-        window_->set_title(std::format(
-            "Plato sandbox | t {:.2f} s ({:.2f} days){}{} | camera ({:+.4g}, {:+.4g}, {:+.4g}) "
-            "in {} {:.4g} m/s{} | {:.0f} fps",
-            clock.sim_time(), clock.sim_time() / 86'400.0, status, ship_text, eye.x, eye.y, eye.z,
-            camera_frame_name(), controller_.speed, follow_ ? " following" : "",
-            stats.frames_per_second));
+        window_->set_title(
+            std::format("Plato sandbox | {}{}{} | camera ({:+.4g}, {:+.4g}, {:+.4g}) "
+                        "in {} {:.4g} m/s{} | {:.0f} fps",
+                        time_text(clock.sim_time()), status, ship_text, eye.x, eye.y, eye.z,
+                        camera_frame_name(), controller_.speed, follow_ ? " following" : "",
+                        stats.frames_per_second));
+    }
+
+    /// The simulated time as people read it: the date, in a world that has one.
+    [[nodiscard]] std::string time_text(f64 time) const {
+        if (const auto epoch = astro::epoch_of(world_); epoch && *epoch) {
+            return astro::format_utc(astro::utc_of(**epoch + time));
+        }
+        return std::format("t {:.2f} s ({:.2f} days)", time, time / 86'400.0);
     }
 
     /// Whether the scene has a ship (a scenario may not).
@@ -1193,6 +1216,9 @@ private:
         ImGui::SameLine();
         if (ImGui::Button("x1 (\\)")) {
             clock.set_time_scale(1.0);
+        }
+        if (const auto epoch = astro::epoch_of(world_); epoch && *epoch) {
+            ImGui::TextUnformatted(time_text(clock.sim_time()).c_str());
         }
         ImGui::Text("t = %.2f s (%.3g days), time scale x%g", clock.sim_time(),
                     clock.sim_time() / 1.0_day, scale);
@@ -1878,6 +1904,8 @@ int main(int argc, char** argv) {
     init_world(world, make_actions(),
                {.assets = &*asset_registry,
                 .components = &components,
+                .kernels = executable_directory() / "kernels",
+                .date = options.date,
                 .puff = puff ? std::move(*puff) : assets::AssetHandle<ecs::PrefabDef>{}},
                std::move(render_library));
     init_particles(world, renderer ? &renderer->device() : nullptr);
@@ -1885,6 +1913,9 @@ int main(int argc, char** argv) {
     if (!ship) {
         PLATO_LOG_FATAL("Could not load the scene {}: {}", scene_name, ship.error());
         return EXIT_FAILURE;
+    }
+    if (options.date && world.registry().view<astro::Epoch>().empty()) {
+        PLATO_LOG_WARN("Ignoring --date: the scene has no date (a plato.Epoch) to change");
     }
     // The ship's definition, kept for the headless check.
     std::optional<ShipDef> ship_def;

@@ -71,6 +71,7 @@
 #include <plato/render/mesh.hpp>
 #include <plato/render/overlay.hpp>
 #include <plato/render/particles.hpp>
+#include <plato/render/starfield.hpp>
 #include <plato/render/terrain.hpp>
 #include <plato/rhi/device.hpp>
 #include <plato/rhi/gpu_profiler.hpp>
@@ -118,6 +119,11 @@ struct FrameView {
     /// overhead (sim::Frames gives it). The sun's direction in `lighting` is in the
     /// view's axes; its disc is drawn where that puts it in the sky.
     dquat sky_orientation{1.0, 0.0, 0.0, 0.0};
+    /// Stars to draw instead of the ones `sky` would have generated: a catalogue's
+    /// (stars_of()). They must stay as they are while `stars_version`, which must not be 0,
+    /// stays the same: they are uploaded when it changes.
+    std::span<const Star> stars{};
+    u64 stars_version = 0;
     /// Planets' terrain, drawn before the meshes.
     std::span<const TerrainView> terrain{};
     /// Particle clouds, drawn from GPU buffers (particles.hpp) after the meshes.

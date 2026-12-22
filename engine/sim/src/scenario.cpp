@@ -410,6 +410,11 @@ Result<std::unique_ptr<ScenarioRun>> ScenarioRun::start(const ScenarioDef& scena
     if (auto made = apply_initial_clusters(world, *context.components); !made) {
         return std::unexpected(std::move(made.error()));
     }
+    if (context.prepare) {
+        if (auto prepared = context.prepare(world, run->start_time_); !prepared) {
+            return std::unexpected(std::move(prepared.error()));
+        }
+    }
     place_on_rails(world, run->start_time_);
     if (auto placed = apply_initial_orbits(world); !placed) {
         return std::unexpected(std::move(placed.error()));

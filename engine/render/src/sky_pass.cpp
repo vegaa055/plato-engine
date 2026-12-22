@@ -180,10 +180,12 @@ Result<SkyPass> SkyPass::create(const rhi::Device& device, ShaderLibrary& shader
     return pass;
 }
 
-Result<> SkyPass::update_stars(const Sky& sky, rhi::StagingUploader& uploader,
+Result<> SkyPass::update_stars(const FrameView& view, rhi::StagingUploader& uploader,
                                rhi::DeletionQueue& deletions, u64 in_use_until) {
-    const StarFieldDesc desc = starfield_desc(sky);
-    if (stars_made_ && same_stars(*stars_made_, desc)) {
+    const bool given = view.stars_version != 0;
+    const StarFieldDesc desc = starfield_desc(view.sky);
+    if (given ? stars_given_ == view.stars_version
+              : stars_made_ && same_stars(*stars_made_, desc)) {
         return {};
     }
     PLATO_PROFILE_ZONE("SkyPass::update_stars");
@@ -194,12 +196,14 @@ Result<> SkyPass::update_stars(const Sky& sky, rhi::StagingUploader& uploader,
         star_buffer_ = {};
     }
     star_count_ = 0;
-    stars_made_ = desc;
-    if (desc.count == 0) {
+    stars_given_ = view.stars_version;
+    stars_made_ = given ? std::nullopt : std::optional(desc);
+    const std::vector<Star> generated = given ? std::vector<Star>{} : generate_starfield(desc);
+    const std::span<const Star> stars = given ? view.stars : std::span<const Star>(generated);
+    if (stars.empty()) {
         return {};
     }
-    const std::vector<Star> stars = generate_starfield(desc);
-    const std::span<const std::byte> bytes = std::as_bytes(std::span(stars));
+    const std::span<const std::byte> bytes = std::as_bytes(stars);
     auto buffer =
         rhi::Buffer::create(*device_, {.name = "Stars",
                                        .size = bytes.size(),
@@ -214,7 +218,7 @@ Result<> SkyPass::update_stars(const Sky& sky, rhi::StagingUploader& uploader,
         return std::unexpected(uploaded.error());
     }
     star_buffer_ = std::move(*buffer);
-    star_count_ = desc.count;
+    star_count_ = static_cast<u32>(stars.size());
     return {};
 }
 

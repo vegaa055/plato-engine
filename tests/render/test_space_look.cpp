@@ -1,5 +1,6 @@
 // The space look's maths: shadow cascades, the starfield, the sky's cube faces and the
 // environment definition (no GPU needed).
+#include <plato/core/file.hpp>
 #include <plato/reflect/registry.hpp>
 #include <plato/render/camera.hpp>
 #include <plato/render/environment.hpp>
@@ -326,6 +327,40 @@ TEST_CASE("environments are data: plato.Environment reads from JSON and is check
     bad = {};
     bad.sky.galactic_pole = vec3(0.0F);
     CHECK_FALSE(bad.validate());
+}
+
+TEST_CASE("star catalogues: real stars, where they are in the engine's sky") {
+    reflect::TypeRegistry types;
+    REQUIRE(register_types(types));
+    const auto text = files::read_text(std::string(PLATO_ASSET_ROOT) + "/sky/hyg.stars.json");
+    REQUIRE(text);
+    const auto catalog = reflect::from_json<StarCatalogDef>(types, *text);
+    REQUIRE_MESSAGE(catalog, (catalog ? std::string() : catalog.error().message));
+    REQUIRE(catalog->validate());
+    CHECK(catalog->credit.find("CC BY-SA 4.0") != std::string::npos);
+    const std::vector<Star> stars = stars_of(*catalog);
+    CHECK(stars.size() > 8500); // about 9000 can be seen
+    CHECK(stars.size() < 9500);
+    for (const Star& star : stars) {
+        CHECK(glm::length(star.direction) == doctest::Approx(1.0F).epsilon(1e-5));
+    }
+    // Brightest first: Sirius, 39.6 degrees south of the ecliptic, white; and Polaris, 23.4
+    // degrees from the ecliptic's pole less its own 0.7 or so.
+    CHECK(stars[0].magnitude == doctest::Approx(-1.44F));
+    CHECK(glm::degrees(std::asin(stars[0].direction.y)) == doctest::Approx(-39.6F).epsilon(0.002));
+    CHECK(stars[0].temperature > 9000.0F);
+    const vec3 celestial_pole(0.0F, 0.917482F, -0.397777F);
+    const auto polaris = std::ranges::max_element(stars, {}, [&](const Star& star) {
+        return star.magnitude < 2.5F ? glm::dot(star.direction, celestial_pole) : -1.0F;
+    });
+    CHECK(polaris->magnitude == doctest::Approx(1.97F).epsilon(0.02));
+    CHECK(glm::dot(polaris->direction, celestial_pole) > std::cos(glm::radians(0.8F)));
+
+    CHECK(star_temperature(0.65F) == doctest::Approx(5780.0F).epsilon(0.02)); // the Sun's
+    CHECK(star_temperature(1.85F) < 3700.0F);                                 // Betelgeuse's
+    CHECK(StarCatalogDef{}.validate());
+    CHECK_FALSE(StarCatalogDef{.credit = "", .stars = {vec4(400.0F, 0.0F, 1.0F, 0.0F)}}.validate());
+    CHECK_FALSE(StarCatalogDef{.credit = "", .stars = {vec4(0.0F, -91.0F, 1.0F, 0.0F)}}.validate());
 }
 
 TEST_CASE("a turned view frame turns the sky, the stars and the sun's disc with it") {
