@@ -75,6 +75,11 @@
 //   --camera-frame NAME                      start the camera in the reference frame
 //                                            named NAME (e.g. "far station"), near its
 //                                            origin
+//   --over LAT,LON,ALT[,HEADING[,PITCH]]     start the camera ALT metres above the ground
+//                                            there (degrees), of the planet with terrain
+//                                            nearest to it, looking along HEADING (0 north,
+//                                            90 east), PITCH degrees up
+//   --show-levels                            tint each level of a planet's terrain
 //   --pilot NAME                             fly the craft named NAME (as Tab does) with
 //                                            the camera following it
 //
@@ -140,6 +145,7 @@
 #include "particles.hpp"
 #include "scene.hpp"
 #include "screenshot.hpp"
+#include "terrain.hpp"
 #include "voxels.hpp"
 #include <imgui.h>
 
@@ -157,6 +163,15 @@ constexpr bool validation_by_default = false;
 constexpr bool validation_by_default = true;
 #endif
 
+/// A place over a planet's ground, and which way to look from it: degrees and metres.
+struct OverGround {
+    f64 latitude = 0.0;
+    f64 longitude = 0.0;
+    f64 altitude = 0.0;
+    f64 heading = 0.0; ///< from north, eastwards
+    f64 pitch = 0.0;   ///< up
+};
+
 struct Options {
     bool headless = false;
     bool realtime = false;
@@ -172,10 +187,12 @@ struct Options {
     bool hot_reload = true;
     bool cooked_only = false; ///< load cooked meshes as they are; never cook
     bool ui = true;
-    bool inspector = false;   ///< open the inspector at start
-    bool diagnostics = false; ///< open the Diagnostics window at start
-    std::string camera_frame; ///< start the camera in this frame (by name)
-    std::string pilot;        ///< fly this craft at start, followed (by name)
+    bool inspector = false;         ///< open the inspector at start
+    bool diagnostics = false;       ///< open the Diagnostics window at start
+    std::string camera_frame;       ///< start the camera in this frame (by name)
+    std::string pilot;              ///< fly this craft at start, followed (by name)
+    std::optional<OverGround> over; ///< start the camera there
+    bool show_levels = false;       ///< tint each level of terrain
     std::string gpu;
     std::string world;      ///< a world file to start from, instead of sandbox.scene
     std::string scenario;   ///< a scenario, whose world to start from
@@ -212,6 +229,36 @@ std::optional<f64> parse_time_scale(std::string_view text) {
         return std::nullopt;
     }
     return value;
+}
+
+/// "LAT,LON,ALT[,HEADING[,PITCH]]".
+std::optional<OverGround> parse_over(std::string_view text) {
+    std::array<f64, 5> values{};
+    usize count = 0;
+    const char* at = text.data();
+    const char* const end = at + text.size();
+    while (count < values.size()) {
+        const auto [next, error] = std::from_chars(at, end, values[count]);
+        if (error != std::errc{} || !std::isfinite(values[count])) {
+            return std::nullopt;
+        }
+        ++count;
+        at = next;
+        if (at == end) {
+            break;
+        }
+        if (*at++ != ',') {
+            return std::nullopt;
+        }
+    }
+    if (at != end || count < 3 || std::abs(values[0]) > 90.0 || !(values[2] >= 0.0)) {
+        return std::nullopt;
+    }
+    return OverGround{.latitude = values[0],
+                      .longitude = values[1],
+                      .altitude = values[2],
+                      .heading = values[3],
+                      .pitch = values[4]};
 }
 
 Options parse_options(std::span<char*> args) {
@@ -255,6 +302,15 @@ Options parse_options(std::span<char*> args) {
             options.inspector = true;
         } else if (arg == "--diagnostics") {
             options.diagnostics = true;
+        } else if (arg == "--show-levels") {
+            options.show_levels = true;
+        } else if (arg == "--over" && has_value) {
+            const std::string_view text(args[++i]);
+            options.over = parse_over(text);
+            if (!options.over) {
+                PLATO_LOG_WARN("Ignoring invalid --over value '{}' (LAT,LON,ALT[,HEADING[,PITCH]])",
+                               text);
+            }
         } else if (arg == "--pilot" && has_value) {
             options.pilot = args[++i];
         } else if (arg == "--camera-frame" && has_value) {
@@ -298,6 +354,9 @@ Options parse_options(std::span<char*> args) {
 }
 
 // --- Input -----------------------------------------------------------------------
+
+/// The fastest the wheel makes the camera fly, m/s.
+constexpr f64 fastest_flight = 1e8;
 
 constexpr ActionId quit_action = "app.quit"_action;
 constexpr ActionId pause_action = "sim.pause"_action;
@@ -585,15 +644,25 @@ public:
             render_frame.frames = sim::Frames::build(world_.registry(), frame.alpha);
             update_camera_frame(render_frame.frames);
             render_frame.frame = camera_frame_;
-
-            const ecs::SystemContext frame_context = context(frame);
-            schedule_.run(ecs::Phase::Extract, world_, frame_context);
-            outline_selection(frame.alpha);
+            meet_the_ground(frame.alpha);
 
             render::Camera view_camera = camera_;
             if (follow_) {
                 view_camera.position += shown; // the camera's position is relative to the ship
             }
+            DrawRequest& request = world_.resources().get<DrawRequest>();
+            request.renderer = renderer_;
+            request.camera = view_camera;
+            if (window_ != nullptr) {
+                const ivec2 pixels = window_->size_in_pixels();
+                if (pixels.x > 0 && pixels.y > 0) {
+                    request.aspect = static_cast<f32>(pixels.x) / static_cast<f32>(pixels.y);
+                }
+            }
+            const ecs::SystemContext frame_context = context(frame);
+            schedule_.run(ecs::Phase::Extract, world_, frame_context);
+            outline_selection(frame.alpha);
+
             render::Overlay* overlay = nullptr;
             if (ui_ != nullptr) {
                 ui_->begin_frame();
@@ -601,9 +670,6 @@ public:
                 ui_->end_frame();
                 overlay = ui_->overlay();
             }
-            DrawRequest& request = world_.resources().get<DrawRequest>();
-            request.renderer = renderer_;
-            request.camera = view_camera;
             request.overlay = overlay;
             // The sky and the sun are fixed to the world's axes; a turned or turning
             // camera frame (a planet's surface) sees them turn.
@@ -720,6 +786,34 @@ public:
                            drawn, draw_ms, stats.steps, stats.submissions, stats.step_ms);
         }
     }
+
+    void report_terrain() const {
+        const auto& terrain = world_.resources().get<TerrainRendering>();
+        if (terrain.planets.empty() || renderer_ == nullptr) {
+            return;
+        }
+        const render::RendererStats stats = renderer_->stats();
+        f64 draw_ms = 0.0;
+        for (const rhi::GpuTiming& zone : stats.gpu_zones) {
+            draw_ms += zone.name == "Terrain" ? zone.milliseconds : 0.0;
+        }
+        PLATO_LOG_INFO(
+            "Terrain: {} patches ({} triangles) in the last frame in {:.2f} ms of GPU, "
+            "chosen in {:.2f} ms; {} alive ({} MB set aside), {} made at {:.2f} ms each",
+            stats.terrain_patches, stats.terrain_triangles, draw_ms, terrain.select_ms,
+            stats.terrain_patches_alive, stats.terrain_bytes / 1'000'000, terrain.patches_made,
+            terrain.patches_made > 0 ? terrain.make_ms / static_cast<f64>(terrain.patches_made)
+                                     : 0.0);
+        for (const auto& [entity, planet] : terrain.planets) {
+            PLATO_LOG_INFO("  {}: {} drawn, down to level {}; {} off screen, {} beyond the "
+                           "horizon, {} still wanted",
+                           planet.name, planet.shown.size(), planet.deepest, planet.off_screen,
+                           planet.beyond_horizon, planet.wanted);
+        }
+    }
+    /// Puts the camera over the ground (--over) as soon as there is some.
+    void start_over(const OverGround& over) { start_over_ = over; }
+    void show_terrain_levels() { world_.resources().get<DebugView>().terrain_levels = true; }
 
     [[nodiscard]] const VoxelRendering& voxels() const {
         return world_.resources().get<VoxelRendering>();
@@ -972,7 +1066,7 @@ private:
             ImGui::Text("yaw %.1f, pitch %.1f deg", glm::degrees(controller_.yaw()),
                         glm::degrees(controller_.pitch()));
             constexpr f64 min_speed = 0.5;
-            constexpr f64 max_speed = 20000.0;
+            constexpr f64 max_speed = fastest_flight;
             ImGui::SliderScalar("speed (wheel)", ImGuiDataType_Double, &controller_.speed,
                                 &min_speed, &max_speed, "%.1f m/s", ImGuiSliderFlags_Logarithmic);
             bool follow = follow_;
@@ -1021,6 +1115,7 @@ private:
         orbit_lab_ui(world_);
         gravity_ui(world_);
         particles_ui(world_);
+        terrain_ui(world_);
         rigid_body_ui(world_);
         ImGui::Checkbox("ImGui demo window", &show_demo_);
         ImGui::End();
@@ -1262,6 +1357,15 @@ private:
             radius = std::max(radius, (own ? 0.0 : glm::length(at.position)) +
                                           size * std::max({scale.x, scale.y, scale.z}));
         }
+        for (const ecs::Entity entity : registry.view<Terrain>()) {
+            const bool own = entity == frame;
+            if (own || ecs::frame_of(registry, entity) == frame) {
+                const f64 out =
+                    own ? 0.0
+                        : glm::length(ecs::compute_world_transform(registry, entity).position);
+                radius = std::max(radius, out + terrain_radius(world_, entity));
+            }
+        }
         for (auto [entity, system] : registry.view<sim::ParticleSystem>().each()) {
             if (entity == frame || ecs::frame_of(registry, entity) == frame) {
                 const f64 out =
@@ -1283,6 +1387,7 @@ private:
             distance = std::min(distance, extent * 0.9);
         }
         camera_.position = glm::normalize(dvec3(0.0, 0.35, 1.0)) * distance;
+        controller_.set_up(camera_, dvec3(0.0, 1.0, 0.0), false);
         controller_.look_at(camera_, dvec3(0.0));
         PLATO_LOG_INFO("Camera jumped to frame '{}'", frames.name(frame));
     }
@@ -1315,6 +1420,80 @@ private:
         ImGui::SetItemTooltip("Fly into a frame's extent and the camera moves into it; out past "
                               "%.1fx and it moves back out",
                               sim::FrameTree::leave_factor);
+    }
+
+    /// Near a planet with ground: up is away from it, the camera stays above the surface,
+    /// and flying slows down on the way in (update_camera).
+    void meet_the_ground(f64 alpha) {
+        const ecs::Entity frame_before = std::exchange(ground_frame_, camera_frame_);
+        const f64 leaning_before = std::exchange(leaning_, 0.0);
+        ground_.reset();
+        if (follow_) {
+            return;
+        }
+        ground_ = ground_near(world_, camera_.position, alpha);
+        if (!ground_) {
+            return;
+        }
+        if (start_over_) {
+            place_over(*std::exchange(start_over_, std::nullopt), alpha);
+        }
+        // Far inside it (a scene that starts its camera at the origin): out to where all of
+        // it is in view.
+        if (ground_->altitude < -0.1 * ground_->radius) {
+            camera_.position =
+                ground_->centre + glm::normalize(dvec3(0.0, 0.35, 1.0)) * (3.0 * ground_->radius);
+            controller_.set_up(camera_, dvec3(0.0, 1.0, 0.0), false);
+            controller_.look_at(camera_, ground_->centre);
+            ground_ = ground_near(world_, camera_.position, alpha);
+            if (!ground_) {
+                return;
+            }
+        }
+        // On the ground, or nearly: eye height above it.
+        constexpr f64 eye_height = 1.7;
+        if (ground_->altitude < eye_height) {
+            camera_.position += ground_->up * (eye_height - ground_->altitude);
+            ground_->altitude = eye_height;
+        }
+        // From half a radius up to a tenth, up turns from the frame's to the ground's. Close
+        // in the view turns with it, so flying level follows the ground round.
+        const f64 high = ground_->altitude / ground_->radius;
+        const f64 t = std::clamp((0.5 - high) / 0.4, 0.0, 1.0);
+        leaning_ = t * t * (3.0 - 2.0 * t);
+        if (leaning_ <= 0.0 && leaning_before <= 0.0) {
+            return;
+        }
+        const dvec3 up = glm::mix(dvec3(0.0, 1.0, 0.0), ground_->up, leaning_);
+        const bool carry =
+            leaning_ >= 1.0 && leaning_before >= 1.0 && frame_before == camera_frame_;
+        controller_.set_up(camera_, glm::length(up) > 1e-3 ? up : ground_->up, carry);
+    }
+
+    void place_over(const OverGround& over, f64 alpha) {
+        const f64 latitude = glm::radians(over.latitude);
+        const f64 longitude = glm::radians(over.longitude);
+        const dvec3 out(std::cos(latitude) * std::sin(longitude), std::sin(latitude),
+                        std::cos(latitude) * std::cos(longitude));
+        const dvec3 east(std::cos(longitude), 0.0, -std::sin(longitude));
+        const dvec3 north = glm::cross(out, east);
+        const f64 heading = glm::radians(over.heading);
+        const f64 pitch = glm::radians(over.pitch);
+        const dvec3 ahead =
+            (north * std::cos(heading) + east * std::sin(heading)) * std::cos(pitch) +
+            out * std::sin(pitch);
+        // Over the sphere first, then to the height asked for above what is there.
+        const dvec3 centre = ground_->centre;
+        const dquat axes = ground_->axes;
+        camera_.position = centre + axes * out * ground_->radius;
+        const auto there = ground_near(world_, camera_.position, alpha);
+        if (!there) {
+            return;
+        }
+        camera_.position += there->up * (over.altitude - there->altitude);
+        ground_ = ground_near(world_, camera_.position, alpha);
+        controller_.set_up(camera_, axes * out, false);
+        controller_.look_at(camera_, camera_.position + axes * ahead);
     }
 
     /// Fly the camera this frame (real time). Returns whether the mouse is flying it,
@@ -1403,11 +1582,18 @@ private:
                                  actions().value(move_z_action));
             controls.boost = actions().down(fast_action) ? 5.0F : 1.0F;
             if (const f32 wheel = actions().value(speed_action); wheel != 0.0F) {
-                controller_.speed = std::clamp(
-                    controller_.speed * std::pow(1.25, static_cast<f64>(wheel)), 0.5, 20000.0);
+                controller_.speed =
+                    std::clamp(controller_.speed * std::pow(1.25, static_cast<f64>(wheel)), 0.5,
+                               fastest_flight);
             }
         }
+        // Near the ground, no faster than would cross the height above it in about a second.
+        const f64 speed = controller_.speed;
+        if (ground_) {
+            controller_.speed = std::min(speed, std::max(20.0, ground_->altitude));
+        }
         controller_.update(camera_, controls, real_dt);
+        controller_.speed = speed;
         return flying;
     }
 
@@ -1462,6 +1648,10 @@ private:
     ecs::Entity camera_frame_ = ecs::null_entity; ///< the camera's frame; null: the world's
     ecs::Entity viewpoint_ = ecs::null_entity;    ///< the camera, as a plato.Focus
     bool auto_frames_ = true;                     ///< move the camera between frames as it flies
+    std::optional<GroundNear> ground_;            ///< under the camera, as of the last frame
+    ecs::Entity ground_frame_ = ecs::null_entity; ///< the camera's frame then
+    f64 leaning_ = 0.0; ///< how far up is the ground's rather than the frame's (0-1)
+    std::optional<OverGround> start_over_;
     f64 title_timer_ = 0.0;
 };
 
@@ -1680,6 +1870,12 @@ int main(int argc, char** argv) {
                        options.pilot);
     }
     app.set_voxel_stress(options.voxel_stress);
+    if (options.over) {
+        app.start_over(*options.over);
+    }
+    if (options.show_levels) {
+        app.show_terrain_levels();
+    }
     if (!options.screenshot.empty()) {
         // Near the end of a --frames run, leaving the GPU time to finish the frame;
         // otherwise once the scene has settled.
@@ -1724,6 +1920,7 @@ int main(int argc, char** argv) {
                        "sky baked {} times",
                        stats.shadow_cascades, stats.shadow_draws, stats.stars, stats.sky_bakes);
         app.report_particles();
+        app.report_terrain();
         const VoxelRendering& voxels = app.voxels();
         PLATO_LOG_INFO(
             "Voxels: {} edits, {} chunk meshes made ({:.2f} ms each on average)", voxels.edits,

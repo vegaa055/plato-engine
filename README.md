@@ -82,6 +82,18 @@ Two scenarios are for the GPU (ADR 0034), so only the sandbox moves their partic
 - `planet_rings.scenario.json`: a million in a planet's ring, where a moon clears a gap and
   raises wakes, with `--camera-frame "ringed system" --time-scale 36000`.
 
+`planet_terrain.scenario.json` is an Earth-sized planet and its moon with ground (ADR 0035),
+from orbit down to standing on it. `--over LAT,LON,ALT[,HEADING[,PITCH]]` starts the camera
+above a place, in degrees and metres; hold the right mouse button to fly from there:
+
+```powershell
+build\release\bin\sandbox.exe --scenario assets\scenarios\planet_terrain.scenario.json --camera-frame "Terra's ground" --over 33,118,1500,60,-12
+```
+
+`--camera-frame Selene --over 60,180,5000,0,-15` is the moon. The ground comes from
+`assets/terrain/*.terrain.json`: edit one while the sandbox runs and the planet is made
+again.
+
 ### Shader hot reload
 
 Shaders are written in [Slang](https://shader-slang.org) (`engine/render/shaders/`, shared
@@ -231,6 +243,9 @@ engine/cook/      asset import and cooking: glTF files (fastgltf) into meshes, c
 engine/voxel/     voxel bodies: palette-compressed 32^3 chunks in a hash map, edits and ray
                   casts, greedy meshing on worker threads, FastNoise2 generation from
                   plato.VoxelBody definitions
+engine/terrain/   planets' ground: plato.Terrain definitions (noise, ridges, craters, a
+                  heightmap, colours by height), a cube-sphere's patches made on worker
+                  threads, and the quadtree that chooses which to draw, without cracks
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
                   GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
                   graphics and compute pipelines whose layouts come from reflection, buffers
@@ -238,7 +253,7 @@ engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, 
 engine/render/    renderer: frames in flight, swapchain rebuilds, shader library (hot reload),
                   meshes, materials (unlit, lambert, Blinn-Phong, PBR; a pipeline per
                   kind), reverse-Z depth, camera and free-fly controller, procedural sky,
-                  debug drawing (lines, arrows, spheres, grids, trails), GPU pass
+                  planet terrain, debug drawing (lines, arrows, spheres, grids, trails), GPU pass
                   timings, overlay pass
 engine/particles/ particle clouds of 10^5 to 10^6 (rings, galaxies: plato.ParticleSystem), moved
                   by Vulkan compute and drawn from the same buffers
@@ -256,6 +271,8 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--no-parallel` (every system on the main thread), `--threads N`,
                `--inspector` (open the inspector on the ship),
                `--camera-frame NAME` (start the camera in a reference frame),
+               `--over LAT,LON,ALT[,HEADING[,PITCH]]` (start above a planet's ground),
+               `--show-levels` (tint each level of its detail),
                `--pilot NAME` (fly a craft, followed);
                F5 / F9 quick-save and quick-load
 assets/        source assets, copied to <build>/bin/assets; with hot reload, apps read and

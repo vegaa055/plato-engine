@@ -111,6 +111,18 @@ target_link_libraries(plato_voxel_tests PRIVATE plato::voxel doctest::doctest)
 plato_set_compile_options(plato_voxel_tests)
 add_test(NAME plato_voxel_tests COMMAND plato_voxel_tests)
 
+# --- plato::terrain: cube-sphere, surfaces, patches, choosing them, no cracks --------
+add_executable(plato_terrain_tests
+    main.cpp
+    terrain/test_patch_tree.cpp
+    terrain/test_terrain.cpp
+)
+target_link_libraries(plato_terrain_tests PRIVATE plato::terrain doctest::doctest)
+plato_set_compile_options(plato_terrain_tests)
+# Two runs of it, side by side: checking whole planets for cracks takes a while in Debug.
+add_test(NAME plato_terrain_tests COMMAND plato_terrain_tests -sfe=*test_patch_tree.cpp)
+add_test(NAME plato_patch_tree_tests COMMAND plato_terrain_tests -sf=*test_patch_tree.cpp)
+
 # --- plato::render ------------------------------------------------------------
 add_executable(plato_render_tests
     main.cpp
@@ -120,6 +132,7 @@ add_executable(plato_render_tests
     render/test_particles.cpp
     render/test_shader_library.cpp
     render/test_space_look.cpp
+    render/test_terrain.cpp
 )
 target_include_directories(plato_render_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -220,6 +233,9 @@ add_test(NAME simrun_galaxy_collision
 add_test(NAME simrun_planet_rings
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/planet_rings.scenario.json
                  --duration 86400 --quiet)
+add_test(NAME simrun_planet_terrain
+         COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/planet_terrain.scenario.json
+                 --duration 2592000 --quiet)
 add_test(NAME simrun_sun_earth_moon
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/sun_earth_moon.scenario.json
                  --duration 2592000 --quiet --assets ${PROJECT_SOURCE_DIR}/assets)

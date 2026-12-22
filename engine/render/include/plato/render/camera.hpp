@@ -31,7 +31,8 @@ struct Camera {
     [[nodiscard]] mat4 projection(f32 aspect) const noexcept;
 };
 
-/// Mouse-look and fly controls, with a fixed world "up" (+y) so the horizon stays level.
+/// Mouse-look and fly controls, with an "up" (+y, unless set_up says otherwise) so the
+/// horizon stays level.
 /// Knows nothing about devices: the caller turns input into a Controls value.
 class FreeFlyController {
 public:
@@ -49,6 +50,11 @@ public:
 
     /// Take `camera`'s current direction as the starting yaw and pitch.
     void attach(const Camera& camera) noexcept;
+    /// Changes which way is up, as when flying round a planet. `carry`: the view turns with
+    /// it, so what was level stays level; otherwise it keeps looking where it looks, and
+    /// only rolls.
+    void set_up(Camera& camera, const dvec3& up, bool carry) noexcept;
+    [[nodiscard]] dvec3 up() const noexcept { return base_ * dvec3(0.0, 1.0, 0.0); }
     /// Turn to face `target`.
     void look_at(Camera& camera, const dvec3& target) noexcept;
     /// Apply one frame of controls (real time: the camera flies even when paused).
@@ -63,8 +69,9 @@ public:
 private:
     void apply(Camera& camera) const noexcept;
 
-    f64 yaw_ = 0.0;   ///< About world +y; 0 looks down -z, positive turns left.
-    f64 pitch_ = 0.0; ///< Positive looks up.
+    dquat base_{1.0, 0.0, 0.0, 0.0}; ///< the axes yaw and pitch are measured in: +y is up
+    f64 yaw_ = 0.0;                  ///< About up; 0 looks down -z, positive turns left.
+    f64 pitch_ = 0.0;                ///< Positive looks up.
 };
 
 } // namespace plato::render

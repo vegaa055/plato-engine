@@ -26,6 +26,7 @@
 #include "shadow_cascades.hpp"
 #include "shadow_pass.hpp"
 #include "sky_pass.hpp"
+#include "terrain_pass.hpp"
 
 namespace plato::render {
 namespace {
@@ -58,7 +59,8 @@ struct FrameSlot {
     /// This frame's lights, materials and instances, read by the mesh shaders. Written
     /// only once the GPU is done with the slot's previous frame.
     rhi::Buffer mesh_data;
-    rhi::Buffer debug_data; ///< this frame's debug line vertices
+    rhi::Buffer debug_data;   ///< this frame's debug line vertices
+    rhi::Buffer terrain_data; ///< this frame's terrain: which patches, seen from where
     /// A capture's pixels, copied from the swapchain image by this slot's last frame.
     rhi::Buffer capture;
     bool capture_pending = false;
@@ -92,9 +94,11 @@ struct Renderer::Impl {
     std::optional<SkyPass> sky;
     std::optional<ShadowPass> shadow_pass; ///< the mesh pass needs it (its set 0)
     std::optional<MeshPass> mesh_pass;
+    std::optional<TerrainPass> terrain_pass; ///< needs the shadow pass too
     std::optional<ParticlePass> particle_pass;
     std::optional<DebugPass> debug_pass;
     MeshStore meshes;
+    TerrainStore terrain;
     MaterialStore materials;
     MaterialHandle default_material;
     /// One depth buffer, shared by the frames in flight (they run in order on one
@@ -133,15 +137,18 @@ struct Renderer::Impl {
         deletions.flush();
         uploader.clear();
         meshes.clear();
+        terrain.clear();
         for (FrameSlot& frame : frames) {
             frame.mesh_data = {};
             frame.debug_data = {};
+            frame.terrain_data = {};
             frame.capture = {};
         }
         depth.reset();
         profiler = {};
         debug_pass.reset();
         particle_pass.reset();
+        terrain_pass.reset();
         mesh_pass.reset();
         shadow_pass.reset();
         sky.reset();
@@ -308,6 +315,9 @@ void Renderer::Impl::reload_shaders() {
     if (mesh_pass) {
         std::ranges::copy(mesh_pass->pipelines(), std::back_inserter(pipelines));
     }
+    if (terrain_pass) {
+        pipelines.push_back(&terrain_pass->pipeline());
+    }
     if (particle_pass) {
         pipelines.push_back(&particle_pass->pipeline());
     }
@@ -454,6 +464,19 @@ void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const F
         const rhi::GpuScope scope(device, &profiler, cmd, "Sky");
         sky->record_background(cmd, extent, view);
         sky->record_stars(cmd, extent, view);
+    }
+    stats.terrain_patches = 0;
+    stats.terrain_triangles = 0;
+    if (terrain_pass && !view.terrain.empty()) {
+        const rhi::GpuScope scope(device, &profiler, cmd, "Terrain");
+        if (auto patches = terrain_pass->record(cmd, extent, view, terrain, cascades,
+                                                cascades.count > 0 ? map_size : 0,
+                                                shadow_pass->set(), frame.terrain_data)) {
+            stats.terrain_patches = patches->patches;
+            stats.terrain_triangles = patches->triangles;
+        } else {
+            PLATO_LOG_ERROR("Terrain not drawn: {}", patches.error());
+        }
     }
     if (mesh_pass && drawn.draws > 0) {
         const rhi::GpuScope scope(device, &profiler, cmd, "Meshes");
@@ -706,6 +729,15 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
         PLATO_LOG_WARN("No mesh pipelines ({}); meshes will not be drawn",
                        !shadow_pass ? shadow_pass.error() : mesh_pass.error());
     }
+    if (impl->shadow_pass) {
+        if (auto terrain_pass = TerrainPass::create(impl->device, *impl->shaders, impl->uploader,
+                                                    color_format, depth_format)) {
+            impl->terrain_pass.emplace(std::move(*terrain_pass));
+        } else {
+            PLATO_LOG_WARN("No terrain pipeline ({}); terrain will not be drawn",
+                           terrain_pass.error());
+        }
+    }
     if (auto particle_pass =
             ParticlePass::create(impl->device, *impl->shaders, color_format, depth_format)) {
         impl->particle_pass.emplace(std::move(*particle_pass));
@@ -806,6 +838,16 @@ void Renderer::destroy_mesh(MeshHandle mesh) {
 
 bool Renderer::has_mesh(MeshHandle mesh) const noexcept {
     return impl_->meshes.contains(mesh);
+}
+
+Result<TerrainPatchHandle>
+Renderer::create_terrain_patch(std::span<const geometry::TerrainVertex> vertices) {
+    return impl_->terrain.create(impl_->device, impl_->uploader, vertices);
+}
+
+void Renderer::destroy_terrain_patch(TerrainPatchHandle patch) {
+    // As for meshes: a pending upload into it is recorded before any later frame.
+    impl_->terrain.destroy(patch, impl_->deletions, impl_->timeline->last_submitted() + 1);
 }
 
 Result<MaterialHandle> Renderer::create_material(const MaterialDef& def, std::string_view name) {
@@ -983,6 +1025,8 @@ RendererStats Renderer::stats() const noexcept {
     // Compile errors are counted by the library; pipeline rejections here.
     stats.failed_shader_reloads += impl_->shaders->failed_reloads();
     stats.meshes = impl_->meshes.size();
+    stats.terrain_patches_alive = impl_->terrain.size();
+    stats.terrain_bytes = impl_->terrain.bytes();
     stats.materials = impl_->materials.size();
     stats.material_pipelines = impl_->mesh_pass ? impl_->mesh_pass->pipeline_count() : 0;
     stats.uploaded_bytes = impl_->uploader.total_bytes();

@@ -18,6 +18,7 @@
 #include "orbit_lab.hpp"
 #include "orbits.hpp"
 #include "particles.hpp"
+#include "terrain.hpp"
 #include "voxels.hpp"
 
 namespace sandbox {
@@ -417,6 +418,7 @@ void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
                                 .lighting = request.lighting,
                                 .sky = request.sky,
                                 .sky_orientation = request.sky_orientation,
+                                .terrain = world.resources().get<TerrainRendering>().views,
                                 .particles = world.resources().get<ParticleClouds>().views,
                                 .debug = &world.resources().get<render::DebugDraw>(),
                                 .overlay = request.overlay});
@@ -706,6 +708,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto registered = register_damage_types(types); !registered) {
         return registered;
     }
+    if (auto registered = register_terrain_types(types); !registered) {
+        return registered;
+    }
     return register_voxel_types(types);
 }
 
@@ -714,9 +719,9 @@ Result<> add_components(ecs::ComponentTypes& components) {
          {components.add<ecs::Transform>(), components.add<Velocity>(), components.add<Spin>(),
           components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
           components.add<Traced>(), components.add<Environment>(), add_voxel_components(components),
-          sim::add_components(components), sim::add_scenario_components(components),
-          physics::add_components(components), add_orbit_lab_components(components),
-          add_damage_components(components)}) {
+          add_terrain_components(components), sim::add_components(components),
+          sim::add_scenario_components(components), physics::add_components(components),
+          add_orbit_lab_components(components), add_damage_components(components)}) {
         if (!added) {
             return added;
         }
@@ -761,6 +766,7 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
     world.resources().emplace<DebugView>();
     world.resources().emplace<render::DebugDraw>();
     init_voxels(world);
+    init_terrain(world);
     init_damage(world);
 }
 
@@ -912,6 +918,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
         schedule.add(Phase::Extract, "Collect meshes", collect_meshes);
         add_orbit_drawing(schedule);
         add_particle_systems(schedule);
+        add_terrain_systems(schedule);
         add_voxel_systems(schedule); // after Collect meshes: it adds to the RenderList
         schedule.add(Phase::Render, "Draw", draw);
     }

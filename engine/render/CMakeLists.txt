@@ -1,7 +1,7 @@
 # plato::render: draws frames on top of plato::rhi: frame architecture, shader library
 # (hot reload), meshes with a reverse-Z depth buffer, camera, materials, debug lines,
 # sun shadows (cascaded shadow maps), a baked sky, point-sprite stars and
-# particle clouds from GPU buffers.
+# particle clouds from GPU buffers, and planet terrain in patches.
 
 add_library(plato_render
     src/camera.cpp
@@ -18,6 +18,7 @@ add_library(plato_render
     src/shadow_pass.cpp
     src/sky_pass.cpp
     src/starfield.cpp
+    src/terrain_pass.cpp
 )
 add_library(plato::render ALIAS plato_render)
 
@@ -33,4 +34,10 @@ plato_add_shaders(plato_render_shaders
                  shaders/particles.slang shaders/sky_bake.slang shaders/stars.slang
     INCLUDE_DIRS shaders/lib
 )
-add_dependencies(plato_render plato_render_shaders)
+# The same sums must give the same bits in every patch, or cracks open between them.
+plato_add_shaders(plato_terrain_shaders
+    SOURCES      shaders/terrain.slang
+    INCLUDE_DIRS shaders/lib
+    FLAGS        -fp-mode precise
+)
+add_dependencies(plato_render plato_render_shaders plato_terrain_shaders)

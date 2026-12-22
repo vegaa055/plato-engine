@@ -1,0 +1,39 @@
+{
+  "$type": "plato.Scenario@1",
+  "$id": "scenarios.planet_terrain",
+  "duration": 2592000,
+  "tick": 60,
+  "record": {
+    "every": 3600,
+    "bodies": ["Selene"],
+    "relative_to": "Terra"
+  },
+  "world": {
+    "entities": [
+      { "name": "Environment",
+        "components": { "sandbox.Environment": { "def": "sandbox.environment" } } },
+      { "name": "Terra",
+        "components": {
+          "plato.Transform": {},
+          "plato.ReferenceFrame": { "extent": 1e9 },
+          "plato.GravitySource": { "gm": 3.986004418e14, "radius": 6.371e6 }
+        },
+        "children": [
+          { "name": "Terra's ground",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": { "angular_velocity": [0, 7.292115e-5, 0], "extent": 2.5e7 },
+              "sandbox.Terrain": { "terrain": "terrain.terra" } } },
+          { "name": "Selene",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {},
+              "plato.GravitySource": { "gm": 4.9048695e12, "radius": 1.7374e6 },
+              "plato.Orbit": { "elements": { "semi_major_axis": 3.84399e8, "eccentricity": 0.0549,
+                                             "inclination": 0.0898, "mean_anomaly": 1.2 } },
+              "sandbox.Terrain": { "terrain": "terrain.selene" } } }
+        ]
+      }
+    ]
+  }
+}

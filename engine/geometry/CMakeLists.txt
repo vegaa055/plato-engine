@@ -11,6 +11,7 @@ add_library(plato_geometry
     src/mesh_optimize.cpp
     src/primitives.cpp
     src/shape.cpp
+    src/terrain_patch.cpp
 )
 add_library(plato::geometry ALIAS plato_geometry)
 

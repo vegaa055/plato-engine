@@ -41,6 +41,10 @@
 // Particles (Phase 6.2): a FrameView's ParticleViews name GPU buffers that a solver keeps
 // (plato::particles); they are drawn from there, after the meshes, as added point sprites.
 //
+// Terrain (Phase 6.3): create_terrain_patch() uploads a patch of a planet, and a
+// FrameView's TerrainViews say which are shown and how they join (terrain.hpp). Drawn
+// before the meshes; it receives their shadows and casts none.
+//
 // Space look (Phase 3.5): the FrameView's Lighting and Sky (environment.hpp) set the
 // scene's look. Before the scene, the sun's cascaded shadow map is drawn from the
 // opaque meshes, and the nebula is baked into a cube map when the sky's settings
@@ -67,6 +71,7 @@
 #include <plato/render/mesh.hpp>
 #include <plato/render/overlay.hpp>
 #include <plato/render/particles.hpp>
+#include <plato/render/terrain.hpp>
 #include <plato/rhi/device.hpp>
 #include <plato/rhi/gpu_profiler.hpp>
 
@@ -113,6 +118,8 @@ struct FrameView {
     /// overhead (sim::Frames gives it). The sun's direction in `lighting` is in the
     /// view's axes; its disc is drawn where that puts it in the sky.
     dquat sky_orientation{1.0, 0.0, 0.0, 0.0};
+    /// Planets' terrain, drawn before the meshes.
+    std::span<const TerrainView> terrain{};
     /// Particle clouds, drawn from GPU buffers (particles.hpp) after the meshes.
     std::span<const ParticleView> particles{};
     /// Lines, arrows and trails to draw over the scene. Null: none.
@@ -145,6 +152,8 @@ struct RendererStats {
     u32 pipeline_binds = 0;
     u32 debug_lines = 0;
     u32 particles = 0;
+    u32 terrain_patches = 0;
+    u64 terrain_triangles = 0;
     u32 shadow_draws = 0;    ///< casters drawn into the shadow cascades
     u32 shadow_cascades = 0; ///< cascades drawn (0: no shadows)
     u32 stars = 0;           ///< in the starfield
@@ -152,6 +161,9 @@ struct RendererStats {
     /// Meshes alive, and bytes uploaded to the GPU so far.
     usize meshes = 0;
     u64 uploaded_bytes = 0;
+    /// Terrain patches alive, and the GPU memory set aside for them.
+    usize terrain_patches_alive = 0;
+    u64 terrain_bytes = 0;
     /// Materials alive (the default included), and material pipelines built.
     usize materials = 0;
     usize material_pipelines = 0;
@@ -192,6 +204,13 @@ public:
     /// Free a mesh once the GPU has finished with it. Its handle goes stale at once.
     void destroy_mesh(MeshHandle mesh);
     [[nodiscard]] bool has_mesh(MeshHandle mesh) const noexcept;
+
+    /// Upload a terrain patch: geometry::patch_vertices vertices, copied now, drawn from
+    /// the next frame on.
+    [[nodiscard]] Result<TerrainPatchHandle>
+    create_terrain_patch(std::span<const geometry::TerrainVertex> vertices);
+    /// Its memory is used again once the GPU has finished with it.
+    void destroy_terrain_patch(TerrainPatchHandle patch);
 
     /// A material from a definition (validated; its pipeline is built now if it is the
     /// first to need it). `name` is for logs and debuggers.

@@ -1,0 +1,24 @@
+{
+  "$type": "plato.Terrain@1",
+  "$id": "terrain.selene",
+  "radius": 1737400,
+  "seed": 4,
+  "heightmap": { "file": "selene.r16", "width": 256, "height": 128, "low": -6000, "high": 6000 },
+  "layers": [
+    { "kind": "craters", "feature": 140000, "height": 3600, "octaves": 5, "gain": 0.68, "density": 0.65 },
+    { "kind": "craters", "feature": 4000, "height": 560, "octaves": 9, "gain": 0.5, "density": 0.75 },
+    { "kind": "fbm", "feature": 30000, "height": 350, "octaves": 14, "gain": 0.5 }
+  ],
+  "colors": [
+    { "height": -3400, "color": [0.075, 0.075, 0.08] },
+    { "height": -1700, "color": [0.1, 0.1, 0.105] },
+    { "height": -300, "color": [0.24, 0.235, 0.23] },
+    { "height": 4000, "color": [0.33, 0.325, 0.32] }
+  ],
+  "color_noise": 350,
+  "color_feature": 40000,
+  "steep_color": [0.3, 0.295, 0.29],
+  "steep_from": 0.4,
+  "steep_to": 0.9,
+  "finest": 0.5
+}

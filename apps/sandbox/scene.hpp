@@ -43,7 +43,8 @@
 //   Sim      [Store previous transforms, Ship tuning] [Ship commands]
 //            [Exhaust, Ship thrust] [Integrate velocity] [Spin, Expire]
 //   PostSim  Update world transforms, Record traces
-//   Extract  Environment, Collect meshes, Voxel bodies (voxels.hpp), Debug shapes
+//   Extract  Environment, Collect meshes, Terrain (terrain.hpp), Voxel bodies (voxels.hpp),
+//            Debug shapes
 //   Render   Draw
 //
 // Systems talk only through components, world resources and events: ShipControls and
@@ -105,7 +106,8 @@ struct ShipDef {
 
 /// Registers the sandbox's definitions and saved components: sandbox.ShipDef,
 /// sandbox.Velocity, sandbox.Spin, sandbox.Model, sandbox.ShipTuning, sandbox.Lifetime,
-/// sandbox.Traced, sandbox.Voxels (with plato.VoxelBody), sandbox.OrbitLab and
+/// sandbox.Traced, sandbox.Voxels (with plato.VoxelBody), sandbox.Terrain (with
+/// plato.Terrain), sandbox.OrbitLab and
 /// sandbox.OrbitLane, and plato.ReferenceFrame and plato.IntegratorDef. Register plato.Shape and
 /// plato.Material too, for the render library.
 Result<> register_types(reflect::TypeRegistry& types);
@@ -290,18 +292,20 @@ struct DebugView {
     bool grid = true;
     bool vectors = true; ///< the ship's velocity and acceleration
     bool trails = true;
-    bool orbits = true;    ///< orbits on rails, coasting paths, spheres, Lagrange points
-    bool bounds = false;   ///< a bounding sphere around every model
-    bool axes = false;     ///< every model's local axes
-    bool chunks = false;   ///< the bounds of every voxel chunk with a mesh
-    bool shadows = true;   ///< the sun's shadows (off: as if the environment had none)
-    bool cascades = false; ///< tint each shadow cascade's region
+    bool orbits = true;          ///< orbits on rails, coasting paths, spheres, Lagrange points
+    bool bounds = false;         ///< a bounding sphere around every model
+    bool axes = false;           ///< every model's local axes
+    bool chunks = false;         ///< the bounds of every voxel chunk with a mesh
+    bool shadows = true;         ///< the sun's shadows (off: as if the environment had none)
+    bool cascades = false;       ///< tint each shadow cascade's region
+    bool terrain_levels = false; ///< tint each level of a planet's terrain
 };
 
 /// Filled by the app each frame before the Render phase.
 struct DrawRequest {
     render::Renderer* renderer = nullptr;
-    render::Camera camera;
+    render::Camera camera;     ///< from before Extract on
+    f32 aspect = 16.0F / 9.0F; ///< the picture's width over its height
     render::Overlay* overlay = nullptr;
     render::Lighting lighting;
     render::Sky sky;                           ///< from the Environment; the app may then tint it

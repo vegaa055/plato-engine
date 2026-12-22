@@ -1,0 +1,33 @@
+{
+  "$type": "plato.Terrain@1",
+  "$id": "terrain.terra",
+  "radius": 6371000,
+  "seed": 11,
+  "layers": [
+    { "kind": "fbm", "feature": 5e6, "height": 3600, "octaves": 10, "gain": 0.5 },
+    { "kind": "ridged", "feature": 3e5, "height": 3200, "octaves": 4, "gain": 0.5, "fade_from": 0, "fade_to": 1300 },
+    { "kind": "ridged", "feature": 20000, "height": 3000, "octaves": 10, "gain": 0.48, "fade_from": 900, "fade_to": 3000 },
+    { "kind": "fbm", "feature": 2500, "height": 90, "octaves": 12, "gain": 0.5, "fade_from": -20, "fade_to": 120 }
+  ],
+  "sea": true,
+  "sea_level": 0,
+  "shallow_color": [0.02, 0.13, 0.17],
+  "deep_color": [0.004, 0.018, 0.055],
+  "deep_at": 900,
+  "colors": [
+    { "height": 0, "color": [0.42, 0.36, 0.23] },
+    { "height": 35, "color": [0.13, 0.17, 0.05] },
+    { "height": 900, "color": [0.07, 0.12, 0.035] },
+    { "height": 1900, "color": [0.17, 0.15, 0.08] },
+    { "height": 3000, "color": [0.22, 0.19, 0.16] },
+    { "height": 3700, "color": [0.26, 0.24, 0.22] },
+    { "height": 4000, "color": [0.8, 0.83, 0.88] }
+  ],
+  "color_noise": 500,
+  "color_feature": 60000,
+  "polar_height": 6500,
+  "steep_color": [0.17, 0.15, 0.13],
+  "steep_from": 0.4,
+  "steep_to": 0.75,
+  "finest": 0.5
+}

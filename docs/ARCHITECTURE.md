@@ -61,10 +61,12 @@ plato-engine/
 │  │              thrusters, fuel, reaction wheels, flight assist; voxel bodies
 │  │              (chunks as boxes, rebuilt on edit), impact events
 │  ├─ voxel/      chunk storage, meshing, generation, chunks as boxes for colliders
+│  ├─ terrain/    planets' ground: heights from definitions, patches of a cube-sphere
+│  │              made on worker threads, choosing which to draw (ADR 0035)
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
 │  ├─ render/     render graph, passes, materials, camera, debug draw
-│  ├─ particles/  particle clouds moved by Vulkan compute (ADR 0034)
 │  │  └─ shaders/ Slang sources (lib/ for shared modules), compiled at build time
+│  ├─ particles/  particle clouds moved by Vulkan compute (ADR 0034)
 │  └─ ui/         Dear ImGui integration, inspectors
 ├─ apps/
 │  ├─ cook/       plato-cook: cooks every asset that needs it (run by the build)
@@ -72,7 +74,7 @@ plato-engine/
 │  ├─ simrun/     headless CLI: runs a ScenarioDef, writes CSV
 │  └─ editor/     (later) the full editor
 ├─ assets/        source assets (JSON defs, glTF, textures)
-├─ tools/         scripts that make source assets (tools/models/make_station.py)
+├─ tools/         scripts that make source assets (a station's model, a moon's heights)
 ├─ tests/
 └─ docs/
 ```
@@ -89,6 +91,7 @@ ui ──► render ──► rhi ──► platform ──► core
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
 physics ──► voxel   (voxel bodies' colliders; ADR 0029)
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
+terrain ──► geometry, reflect, core   (apps upload the patches and draw them with render; ADR 0035)
 cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
 sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023. Time warp: ADR 0024. Scenarios: ADR 0025)
 particles ──► render (a particle's layout), rhi, sim, core   (ADR 0034)
@@ -349,7 +352,7 @@ list is cleared. Trails are the one thing kept, by whoever moves (`render::Trail
 | Octree (Barnes–Hut; ADR 0033) | O(N log N) gravity | 6 |
 | GPU particle buffers (ADR 0034) | 10⁵–10⁶ particles, stepped and drawn without leaving the GPU | 6 |
 | Spatial hash grid | Particle neighbor search (SPH, collisions) | 6–8 |
-| Quadtree on a cube-sphere | Planet terrain LOD | 6 |
+| Quadtree on a cube-sphere (`terrain::PatchTree`, ADR 0035) | Planet terrain LOD | 6 |
 | Sparse voxel octree | Voxel LOD, ray marching | 7+ |
 
 ---

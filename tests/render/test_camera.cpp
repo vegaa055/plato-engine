@@ -116,3 +116,35 @@ TEST_CASE("the camera's projection is reverse-Z with its field of view") {
     CHECK(corner.x / corner.w == doctest::Approx(1.0F));
     CHECK(corner.y / corner.w == doctest::Approx(-1.0F));
 }
+
+TEST_CASE("up can change: the view keeps its direction, or is carried round with it") {
+    Camera camera;
+    FreeFlyController controller;
+    controller.look_at(camera, dvec3(3.0, 1.0, -8.0));
+    const dvec3 forward = camera.forward();
+    const dvec3 up = glm::normalize(dvec3(0.6, 0.7, 0.2));
+
+    controller.set_up(camera, up * 5.0, false);
+    CHECK(glm::length(controller.up() - up) < 1e-12);
+    CHECK(glm::length(camera.forward() - forward) < 1e-9);
+    // Level: what is to the right is at the same height.
+    CHECK(glm::dot(camera.orientation * dvec3(1.0, 0.0, 0.0), up) == doctest::Approx(0.0));
+
+    // Carried: as far above the horizon as before, however far round up goes.
+    const f64 above = glm::dot(camera.forward(), up);
+    dvec3 turned = up;
+    for (u32 step = 0; step < 100; ++step) {
+        turned = glm::angleAxis(0.05, glm::normalize(dvec3(0.1, -0.3, 1.0))) * turned;
+        controller.set_up(camera, turned, true);
+    }
+    CHECK(glm::dot(camera.forward(), turned) == doctest::Approx(above));
+    CHECK(glm::length(controller.up() - turned) < 1e-9);
+
+    // Upside down, nowhere, and home again.
+    controller.set_up(camera, -turned, false);
+    CHECK(glm::length(controller.up() + turned) < 1e-9);
+    controller.set_up(camera, dvec3(0.0), false);
+    CHECK(glm::length(controller.up() + turned) < 1e-9);
+    controller.set_up(camera, dvec3(0.0, 1.0, 0.0), false);
+    CHECK(controller.up() == dvec3(0.0, 1.0, 0.0));
+}

@@ -144,7 +144,7 @@ flies from the station to the orbiting moonlet (ADR 0032).
 |---|---|---|
 | 6.1 ✅ | Barnes–Hut | Octree gravity, O(N log N), with θ tunable in the scenario; accuracy compared against direct sum; quadrupole cells, star clusters made on loading (ADR 0033) |
 | 6.2 ✅ | GPU N-body | Vulkan compute for 10⁵–10⁶ particles (rings, debris disks, galaxy collisions), rendered straight from GPU buffers; particles that pull and tracers that do not, on steps of their own (ADR 0034) |
-| 6.3 | Planet LOD | Cube-sphere quadtree terrain, noise or heightmap elevation, cracks fixed between LOD levels |
+| 6.3 ✅ | Planet LOD | Cube-sphere quadtree terrain, noise or heightmap elevation, cracks fixed between LOD levels; from orbit to standing on it, on whole-number vertices, blending from level to level (ADR 0035) |
 | 6.4 | Extreme depth range | Logarithmic depth or multi-frustum rendering, precision test scene (1 mm to 1 AU) |
 | 6.5 | Real data | JPL ephemerides through CSPICE, TDB/UTC time scales, star catalog (HYG / Gaia subset) for the real night sky |
 

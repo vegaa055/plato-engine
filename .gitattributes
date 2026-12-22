@@ -8,3 +8,4 @@
 *.ktx2 binary
 *.glb  binary
 *.spv  binary
+*.r16  binary
