@@ -1,12 +1,14 @@
 // Rigid body definitions: their checks and registration. The systems are in
 // physics_world.cpp, the only place Jolt is seen.
 #include <plato/ecs/events.hpp>
+#include <plato/ecs/key.hpp>
 #include <plato/ecs/world.hpp>
 #include <plato/physics/bodies.hpp>
 #include <plato/physics/craft.hpp>
 
 #include <cmath>
 
+#include "joints_detail.hpp"
 #include "rail_switch.hpp"
 
 namespace plato::physics {
@@ -115,7 +117,8 @@ Result<> register_types(reflect::TypeRegistry& types) {
           types.add<ThrusterDef>("plato.ThrusterDef"),
           types.add<FlightAssistDef>("plato.FlightAssistDef"),
           types.add<CraftDef>("plato.CraftDef"), types.add<Craft>("plato.Craft"),
-          types.add<CraftControls>("plato.CraftControls")}) {
+          types.add<CraftControls>("plato.CraftControls"), types.add<Joint>("plato.Joint"),
+          types.add<DockingPort>("plato.DockingPort")}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }
@@ -125,7 +128,8 @@ Result<> register_types(reflect::TypeRegistry& types) {
 
 Result<> add_components(ecs::ComponentTypes& components) {
     for (auto added :
-         {components.add<RigidBody>(), components.add<Craft>(), components.add<CraftControls>()}) {
+         {components.add<RigidBody>(), components.add<Craft>(), components.add<CraftControls>(),
+          components.add<Joint>(), components.add<DockingPort>(), components.add<ecs::Key>()}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }
@@ -136,6 +140,8 @@ Result<> add_components(ecs::ComponentTypes& components) {
 void init_physics(ecs::World& world, const PhysicsDesc& desc) {
     world.resources().emplace<PhysicsWorld>(desc);
     ecs::add_events<Impact>(world, ecs::EventCadence::Tick);
+    ecs::add_events<JointBroken>(world, ecs::EventCadence::Tick);
+    ecs::add_events<Docking>(world, ecs::EventCadence::Tick);
     world.resources().emplace<RailStats>();
 }
 
@@ -149,8 +155,13 @@ void add_physics_systems(ecs::Schedule& schedule) {
                          for (const Impact& impact : physics->impacts()) {
                              ecs::send_event(world, impact);
                          }
+                         for (const JointBroken& broke : physics->broken_joints()) {
+                             ecs::send_event(world, broke);
+                         }
                      }
                  });
+    // Alone: it makes and removes joint entities.
+    schedule.add(ecs::Phase::PostSim, "Docking", detail::dock);
     // Alone too: it adds and removes bodies' rails state, and reads physics.
     schedule.add(ecs::Phase::PostSim, "Rail switch", detail::switch_rails);
 }

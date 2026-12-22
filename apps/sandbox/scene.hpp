@@ -325,6 +325,7 @@ constexpr ActionId craft_pitch_action = "craft.pitch"_action;
 constexpr ActionId craft_yaw_action = "craft.yaw"_action;
 constexpr ActionId craft_roll_action = "craft.roll"_action;
 constexpr ActionId craft_assist_action = "craft.hold_velocity"_action;
+constexpr ActionId craft_undock_action = "craft.undock"_action;
 
 /// Generates and uploads a mesh for every plato.Shape asset, loads (and if need be
 /// cooks) one for every plato.ImportedMesh, and creates a material for every

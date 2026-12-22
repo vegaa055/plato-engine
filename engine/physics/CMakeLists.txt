@@ -8,6 +8,7 @@ add_library(plato_physics
     src/bodies.cpp
     src/craft.cpp
     src/jolt_jobs.cpp
+    src/joints.cpp
     src/physics_world.cpp
     src/rail_switch.cpp
 )

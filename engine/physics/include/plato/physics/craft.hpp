@@ -123,9 +123,11 @@ struct CraftControls {
 
 /// What a craft did in its latest step.
 struct CraftStatus {
-    f64 mass = 0.0;             ///< kg
-    f64 fuel = 0.0;             ///< kg
-    f64 delta_v = 0.0;          ///< m/s left: Tsiolkovsky, at its thrusters' mean exhaust velocity
+    f64 mass = 0.0;    ///< kg
+    f64 fuel = 0.0;    ///< kg
+    f64 carried = 0.0; ///< kg of bodies fixed to it (joints.hpp), which it moves too
+    /// m/s left: Tsiolkovsky, at its thrusters' mean exhaust velocity, with what it carries
+    f64 delta_v = 0.0;
     dvec3 force{0.0};           ///< N, from the thrusters, in the craft's axes
     dvec3 torque{0.0};          ///< N m, from thrusters and wheels, about the centre of mass
     dvec3 wanted_force{0.0};    ///< N: what the controls or assist asked for

@@ -4,9 +4,11 @@
 #include <plato/assets/asset_registry.hpp>
 #include <plato/core/log.hpp>
 #include <plato/ecs/hierarchy.hpp>
+#include <plato/ecs/key.hpp>
 #include <plato/ecs/transform.hpp>
 #include <plato/ecs/world_file.hpp>
 #include <plato/physics/bodies.hpp>
+#include <plato/physics/joints.hpp>
 #include <plato/sim/frames.hpp>
 #include <plato/sim/nbody.hpp>
 #include <plato/sim/rails.hpp>
@@ -23,6 +25,7 @@
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
@@ -31,6 +34,10 @@
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -325,6 +332,31 @@ std::vector<ivec3> sorted_chunks(const voxel::VoxelVolume& volume) {
 
 // --- Impacts (ADR 0029) ------------------------------------------------------------------
 
+/// The pairs of joined bodies that do not collide (ADR 0031). Each body's collision group
+/// is its entity; Jolt asks this from its worker threads, and it is changed only between
+/// steps.
+class JoinedPairs final : public JPH::GroupFilter {
+public:
+    bool CanCollide(const JPH::CollisionGroup& one, const JPH::CollisionGroup& two) const override {
+        return !pairs_.contains(ordered(one.GetGroupID(), two.GetGroupID()));
+    }
+    void add(u32 a, u32 b) { ++pairs_[ordered(a, b)]; }
+    void remove(u32 a, u32 b) {
+        const auto found = pairs_.find(ordered(a, b));
+        if (found != pairs_.end() && --found->second == 0) {
+            pairs_.erase(found);
+        }
+    }
+
+private:
+    static std::pair<u32, u32> ordered(u32 a, u32 b) { return {std::min(a, b), std::max(a, b)}; }
+    std::map<std::pair<u32, u32>, u32> pairs_; ///< how many joints keep each pair apart
+};
+
+u32 group_of(ecs::Entity entity) {
+    return entt::to_integral(entity);
+}
+
 u64 entity_data(ecs::Entity entity) {
     return static_cast<u64>(entt::to_integral(entity));
 }
@@ -533,12 +565,17 @@ struct CraftLink {
     detail::PidState rotation;
     detail::PidState translation;
     CraftStatus status;
+    // What is fixed to it (ADR 0031), as it was at the start of the tick.
+    f64 carried_mass = 0.0;
+    dmat3 carried_inertia{0.0}; ///< kg m^2, about the craft's centre of mass, in its axes
 
     /// Its mass, fuel and delta-v as they are now.
     void refresh_status() {
         status.mass = dry_mass + fuel;
         status.fuel = fuel;
-        status.delta_v = model.exhaust_velocity() * std::log(status.mass / dry_mass);
+        status.carried = carried_mass;
+        status.delta_v = model.exhaust_velocity() *
+                         std::log((status.mass + carried_mass) / (dry_mass + carried_mass));
         status.wheel_momentum = wheel_momentum;
         status.throttles.resize(model.thrusters().size(), 0.0);
         status.thrusts.resize(status.throttles.size());
@@ -584,6 +621,18 @@ struct Link {
     std::optional<VoxelLink> voxels; ///< if it is a voxel body
 };
 
+/// A joint as physics keeps it (ADR 0031).
+struct JointLink {
+    ecs::Entity space = ecs::null_entity;
+    ecs::Entity a = ecs::null_entity;
+    ecs::Entity b = ecs::null_entity; ///< null: the frame
+    JPH::BodyID body_a;
+    JPH::BodyID body_b; ///< invalid: the frame
+    JPH::Ref<JPH::TwoBodyConstraint> constraint;
+    Joint made_from;    ///< the plato.Joint it was made from: made again if that changes
+    bool apart = false; ///< its bodies are kept from colliding
+};
+
 } // namespace
 
 struct PhysicsWorld::Impl {
@@ -598,8 +647,13 @@ struct PhysicsWorld::Impl {
     ImpactListener impact_listener; // before the spaces, which call it
     std::vector<Impact> impacts;    ///< the latest tick's
 
-    std::map<ecs::Entity, Space> spaces; ///< by frame; null: the world's
-    std::map<ecs::Entity, Link> links;   ///< by entity: ordered, so the same every run
+    std::map<ecs::Entity, Space> spaces;     ///< by frame; null: the world's
+    std::map<ecs::Entity, Link> links;       ///< by entity: ordered, so the same every run
+    std::map<ecs::Entity, JointLink> joints; ///< by joint entity
+    std::map<ecs::Entity, std::string> joint_refusals;
+    std::set<ecs::Entity> joints_waiting;
+    std::vector<JointBroken> broken; ///< the latest tick's
+    JPH::Ref<JoinedPairs> joined_pairs = new JoinedPairs;
     std::map<ecs::Entity, std::string> refusals;
     std::set<ecs::Entity> waiting; ///< refused for something expected (quietly)
     std::map<std::string, assets::AssetHandle<ColliderDef>> colliders;
@@ -615,6 +669,10 @@ struct PhysicsWorld::Impl {
         : desc(d) {}
 
     ~Impl() {
+        for (auto& [entity, joint] : joints) {
+            remove_joint(joint);
+        }
+        joints.clear();
         for (auto& [entity, link] : links) {
             remove_body(link);
         }
@@ -645,9 +703,32 @@ struct PhysicsWorld::Impl {
         return space;
     }
 
+    void remove_joint(JointLink& joint) {
+        if (joint.constraint == nullptr) {
+            return;
+        }
+        if (const auto found = spaces.find(joint.space); found != spaces.end()) {
+            found->second.system->RemoveConstraint(joint.constraint);
+        }
+        if (joint.apart) {
+            joined_pairs->remove(group_of(joint.a), group_of(joint.b));
+        }
+        joint.constraint = nullptr;
+    }
+
     void remove_body(Link& link) {
         if (link.body.IsInvalid()) {
             return;
+        }
+        // Its joints first: Jolt's hold the body. They are made again with it.
+        for (auto it = joints.begin(); it != joints.end();) {
+            if (it->second.space == link.space &&
+                (it->second.body_a == link.body || it->second.body_b == link.body)) {
+                remove_joint(it->second);
+                it = joints.erase(it);
+            } else {
+                ++it;
+            }
         }
         const auto found = spaces.find(link.space);
         if (found != spaces.end()) {
@@ -1070,6 +1151,7 @@ struct PhysicsWorld::Impl {
             motion,
             motion == JPH::EMotionType::Static ? object_layers::still : object_layers::moving);
         settings.mUserData = entity_data(entity); // for the impacts
+        settings.mCollisionGroup = JPH::CollisionGroup(joined_pairs, group_of(entity), 0);
         const auto f = [](f64 value) { return static_cast<float>(value); };
         settings.mFriction = f(def.friction);
         settings.mRestitution = f(def.restitution);
@@ -1223,8 +1305,10 @@ struct PhysicsWorld::Impl {
             const dquat to_craft = glm::conjugate(rotation);
             const dvec3 v = to_craft * from_jolt(bodies.GetLinearVelocity(link.body));
             const dvec3 w = to_craft * from_jolt(bodies.GetAngularVelocity(link.body));
-            const f64 mass = c.dry_mass + c.fuel;
-            const dmat3 inertia = c.base_inertia * (mass / c.base_mass);
+            const f64 own = c.dry_mass + c.fuel;
+            // The assist moves what is fixed to the craft too (ADR 0031).
+            const f64 mass = own + c.carried_mass;
+            const dmat3 inertia = c.base_inertia * (own / c.base_mass) + c.carried_inertia;
 
             dvec3 torque(0.0);
             if (c.assist && controls.assist_rotation) {
@@ -1255,7 +1339,7 @@ struct PhysicsWorld::Impl {
             } else {
                 thrust.throttles.assign(c.model.thrusters().size(), 0.0);
             }
-            set_mass(system, link, mass - 0.5 * thrust.flow * h);
+            set_mass(system, link, own - 0.5 * thrust.flow * h);
             // The wheels' momentum turns with the craft, and what they hold after the step
             // is turned by the craft's rotation over it: Jolt turns a body exactly by its
             // spin at the end of a step. The craft takes, as torque, the change in the
@@ -1312,6 +1396,404 @@ struct PhysicsWorld::Impl {
     }
 
     /// Brings Jolt up to date with the entities.
+    /// A body's mass properties now, in its frame.
+    [[nodiscard]] std::optional<MassProperties> properties(const Link& link) const {
+        const JPH::PhysicsSystem& system = *spaces.at(link.space).system;
+        const JPH::BodyLockRead lock(system.GetBodyLockInterface(), link.body);
+        if (!lock.Succeeded()) {
+            return std::nullopt;
+        }
+        const JPH::Body& body = lock.GetBody();
+        MassProperties result;
+        result.center_of_mass = from_jolt(body.GetCenterOfMassPosition());
+        if (body.IsDynamic()) {
+            const f64 inverse_mass = static_cast<f64>(body.GetMotionProperties()->GetInverseMass());
+            result.mass = inverse_mass > 0.0 ? 1.0 / inverse_mass : 0.0;
+            result.inertia = glm::inverse(from_jolt(body.GetInverseInertia()));
+        }
+        return result;
+    }
+
+    // --- Joints (ADR 0031) ---------------------------------------------------------------
+
+    /// Stops simulating a joint, for `reason`; `quiet` for a wait (a body not made yet).
+    void refuse_joint(const ecs::Registry& registry, ecs::Entity entity, std::string reason,
+                      bool quiet = false) {
+        auto& kept = joint_refusals[entity];
+        if (kept != reason) {
+            if (quiet) {
+                PLATO_LOG_DEBUG("Joints: {} is not simulated yet: {}", describe(registry, entity),
+                                reason);
+            } else {
+                PLATO_LOG_WARN("Joints: {} is not simulated: {}", describe(registry, entity),
+                               reason);
+            }
+            kept = std::move(reason);
+        }
+        if (quiet) {
+            joints_waiting.insert(entity);
+        } else {
+            joints_waiting.erase(entity);
+        }
+        if (const auto found = joints.find(entity); found != joints.end()) {
+            remove_joint(found->second);
+            joints.erase(found);
+        }
+    }
+
+    /// Makes a joint between `a` and `b` (null: the frame), as `joint` says; an empty
+    /// string, or why not. Records its pose in `joint` the first time.
+    std::string make_joint(ecs::Entity entity, Joint& joint, ecs::Entity a, ecs::Entity b) {
+        const Link& one = links.at(a);
+        const Link* two = b != ecs::null_entity ? &links.at(b) : nullptr;
+        const dvec3 pa = one.position;
+        const dquat ra = one.rotation;
+        const dvec3 pb = two != nullptr ? two->position : dvec3(0.0);
+        const dquat rb = two != nullptr ? two->rotation : dquat(1.0, 0.0, 0.0, 0.0);
+        if (!joint.placed) {
+            joint.b_position = glm::conjugate(ra) * (pb - pa);
+            joint.b_rotation = glm::normalize(glm::conjugate(ra) * rb);
+            joint.placed = true;
+        }
+        // Where b should be on a, and how a point or direction there is placed on b as it
+        // is now: Jolt reads b's half of the settings in b's axes as they are now.
+        const dvec3 held_at = pa + ra * joint.b_position;
+        const dquat held_turn = glm::normalize(ra * joint.b_rotation);
+        const dquat onto_b = rb * glm::conjugate(held_turn);
+        const auto point_on_b = [&](const dvec3& x) { return pb + onto_b * (x - held_at); };
+        const auto f = [](f64 value) { return static_cast<float>(value); };
+
+        JPH::Ref<JPH::TwoBodyConstraintSettings> settings;
+        if (joint.kind == "fixed") {
+            auto* fixed = new JPH::FixedConstraintSettings;
+            fixed->mSpace = JPH::EConstraintSpace::WorldSpace;
+            fixed->mPoint1 = to_jolt_position(held_at);
+            fixed->mAxisX1 = to_jolt(held_turn * dvec3(1, 0, 0));
+            fixed->mAxisY1 = to_jolt(held_turn * dvec3(0, 1, 0));
+            fixed->mPoint2 = to_jolt_position(pb);
+            fixed->mAxisX2 = to_jolt(rb * dvec3(1, 0, 0));
+            fixed->mAxisY2 = to_jolt(rb * dvec3(0, 1, 0));
+            settings = fixed;
+        } else if (joint.kind == "hinge") {
+            const dvec3 axis = ra * glm::normalize(joint.axis);
+            const dvec3 other = std::abs(axis.x) < 0.9 ? dvec3(1, 0, 0) : dvec3(0, 1, 0);
+            const dvec3 normal = glm::normalize(glm::cross(axis, other));
+            const dvec3 point = pa + ra * joint.anchor_a;
+            auto* hinge = new JPH::HingeConstraintSettings;
+            hinge->mSpace = JPH::EConstraintSpace::WorldSpace;
+            hinge->mPoint1 = to_jolt_position(point);
+            hinge->mHingeAxis1 = to_jolt(axis);
+            hinge->mNormalAxis1 = to_jolt(normal);
+            hinge->mPoint2 = to_jolt_position(point_on_b(point));
+            hinge->mHingeAxis2 = to_jolt(onto_b * axis);
+            hinge->mNormalAxis2 = to_jolt(onto_b * normal);
+            hinge->mLimitsMin = f(joint.min_angle);
+            hinge->mLimitsMax = f(joint.max_angle);
+            hinge->mLimitsSpringSettings.mFrequency = f(joint.stiffness);
+            hinge->mLimitsSpringSettings.mDamping = f(joint.damping);
+            settings = hinge;
+        } else if (joint.kind == "point") {
+            const dvec3 point = pa + ra * joint.anchor_a;
+            auto* ball = new JPH::PointConstraintSettings;
+            ball->mSpace = JPH::EConstraintSpace::WorldSpace;
+            ball->mPoint1 = to_jolt_position(point);
+            ball->mPoint2 = to_jolt_position(point_on_b(point));
+            settings = ball;
+        } else { // distance
+            const dvec3 end_a = pa + ra * joint.anchor_a;
+            const dvec3 end_b = pb + rb * joint.anchor_b;
+            if (joint.max_length <= 0.0) {
+                joint.max_length = std::max(glm::length(end_b - end_a), joint.min_length);
+            }
+            auto* tether = new JPH::DistanceConstraintSettings;
+            tether->mSpace = JPH::EConstraintSpace::WorldSpace;
+            tether->mPoint1 = to_jolt_position(end_a);
+            tether->mPoint2 = to_jolt_position(end_b);
+            tether->mMinDistance = f(joint.min_length);
+            tether->mMaxDistance = f(joint.max_length);
+            tether->mLimitsSpringSettings.mFrequency = f(joint.stiffness);
+            tether->mLimitsSpringSettings.mDamping = f(joint.damping);
+            settings = tether;
+        }
+
+        Space& space = spaces.at(one.space);
+        JPH::BodyInterface& bodies = space.system->GetBodyInterface();
+        JPH::TwoBodyConstraint* made = bodies.CreateConstraint(
+            settings.GetPtr(), one.body, two != nullptr ? two->body : JPH::BodyID());
+        if (made == nullptr) {
+            return "Jolt could not make it";
+        }
+        JointLink link{.space = one.space,
+                       .a = a,
+                       .b = b,
+                       .body_a = one.body,
+                       .body_b = two != nullptr ? two->body : JPH::BodyID(),
+                       .constraint = made,
+                       .made_from = joint,
+                       .apart = !joint.collide && two != nullptr};
+        space.system->AddConstraint(made);
+        bodies.ActivateConstraint(made);
+        if (link.apart) {
+            joined_pairs->add(group_of(a), group_of(b));
+        }
+        joints[entity] = std::move(link);
+        joint_refusals.erase(entity);
+        joints_waiting.erase(entity);
+        return {};
+    }
+
+    /// Makes, keeps or removes each plato.Joint's joint, after the bodies are up to date.
+    void sync_joints(ecs::Registry& registry) {
+        for (auto it = joints.begin(); it != joints.end();) {
+            if (!registry.valid(it->first) || !registry.all_of<Joint>(it->first)) {
+                remove_joint(it->second);
+                it = joints.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        std::erase_if(joint_refusals, [&](const auto& each) {
+            return !registry.valid(each.first) || !registry.all_of<Joint>(each.first);
+        });
+        std::erase_if(joints_waiting,
+                      [&](ecs::Entity each) { return !joint_refusals.contains(each); });
+
+        std::map<std::string, ecs::KeyLookup, std::less<>> keys;
+        for (auto [entity, key] : registry.view<ecs::Key>().each()) {
+            ecs::KeyLookup& found = keys[key.value];
+            if (found.entity == ecs::null_entity) {
+                found.entity = entity;
+            } else {
+                found.duplicate = true;
+                found.entity = std::min(found.entity, entity);
+            }
+        }
+        std::vector<ecs::Entity> entities;
+        for (const ecs::Entity entity : registry.view<Joint>()) {
+            entities.push_back(entity);
+        }
+        std::sort(entities.begin(), entities.end()); // made in the same order, every run
+        for (const ecs::Entity entity : entities) {
+            Joint& joint = registry.get<Joint>(entity);
+            if (auto valid = joint.validate(); !valid) {
+                refuse_joint(registry, entity, valid.error().message);
+                continue;
+            }
+            if (joint.broken) {
+                refuse_joint(registry, entity, "it is broken", true);
+                joints_waiting.erase(entity); // it will not pass
+                continue;
+            }
+            bool quiet = false;
+            const auto body = [&](const std::string& key, ecs::Entity& out) -> std::string {
+                const auto found = keys.find(key);
+                if (found == keys.end()) {
+                    quiet = true;
+                    return std::format("no entity has the key '{}'", key);
+                }
+                if (found->second.duplicate) {
+                    return std::format("more than one entity has the key '{}'", key);
+                }
+                if (!links.contains(found->second.entity)) {
+                    quiet = true;
+                    return std::format("'{}' is not a simulated rigid body (yet)", key);
+                }
+                out = found->second.entity;
+                return {};
+            };
+            ecs::Entity a = ecs::null_entity;
+            ecs::Entity b = ecs::null_entity;
+            std::string reason = body(joint.a, a);
+            if (reason.empty() && !joint.b.empty()) {
+                reason = body(joint.b, b);
+            }
+            if (reason.empty() && b != ecs::null_entity) {
+                if (links.at(a).space != links.at(b).space) {
+                    reason = "its bodies are in different frames: a joint holds two bodies in "
+                             "one space";
+                } else if (!links.at(a).dynamic && !links.at(b).dynamic) {
+                    reason = "neither body is dynamic";
+                }
+            } else if (reason.empty() && !links.at(a).dynamic) {
+                reason = "it holds a body that is not dynamic to its frame";
+            }
+            if (!reason.empty()) {
+                refuse_joint(registry, entity, std::move(reason), quiet);
+                continue;
+            }
+            if (const auto found = joints.find(entity); found != joints.end()) {
+                const JointLink& kept = found->second;
+                if (kept.a == a && kept.b == b && kept.body_a == links.at(a).body &&
+                    (b == ecs::null_entity || kept.body_b == links.at(b).body) &&
+                    kept.made_from == joint) {
+                    continue;
+                }
+                remove_joint(found->second); // made again, as it is now
+                joints.erase(found);
+            }
+            if (std::string failed = make_joint(entity, joint, a, b); !failed.empty()) {
+                refuse_joint(registry, entity, std::move(failed));
+            }
+        }
+    }
+
+    /// The force and torque each joint in `frame`'s space carried over the step just
+    /// taken (`h`): those over what they take break.
+    void break_joints(ecs::Entity frame, f64 h) {
+        for (auto it = joints.begin(); it != joints.end();) {
+            JointLink& joint = it->second;
+            const Joint& def = joint.made_from;
+            if (joint.space != frame || (def.break_force <= 0.0 && def.break_torque <= 0.0)) {
+                ++it;
+                continue;
+            }
+            f64 impulse = 0.0;
+            f64 angular = 0.0;
+            JPH::Vec3 linear = JPH::Vec3::sZero();  ///< what it gave b (and took from a)
+            JPH::Vec3 turning = JPH::Vec3::sZero(); ///< likewise, as angular impulse
+            JPH::TwoBodyConstraint* constraint = joint.constraint.GetPtr();
+            if (def.kind == "fixed") {
+                const auto* fixed = static_cast<JPH::FixedConstraint*>(constraint);
+                linear = fixed->GetTotalLambdaPosition();
+                turning = fixed->GetTotalLambdaRotation();
+                impulse = static_cast<f64>(linear.Length());
+                angular = static_cast<f64>(turning.Length());
+            } else if (def.kind == "hinge") {
+                const auto* hinge = static_cast<JPH::HingeConstraint*>(constraint);
+                linear = hinge->GetTotalLambdaPosition();
+                impulse = static_cast<f64>(linear.Length());
+                const auto turn = hinge->GetTotalLambdaRotation();
+                const auto stop = static_cast<f64>(hinge->GetTotalLambdaRotationLimits());
+                angular =
+                    std::sqrt(static_cast<f64>(turn[0]) * static_cast<f64>(turn[0]) +
+                              static_cast<f64>(turn[1]) * static_cast<f64>(turn[1]) + stop * stop);
+            } else if (def.kind == "point") {
+                const auto* ball = static_cast<JPH::PointConstraint*>(constraint);
+                linear = ball->GetTotalLambdaPosition();
+                impulse = static_cast<f64>(linear.Length());
+            } else {
+                const auto* tether = static_cast<JPH::DistanceConstraint*>(constraint);
+                const f64 lambda = static_cast<f64>(tether->GetTotalLambdaPosition());
+                impulse = std::abs(lambda);
+                linear = along_tether(joint) * static_cast<float>(lambda);
+            }
+            const f64 force = impulse / h;
+            const f64 torque = angular / h;
+            const bool over_force = def.break_force > 0.0 && force > def.break_force;
+            const bool over_torque = def.break_torque > 0.0 && torque > def.break_torque;
+            if (over_force || over_torque) {
+                // It gave way during the step: it carried only what it takes. The rest of
+                // what the step put through it is given back.
+                f64 carried = 1.0;
+                if (over_force) {
+                    carried = std::min(carried, def.break_force / force);
+                }
+                if (over_torque) {
+                    carried = std::min(carried, def.break_torque / torque);
+                }
+                give_back(joint, linear, turning, static_cast<float>(1.0 - carried));
+                broken.push_back({.joint = it->first,
+                                  .a = joint.a,
+                                  .b = joint.b,
+                                  .force = force,
+                                  .torque = torque});
+                remove_joint(joint);
+                it = joints.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    /// Where a joint's constraint sits on each body, in its space.
+    [[nodiscard]] std::pair<JPH::RVec3, JPH::RVec3> joint_points(const JointLink& joint) const {
+        const JPH::BodyInterface& bodies = spaces.at(joint.space).system->GetBodyInterface();
+        const JPH::TwoBodyConstraint& constraint = *joint.constraint;
+        const JPH::RVec3 one = bodies.GetCenterOfMassTransform(joint.body_a) *
+                               constraint.GetConstraintToBody1Matrix().GetTranslation();
+        const JPH::RVec3 two =
+            joint.body_b.IsInvalid()
+                ? JPH::RVec3(constraint.GetConstraintToBody2Matrix().GetTranslation())
+                : bodies.GetCenterOfMassTransform(joint.body_b) *
+                      constraint.GetConstraintToBody2Matrix().GetTranslation();
+        return {one, two};
+    }
+
+    /// A tether's direction, from a's end towards b's.
+    [[nodiscard]] JPH::Vec3 along_tether(const JointLink& joint) const {
+        const auto [one, two] = joint_points(joint);
+        const JPH::Vec3 between(two - one);
+        return between.LengthSq() > 0.0F ? between.Normalized() : JPH::Vec3::sZero();
+    }
+
+    /// Takes back `share` of what a joint gave its bodies over the step (Jolt gives b +l
+    /// and a -l, at its points; likewise the angular impulse).
+    void give_back(const JointLink& joint, JPH::Vec3 linear, JPH::Vec3 turning, float share) {
+        if (share <= 0.0F) {
+            return;
+        }
+        JPH::BodyInterface& bodies = spaces.at(joint.space).system->GetBodyInterface();
+        const auto [one, two] = joint_points(joint);
+        const bool tether = joint.made_from.kind == "distance";
+        bodies.AddImpulse(joint.body_a, linear * share, tether ? two : one);
+        bodies.AddAngularImpulse(joint.body_a, turning * share);
+        if (!joint.body_b.IsInvalid()) {
+            bodies.AddImpulse(joint.body_b, -linear * share, two);
+            bodies.AddAngularImpulse(joint.body_b, -turning * share);
+        }
+    }
+
+    /// What each craft carries: the dynamic bodies fixed to it, directly or through others,
+    /// as they are now.
+    void carry() {
+        std::map<ecs::Entity, std::vector<ecs::Entity>> fixed;
+        for (const auto& [entity, joint] : joints) {
+            if (joint.made_from.kind == "fixed" && joint.b != ecs::null_entity &&
+                links.at(joint.a).dynamic && links.at(joint.b).dynamic) {
+                fixed[joint.a].push_back(joint.b);
+                fixed[joint.b].push_back(joint.a);
+            }
+        }
+        for (auto& [entity, link] : links) {
+            if (!link.craft) {
+                continue;
+            }
+            CraftLink& craft = *link.craft;
+            craft.carried_mass = 0.0;
+            craft.carried_inertia = dmat3(0.0);
+            if (!fixed.contains(entity)) {
+                continue;
+            }
+            const auto own = properties(link);
+            if (!own) {
+                continue;
+            }
+            const dmat3 to_craft = glm::mat3_cast(glm::conjugate(link.rotation));
+            std::set<ecs::Entity> seen{entity};
+            std::vector<ecs::Entity> next{entity};
+            while (!next.empty()) {
+                const ecs::Entity at = next.back();
+                next.pop_back();
+                for (const ecs::Entity other : fixed[at]) {
+                    if (!seen.insert(other).second) {
+                        continue;
+                    }
+                    next.push_back(other);
+                    const auto part = properties(links.at(other));
+                    if (!part || part->mass <= 0.0) {
+                        continue;
+                    }
+                    // Its inertia about the craft's centre of mass, in the craft's axes.
+                    const dvec3 d = to_craft * (part->center_of_mass - own->center_of_mass);
+                    craft.carried_mass += part->mass;
+                    craft.carried_inertia +=
+                        to_craft * part->inertia * glm::transpose(to_craft) +
+                        part->mass * (glm::dot(d, d) * dmat3(1.0) - glm::outerProduct(d, d));
+                }
+            }
+        }
+    }
+
     void sync_in(ecs::World& world) {
         ecs::Registry& registry = world.registry();
         frames = sim::Frames::now(registry);
@@ -1407,11 +1889,22 @@ struct PhysicsWorld::Impl {
             }
             update_craft(registry, entity, link, parts);
         }
+        sync_joints(registry);
+        carry();
     }
 
     /// Writes Jolt's positions and velocities back to the entities.
     void sync_out(ecs::World& world) {
         ecs::Registry& registry = world.registry();
+        for (const JointBroken& each : broken) {
+            if (registry.valid(each.joint)) {
+                if (auto* joint = registry.try_get<Joint>(each.joint)) {
+                    joint->broken = true;
+                    PLATO_LOG_INFO("Joints: {} broke, carrying {:.0f} N and {:.0f} N m",
+                                   describe(registry, each.joint), each.force, each.torque);
+                }
+            }
+        }
         for (auto& [entity, link] : links) {
             if (!link.moves) {
                 continue;
@@ -1465,6 +1958,7 @@ void PhysicsWorld::step(ecs::World& world, f64 dt, f64 normal_dt, JobSystem* job
     const f64 step = split ? normal_dt : dt;
     impl.last_steps = 0;
     impl.impacts.clear();
+    impl.broken.clear();
     if (dt > 0.0) {
         impl.prepare_gravity(world.registry());
         JPH::JobSystem& jolt_jobs = impl.jolt_jobs_for(jobs);
@@ -1483,6 +1977,7 @@ void PhysicsWorld::step(ecs::World& world, f64 dt, f64 normal_dt, JobSystem* job
                                     static_cast<u32>(error));
                 }
                 impl.impact_listener.take(frame, impl.impacts);
+                impl.break_joints(frame, step);
             }
         }
         impl.last_steps = steps;
@@ -1507,8 +2002,11 @@ PhysicsStats PhysicsWorld::stats() const {
     for (const auto& [frame, space] : impl_->spaces) {
         spaces += space.bodies > 0 ? 1 : 0;
     }
-    return {
-        .spaces = spaces, .bodies = bodies, .awake = impl_->awake(), .steps = impl_->last_steps};
+    return {.spaces = spaces,
+            .bodies = bodies,
+            .awake = impl_->awake(),
+            .steps = impl_->last_steps,
+            .joints = static_cast<u32>(impl_->joints.size())};
 }
 
 std::optional<MassProperties> PhysicsWorld::mass_of(ecs::Entity entity) const {
@@ -1516,21 +2014,7 @@ std::optional<MassProperties> PhysicsWorld::mass_of(ecs::Entity entity) const {
     if (found == impl_->links.end()) {
         return std::nullopt;
     }
-    const Link& link = found->second;
-    const JPH::PhysicsSystem& system = *impl_->spaces.at(link.space).system;
-    const JPH::BodyLockRead lock(system.GetBodyLockInterface(), link.body);
-    if (!lock.Succeeded()) {
-        return std::nullopt;
-    }
-    const JPH::Body& body = lock.GetBody();
-    MassProperties result;
-    result.center_of_mass = from_jolt(body.GetCenterOfMassPosition());
-    if (body.IsDynamic()) {
-        const f64 inverse_mass = static_cast<f64>(body.GetMotionProperties()->GetInverseMass());
-        result.mass = inverse_mass > 0.0 ? 1.0 / inverse_mass : 0.0;
-        result.inertia = glm::inverse(from_jolt(body.GetInverseInertia()));
-    }
-    return result;
+    return impl_->properties(found->second);
 }
 
 BodyTotals PhysicsWorld::totals(ecs::Entity frame) const {
@@ -1552,6 +2036,25 @@ BodyTotals PhysicsWorld::totals(ecs::Entity frame) const {
         ++totals.bodies;
     }
     return totals;
+}
+
+std::string PhysicsWorld::joint_refusal(ecs::Entity joint) const {
+    const auto found = impl_->joint_refusals.find(joint);
+    return found != impl_->joint_refusals.end() ? found->second : std::string();
+}
+
+bool PhysicsWorld::joint_waiting(ecs::Entity joint) const {
+    return impl_->joints_waiting.contains(joint);
+}
+
+bool PhysicsWorld::joined(ecs::Entity body) const {
+    return std::ranges::any_of(impl_->joints, [&](const auto& each) {
+        return each.second.a == body || each.second.b == body;
+    });
+}
+
+std::span<const JointBroken> PhysicsWorld::broken_joints() const {
+    return impl_->broken;
 }
 
 std::string PhysicsWorld::refusal(ecs::Entity entity) const {

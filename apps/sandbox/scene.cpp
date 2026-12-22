@@ -61,6 +61,14 @@ void craft_controls(ecs::World& world, const ecs::SystemContext&) {
         return;
     }
     const ActionMap& actions = world.resources().get<ActionMap>();
+    if (actions.pressed(craft_undock_action)) {
+        if (auto* port = registry.try_get<physics::DockingPort>(focus.piloted)) {
+            port->undock = !port->joint.empty();
+            if (port->joint.empty()) {
+                PLATO_LOG_INFO("Not docked: nothing to undock from");
+            }
+        }
+    }
     if (actions.pressed(craft_assist_action)) {
         controls->assist_translation = !controls->assist_translation;
         PLATO_LOG_INFO("Flight assist {} the craft's velocity",

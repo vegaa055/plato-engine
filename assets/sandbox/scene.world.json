@@ -155,10 +155,116 @@
             "plato.Craft": { "def": "sandbox.craft.shuttle" },
             "plato.CraftControls": {},
             "plato.Focus": {},
+            "plato.DockingPort": { "position": [0, 0, -3], "direction": [0, 0, -1], "strength": 400000 },
             "sandbox.Hull": { "strength": 2000000 },
             "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.hull", "tint": [0.8, 0.82, 0.88] },
             "sandbox.Traced": { "points": 2000, "spacing": 0.25, "color": [0.4, 0.85, 1.0] }
           }
+        },
+        {
+          "name": "station core",
+          "components": {
+            "plato.Key": { "value": "station core" },
+            "plato.Transform": { "position": [40, 3, -6], "scale": [6, 6, 6] },
+            "plato.RigidBody": { "def": "sandbox.bodies.station" },
+            "plato.DockingPort": { "position": [-3, 0, 0], "direction": [-1, 0, 0], "strength": 400000 },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.hull", "tint": [0.75, 0.78, 0.85] }
+          }
+        },
+        {
+          "name": "station arm",
+          "components": {
+            "plato.Key": { "value": "station arm" },
+            "plato.Transform": { "position": [40, 3, 1], "scale": [2, 2, 8] },
+            "plato.RigidBody": { "def": "sandbox.bodies.station" },
+            "plato.DockingPort": { "position": [0, 0, 4], "direction": [0, 0, 1] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.hull", "tint": [0.6, 0.63, 0.7] }
+          }
+        },
+        {
+          "name": "station truss",
+          "components": { "plato.Joint": { "a": "station core", "b": "station arm" } }
+        },
+        {
+          "name": "solar panel",
+          "components": {
+            "plato.Key": { "value": "solar panel" },
+            "plato.Transform": { "position": [40, 9.1, -6], "scale": [4, 6, 0.2] },
+            "plato.RigidBody": { "def": "sandbox.bodies.panel", "velocity": [0, 0, 0.9], "angular_velocity": [0.3, 0, 0] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.gold", "tint": [0.25, 0.35, 0.8] }
+          }
+        },
+        {
+          "name": "panel hinge",
+          "components": {
+            "plato.Joint": { "a": "solar panel", "b": "station core", "kind": "hinge", "anchor_a": [0, -3, 0],
+                             "axis": [1, 0, 0], "min_angle": -0.8, "max_angle": 0.8, "stiffness": 0.6, "damping": 0.05 }
+          }
+        },
+        {
+          "name": "supply pod",
+          "components": {
+            "plato.Key": { "value": "supply pod" },
+            "plato.Transform": { "position": [40, 3, 9], "scale": [1.5, 1.5, 3] },
+            "plato.RigidBody": { "def": "sandbox.bodies.pod", "velocity": [0, 0, -0.25] },
+            "plato.DockingPort": { "position": [0, 0, -1.5], "direction": [0, 0, -1] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.gold", "tint": [1, 0.85, 0.3] }
+          }
+        },
+        {
+          "name": "buoy",
+          "components": {
+            "plato.Key": { "value": "buoy" },
+            "plato.Transform": { "position": [43, 3, 4] },
+            "plato.RigidBody": { "def": "sandbox.bodies.ball", "velocity": [1, 0.4, 0] },
+            "sandbox.Model": { "mesh": "sandbox.meshes.moon", "material": "sandbox.materials.plastic", "tint": [1, 0.35, 0.2] },
+            "sandbox.Traced": { "points": 1500, "spacing": 0.2, "color": [1, 0.5, 0.3] }
+          }
+        },
+        {
+          "name": "buoy line",
+          "components": {
+            "plato.Joint": { "a": "buoy", "b": "station arm", "kind": "distance", "anchor_b": [1, 0, 2],
+                             "max_length": 12, "collide": true }
+          }
+        },
+        {
+          "name": "tug",
+          "components": {
+            "plato.Key": { "value": "tug" },
+            "plato.Transform": { "position": [-14, 3, 14], "scale": [2, 1.6, 4] },
+            "plato.RigidBody": { "def": "sandbox.bodies.shuttle" },
+            "plato.Craft": { "def": "sandbox.craft.shuttle" },
+            "plato.CraftControls": {},
+            "sandbox.Hull": { "strength": 2000000 },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.hull", "tint": [0.85, 0.6, 0.3] }
+          }
+        },
+        {
+          "name": "tug tank",
+          "components": {
+            "plato.Key": { "value": "tug tank" },
+            "plato.Transform": { "position": [-14, 3, 17.6], "scale": [1.6, 1.6, 3] },
+            "plato.RigidBody": { "def": "sandbox.bodies.pod" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.pod", "material": "sandbox.materials.hull", "tint": [0.9, 0.9, 0.9] }
+          }
+        },
+        {
+          "name": "tug cargo",
+          "components": {
+            "plato.Key": { "value": "tug cargo" },
+            "plato.Transform": { "position": [-14, 3, 20.2], "scale": [2, 2, 2] },
+            "plato.RigidBody": { "def": "sandbox.bodies.crate" },
+            "sandbox.Model": { "mesh": "sandbox.meshes.box", "material": "sandbox.materials.plastic", "tint": [0.55, 0.75, 0.4] }
+          }
+        },
+        {
+          "name": "tug coupling",
+          "components": { "plato.Joint": { "a": "tug", "b": "tug tank", "break_force": 150000, "break_torque": 150000 } }
+        },
+        {
+          "name": "tug hitch",
+          "components": { "plato.Joint": { "a": "tug tank", "b": "tug cargo", "break_force": 150000, "break_torque": 150000 } }
         },
         {
           "name": "rubble",

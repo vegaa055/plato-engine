@@ -26,6 +26,9 @@
 // chunk by chunk as they are edited, and bodies that begin to touch are reported as
 // plato::physics::Impact events.
 //
+// Joints (ADR 0031, joints.hpp): plato.Joint entities hold bodies together (fixed, hinge,
+// point, distance), and may break; plato.DockingPort bodies dock with each other.
+//
 // On rails and off (ADR 0030): a body with a plato.RailSwitch and an Orbit or a Coast
 // (sim/rails.hpp) is on its rails far from every plato.Focus, and a rigid body near one.
 // "Rail switch" (PostSim) hands it from one to the other at the end of a tick, its state
@@ -48,6 +51,7 @@
 #include <plato/ecs/world.hpp>
 #include <plato/physics/collision.hpp>
 #include <plato/physics/craft.hpp>
+#include <plato/physics/joints.hpp>
 #include <plato/reflect/registry.hpp>
 #include <plato/sim/time_warp.hpp>
 
@@ -118,11 +122,12 @@ struct RigidBody {
     bool operator==(const RigidBody&) const = default;
 };
 
-/// Registers plato.ColliderDef, plato.RigidBodyDef and plato.RigidBody, and the craft
-/// types (craft.hpp): plato.ThrusterDef, plato.FlightAssistDef, plato.CraftDef,
-/// plato.Craft and plato.CraftControls.
+/// Registers plato.ColliderDef, plato.RigidBodyDef and plato.RigidBody, the craft types
+/// (craft.hpp): plato.ThrusterDef, plato.FlightAssistDef, plato.CraftDef, plato.Craft and
+/// plato.CraftControls, and plato.Joint and plato.DockingPort (joints.hpp).
 [[nodiscard]] Result<> register_types(reflect::TypeRegistry& types);
-/// Lets world files hold plato.RigidBody, plato.Craft and plato.CraftControls.
+/// Lets world files hold plato.RigidBody, plato.Craft, plato.CraftControls, plato.Joint,
+/// plato.DockingPort and plato.Key (ecs/key.hpp, which joints name bodies by).
 [[nodiscard]] Result<> add_components(ecs::ComponentTypes& components);
 
 struct PhysicsDesc {
@@ -137,12 +142,13 @@ struct PhysicsDesc {
     u32 work_per_tick = 20'000;
 };
 
-/// Adds the PhysicsWorld resource, and the plato::physics::Impact event queue, to a world.
-/// Before add_physics_systems() runs.
+/// Adds the PhysicsWorld and RailStats resources, and the Impact, JointBroken and Docking
+/// event queues, to a world. Before add_physics_systems() runs.
 void init_physics(ecs::World& world, const PhysicsDesc& desc);
 
-/// Adds "Rigid bodies" to the Sim phase, and "Rail switch" to PostSim. Add them after the
-/// sim systems. "Rigid bodies" sends the tick's impacts as plato::physics::Impact events.
+/// Adds "Rigid bodies" to the Sim phase, and "Docking" and "Rail switch" to PostSim. Add
+/// them after the sim systems. "Rigid bodies" sends the tick's impacts as
+/// plato::physics::Impact events, and the joints that broke as JointBroken.
 void add_physics_systems(ecs::Schedule& schedule);
 
 /// A body as physics has it: its mass, and its inertia about its centre of mass.
@@ -165,7 +171,8 @@ struct PhysicsStats {
     u32 spaces = 0;
     u32 bodies = 0;
     u32 awake = 0;
-    u32 steps = 0; ///< normal steps the latest tick took
+    u32 steps = 0;  ///< normal steps the latest tick took
+    u32 joints = 0; ///< simulated
 };
 
 /// The world's physics, behind Jolt.
@@ -195,6 +202,14 @@ public:
     /// Whether that refusal is a wait for something expected (its voxels, say, or its
     /// rails handing it over), which passes by itself.
     [[nodiscard]] bool waiting(ecs::Entity entity) const;
+    /// Why physics does not simulate a plato.Joint; empty if it does.
+    [[nodiscard]] std::string joint_refusal(ecs::Entity joint) const;
+    /// Whether that is a wait (for a body not made yet), which passes by itself.
+    [[nodiscard]] bool joint_waiting(ecs::Entity joint) const;
+    /// Whether a simulated joint holds a body.
+    [[nodiscard]] bool joined(ecs::Entity body) const;
+    /// The joints that broke in the latest tick.
+    [[nodiscard]] std::span<const JointBroken> broken_joints() const;
     /// The acceleration gravity and its frame's turning gave a body in its latest awake
     /// step, m/s^2 in its frame's axes; nullopt if it is not simulated, or not dynamic.
     [[nodiscard]] std::optional<dvec3> gravity_of(ecs::Entity entity) const;

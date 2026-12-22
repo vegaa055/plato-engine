@@ -1,0 +1,9 @@
+{
+  "$type": "plato.RigidBodyDef@1",
+  "$id": "sandbox.bodies.panel",
+  "collider": "sandbox.colliders.box",
+  "density": 300,
+  "friction": 0.4,
+  "restitution": 0.1,
+  "can_sleep": false
+}

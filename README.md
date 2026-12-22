@@ -119,6 +119,10 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   their rails, and become rigid bodies when the camera or the shuttle comes within 250 m.
   Beyond 350 m they go back on their rails, on the orbit physics left them on. The stats
   panel's Rigid bodies section counts the switches (ADR 0030).
+- **Joints and docking:** a station of two modules sits in the rigid body lab, with a solar
+  panel rocking on a sprung hinge and a buoy on a 12 m line. A supply pod drifts in and docks
+  with its arm. Fly the shuttle's nose into the core's port, slowly, to dock; U undocks.
+  The tug is a craft of three parts held by joints that a hard crash breaks (ADR 0031).
 - **Time warp:** `[` and `]` go from 1/16 to about a million times real time, and `\` back
   to normal. High warp makes ticks longer, not less exact; what cannot keep up (the star
   cluster, above about x336) holds it back, and the stats panel's Simulation section says
@@ -152,7 +156,7 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 | Gamepad right stick | Look |
 | WASD / left stick | Thrust the ship (when not flying the camera) |
 | Space, R | Boost, reset the ship |
-| Tab | Fly the shuttle (or the ship again): WASD forward, back and sideways, Space/Left Ctrl up/down, arrows pitch and yaw, Q/E roll, T holds its velocity |
+| Tab | Fly the shuttle, then the tug, then the ship again: WASD forward, back and sideways, Space/Left Ctrl up/down, arrows pitch and yaw, Q/E roll, T holds its velocity, U undocks |
 | F | Camera follows the ship (or the shuttle, while flying it) |
 | F1 | Show or hide the stats panel |
 | F2 | Show or hide the inspector: edit any entity's components or any loaded definition |

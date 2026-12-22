@@ -144,6 +144,8 @@ void switch_rails(ecs::World& world, const ecs::SystemContext& context) {
                                refused);
                 stats.held.insert(entity);
                 demote(registry, entity, now, stats, "as physics will not take it");
+            } else if (nearest > rails.demote && physics != nullptr && physics->joined(entity)) {
+                // Held to other bodies: off its rails until it is free (ADR 0031).
             } else if (nearest > rails.demote) {
                 demote(registry, entity, now, stats, "far from the action");
             }

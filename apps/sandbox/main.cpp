@@ -360,6 +360,7 @@ ActionMap make_actions() {
     actions.bind("craft.yaw", KeyAxisBinding{.negative = Key::Right, .positive = Key::Left});
     actions.bind("craft.roll", KeyAxisBinding{.negative = Key::E, .positive = Key::Q});
     actions.bind("craft.hold_velocity", KeyBinding{.key = Key::T});
+    actions.bind("craft.undock", KeyBinding{.key = Key::U});
 
     // Camera. WASD drive the ship unless the right mouse button is held.
     actions.bind("camera.fly", MouseButtonBinding{.button = MouseButton::Right});
@@ -1054,18 +1055,19 @@ private:
     /// ship again. A camera that follows follows what the keys fly.
     void toggle_pilot() {
         InputFocus& focus = world_.resources().get<InputFocus>();
+        // Each craft in turn, then none (the ship again).
+        const ecs::Entity after = world_.alive(focus.piloted) ? focus.piloted : ecs::null_entity;
         ecs::Entity next = ecs::null_entity;
-        if (!world_.alive(focus.piloted)) {
-            for (const ecs::Entity entity :
-                 world_.registry().view<physics::Craft, physics::CraftControls>()) {
-                if (next == ecs::null_entity || entity < next) {
-                    next = entity;
-                }
+        for (const ecs::Entity entity :
+             world_.registry().view<physics::Craft, physics::CraftControls>()) {
+            if ((after == ecs::null_entity || entity > after) &&
+                (next == ecs::null_entity || entity < next)) {
+                next = entity;
             }
-            if (next == ecs::null_entity) {
-                PLATO_LOG_INFO("No craft to fly: none has plato.Craft and plato.CraftControls");
-                return;
-            }
+        }
+        if (next == ecs::null_entity && after == ecs::null_entity) {
+            PLATO_LOG_INFO("No craft to fly: none has plato.Craft and plato.CraftControls");
+            return;
         }
         const bool following = follow_;
         set_follow(false);

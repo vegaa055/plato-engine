@@ -92,7 +92,8 @@ sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrator
 physics ──► sim, voxel, ecs, assets, reflect, core; Jolt privately   (ADR 0026. Gravity: ADR
                                                               0027. Craft: ADR 0028. Collision:
                                                               ADR 0029. On rails and off:
-                                                              ADR 0030)
+                                                              ADR 0030. Joints and docking:
+                                                              ADR 0031)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.
