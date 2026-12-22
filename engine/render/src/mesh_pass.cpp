@@ -53,10 +53,11 @@ Result<GpuMaterialEntry> make_material(const MaterialDef& def, std::string_view 
     return entry;
 }
 
-GpuInstance make_instance(const MeshInstance& instance, const Camera& camera,
-                          const mat4& projection) noexcept {
-    // Position relative to the camera: subtracted in double, then small enough for float.
+GpuInstance make_instance(const MeshInstance& instance, const Camera& camera) noexcept {
+    // Position relative to the camera: subtracted in double, then in two floats. Beside a
+    // large mesh its middle is far away, and one float would move in steps one can see.
     const vec3 relative = to_camera_relative(instance.position, camera.position);
+    const vec3 low((instance.position - camera.position) - dvec3(relative));
     const dmat3 rotation_scale =
         glm::mat3_cast(instance.orientation) * dmat3(glm::scale(dmat4(1.0), instance.scale));
     mat4 model{mat3(rotation_scale)};
@@ -65,13 +66,12 @@ GpuInstance make_instance(const MeshInstance& instance, const Camera& camera,
 
     // Normals need the inverse transpose, or non-uniform scale bends them.
     const mat3 normal{glm::transpose(glm::inverse(rotation_scale))};
-    return {.clip_from_object = projection * camera.view_rotation() * model,
-            .world_x = rows[0],
+    return {.world_x = rows[0],
             .world_y = rows[1],
             .world_z = rows[2],
-            .normal_x = vec4(normal[0], 0.0F),
-            .normal_y = vec4(normal[1], 0.0F),
-            .normal_z = vec4(normal[2], 0.0F),
+            .normal_x = vec4(normal[0], low.x),
+            .normal_y = vec4(normal[1], low.y),
+            .normal_z = vec4(normal[2], low.z),
             .tint = vec4(instance.tint, 1.0F)};
 }
 
@@ -207,20 +207,20 @@ Result<MeshPassStats> MeshPass::prepare(VkExtent2D extent, const FrameView& view
         frame_buffer = std::move(*grown);
     }
     std::byte* bytes = frame_buffer.mapped().data();
-    const GpuFrame frame = make_frame(view.lighting, cascades, shadow_map_size);
+    const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
+    GpuFrame frame = make_frame(view.lighting, cascades, shadow_map_size);
+    frame.clip_from_world = view.camera.projection(aspect) * view.camera.view_rotation();
     std::memcpy(bytes + layout.frame, &frame, sizeof(frame));
     const auto table = materials.values();
     for (usize m = 0; m < table.size(); ++m) {
         std::memcpy(bytes + layout.materials + m * sizeof(GpuMaterial), &table[m].gpu,
                     sizeof(GpuMaterial));
     }
-    const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
-    const mat4 projection = view.camera.projection(aspect);
     u32 last_pipeline = ~0U;
     for (usize d = 0; d < draws_.size(); ++d) {
         const MeshInstance& instance = view.meshes[draws_[d].source];
         const GpuMaterialEntry* material = material_of(instance);
-        GpuInstance gpu = make_instance(instance, view.camera, projection);
+        GpuInstance gpu = make_instance(instance, view.camera);
         gpu.material = static_cast<u32>(material - table.data());
         std::memcpy(bytes + layout.instances + d * sizeof(GpuInstance), &gpu, sizeof(gpu));
 

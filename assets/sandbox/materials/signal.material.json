@@ -1,0 +1,6 @@
+{
+  "$type": "plato.Material@1",
+  "$id": "sandbox.materials.signal",
+  "shading": "unlit",
+  "base_color": [1, 1, 1]
+}

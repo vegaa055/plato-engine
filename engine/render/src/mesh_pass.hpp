@@ -54,8 +54,9 @@ struct GpuFrame {
     vec4 cascade_depth_scale{0.0F}; ///< depth units per metre, per cascade
     vec4 shadow{0.0F};              ///< cascade count (0: none), filter radius, bias, distance
     vec4 shadow2{0.0F};             ///< 1 / map size, show cascades (1)
+    mat4 clip_from_world{1.0F};     ///< projection * view rotation (camera-relative world)
 };
-static_assert(sizeof(GpuFrame) == 384);
+static_assert(sizeof(GpuFrame) == 448);
 
 struct GpuMaterial {
     vec4 base_color;
@@ -66,18 +67,19 @@ struct GpuMaterial {
 static_assert(sizeof(GpuMaterial) == 64);
 
 struct GpuInstance {
-    mat4 clip_from_object;
     vec4 world_x; ///< Rows of the camera-relative world-from-object 3x4.
     vec4 world_y;
     vec4 world_z;
-    vec4 normal_x; ///< World-space normal matrix columns (xyz).
+    /// World-space normal matrix columns (xyz), and in w what the position (the rows' w)
+    /// lost when it was rounded to floats.
+    vec4 normal_x;
     vec4 normal_y;
     vec4 normal_z;
     vec4 tint;
     u32 material = 0;
     u32 reserved[3] = {};
 };
-static_assert(sizeof(GpuInstance) == 192);
+static_assert(sizeof(GpuInstance) == 128);
 
 /// The push constants (32 bytes, checked through reflection).
 struct DrawConstants {
@@ -117,8 +119,8 @@ using MaterialStore = SlotMap<GpuMaterialEntry, MaterialTag>;
 
 /// One instance's GPU data, minus its material index. The camera's position is
 /// subtracted in double precision (to_camera_relative) before anything becomes float.
-[[nodiscard]] GpuInstance make_instance(const MeshInstance& instance, const Camera& camera,
-                                        const mat4& projection) noexcept;
+[[nodiscard]] GpuInstance make_instance(const MeshInstance& instance,
+                                        const Camera& camera) noexcept;
 
 /// The lights and shadows as the shaders read them (direction normalized; a zero one
 /// points up). `map_size`: the shadow map's, in texels.

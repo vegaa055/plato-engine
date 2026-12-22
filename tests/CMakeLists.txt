@@ -227,6 +227,9 @@ add_test(NAME plato_physics_tests COMMAND plato_physics_tests)
 add_test(NAME simrun_cluster_collision
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/cluster_collision.scenario.json
                  --duration 0.25 --quiet)
+add_test(NAME simrun_depth_range
+         COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/depth_range.scenario.json
+                 --duration 0.25 --quiet)
 add_test(NAME simrun_galaxy_collision
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/galaxy_collision.scenario.json
                  --duration 0.25 --quiet)

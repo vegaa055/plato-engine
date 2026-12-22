@@ -1,4 +1,5 @@
 // The mesh pass and materials's per-instance maths (no GPU needed).
+#include <plato/core/random.hpp>
 #include <plato/core/units.hpp>
 #include <plato/geometry/primitives.hpp>
 #include <plato/platform/os.hpp>
@@ -35,6 +36,15 @@ f32 vulkan_signed_area(const std::array<vec2, 3>& p) {
     return -0.5F * sum;
 }
 
+/// Where mesh.slang puts a vertex, from the camera: the same sums in the same order.
+vec3 world_of(const GpuInstance& gpu, const vec3& p) {
+    const vec3 about_middle(glm::dot(vec3(gpu.world_x), p), glm::dot(vec3(gpu.world_y), p),
+                            glm::dot(vec3(gpu.world_z), p));
+    const vec3 middle(gpu.world_x.w, gpu.world_y.w, gpu.world_z.w);
+    const vec3 middle_low(gpu.normal_x.w, gpu.normal_y.w, gpu.normal_z.w);
+    return (about_middle + middle) + middle_low;
+}
+
 } // namespace
 
 TEST_CASE("faces toward the camera are front faces after projection") {
@@ -51,7 +61,9 @@ TEST_CASE("faces toward the camera are front faces after projection") {
     // faces face the camera and three face away.
     camera.position = instance.position + instance.orientation * dvec3(2.0, 3.0, 2.5);
     controller.look_at(camera, instance.position);
-    const GpuInstance constants = make_instance(instance, camera, camera.projection(16.0F / 9.0F));
+    const GpuInstance constants = make_instance(instance, camera);
+
+    const mat4 clip_from_world = camera.projection(16.0F / 9.0F) * camera.view_rotation();
 
     const dmat4 model = glm::translate(dmat4(1.0), instance.position) *
                         glm::mat4_cast(instance.orientation) *
@@ -63,7 +75,7 @@ TEST_CASE("faces toward the camera are front faces after projection") {
         std::array<dvec3, 3> world{};
         for (usize k = 0; k < 3; ++k) {
             const vec3& p = box.vertices[box.indices[t + k]].position;
-            const vec4 clip = constants.clip_from_object * vec4(p, 1.0F);
+            const vec4 clip = clip_from_world * vec4(world_of(constants, p), 1.0F);
             REQUIRE(clip.w > 0.0F); // in front of the camera
             ndc[k] = vec2(clip) / clip.w;
             world[k] = dvec3(model * dvec4(dvec3(p), 1.0));
@@ -86,22 +98,71 @@ TEST_CASE("instance transforms are camera-relative: far from the origin loses no
     MeshInstance far_instance = near_origin;
     far_instance.position += far_away.position;
 
-    const mat4 projection = at_origin.projection(1.0F);
-    const GpuInstance a = make_instance(near_origin, at_origin, projection);
-    const GpuInstance b = make_instance(far_instance, far_away, projection);
-    for (int column = 0; column < 4; ++column) {
-        for (int row = 0; row < 4; ++row) {
-            CHECK(b.clip_from_object[column][row] ==
-                  doctest::Approx(a.clip_from_object[column][row]));
-        }
+    const GpuInstance a = make_instance(near_origin, at_origin);
+    const GpuInstance b = make_instance(far_instance, far_away);
+    // Doubles are 30 micrometres apart at 1 AU: that much of its place it never had.
+    for (const vec3& p : {vec3(0.0F), vec3(0.5F, -0.5F, 0.5F)}) {
+        CHECK(glm::length(world_of(a, p) - world_of(b, p)) < 1e-4F);
     }
+}
+
+TEST_CASE("beside a large mesh nothing jitters as the camera moves") {
+    // What moves on the screen by itself: how much a vertex's error changes from one place
+    // of the camera to the next, in pixels at 1080 lines.
+    struct Case {
+        f64 size;     ///< the mesh's, metres
+        f64 distance; ///< from the camera to the vertex
+        f64 allowed;
+    };
+    Pcg32 random(6);
+    f64 worst_before = 0.0;
+    for (const auto& [size, distance, allowed] :
+         {Case{100.0, 0.01, 0.01}, Case{1e4, 1.0, 0.01}, Case{1e4, 0.05, 0.1},
+          Case{6.4e6, 1e4, 0.01}, Case{1.4e9, 1e6, 0.01}}) {
+        f64 worst = 0.0;
+        for (u32 trial = 0; trial < 200; ++trial) {
+            const MeshInstance instance{
+                .position = random.unit_vector() * size,
+                .orientation = glm::angleAxis(random.uniform(0.0, 6.0), random.unit_vector()),
+                .scale = dvec3(size)};
+            const vec3 vertex(random.unit_vector());
+            const dvec3 place =
+                instance.position + instance.orientation * (instance.scale * dvec3(vertex));
+            const dvec3 look = random.unit_vector();
+            dvec3 last{0.0};
+            dvec3 last_before{0.0};
+            for (u32 step = 0; step < 8; ++step) {
+                Camera camera;
+                camera.position =
+                    place - look * distance + random.unit_vector() * (distance * 1e-3);
+                const GpuInstance gpu = make_instance(instance, camera);
+                const dvec3 exact = place - camera.position;
+                const dvec3 error = dvec3(world_of(gpu, vertex)) - exact;
+                // Without the second float, for comparison.
+                const vec3 low(gpu.normal_x.w, gpu.normal_y.w, gpu.normal_z.w);
+                const dvec3 before = dvec3(world_of(gpu, vertex) - low) - exact;
+                if (step > 0) {
+                    const f64 pixels = 540.0 / std::tan(camera.vertical_fov / 2.0) / distance;
+                    worst = std::max(worst, glm::length(error - last) * pixels);
+                    worst_before =
+                        std::max(worst_before, glm::length(before - last_before) * pixels);
+                }
+                last = error;
+                last_before = before;
+            }
+        }
+        CAPTURE(size);
+        CAPTURE(distance);
+        CHECK(worst < allowed);
+    }
+    CHECK(worst_before > 0.5); // the second float is what does it
 }
 
 TEST_CASE("normals stay perpendicular to surfaces under non-uniform scale") {
     const MeshInstance instance{.orientation = glm::angleAxis(0.785, dvec3(0.0, 0.0, 1.0)),
                                 .scale = dvec3(4.0, 1.0, 1.0)};
     const Camera camera;
-    const GpuInstance constants = make_instance(instance, camera, mat4(1.0F));
+    const GpuInstance constants = make_instance(instance, camera);
 
     const dmat3 model =
         glm::mat3_cast(instance.orientation) * dmat3(glm::scale(dmat4(1.0), instance.scale));
@@ -124,9 +185,8 @@ TEST_CASE("instances carry their camera-relative world transform") {
                                 .orientation = glm::angleAxis(0.4, glm::normalize(dvec3(1, 1, 0))),
                                 .scale = dvec3(2.0, 0.5, 1.0),
                                 .tint = vec3(0.2F, 0.4F, 0.6F)};
-    const GpuInstance gpu = make_instance(instance, camera, mat4(1.0F));
-    const vec4 p(0.5F, -1.0F, 2.0F, 1.0F);
-    const vec3 world(glm::dot(gpu.world_x, p), glm::dot(gpu.world_y, p), glm::dot(gpu.world_z, p));
+    const GpuInstance gpu = make_instance(instance, camera);
+    const vec3 world = world_of(gpu, vec3(0.5F, -1.0F, 2.0F));
     const dvec3 expected =
         dvec3(3.0, -4.0, 12.0) + instance.orientation * (instance.scale * dvec3(0.5, -1.0, 2.0));
     CHECK(world.x == doctest::Approx(expected.x).epsilon(1e-5));

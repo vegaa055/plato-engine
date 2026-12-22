@@ -17,9 +17,9 @@ struct Camera {
     /// Local axes: -z forward, +y up, +x right.
     dquat orientation{1.0, 0.0, 0.0, 0.0};
     f64 vertical_fov = glm::radians(60.0);
-    /// Closest visible distance (metres). With reverse-Z and no far plane, this can be
-    /// small without starving distant objects of depth precision.
-    f64 near = 0.05;
+    /// Closest visible distance (metres). With reverse-Z in floats and no far plane it only
+    /// scales the depths: smaller costs distant objects no precision (ADR 0036).
+    f64 near = 1e-4;
 
     [[nodiscard]] dvec3 forward() const noexcept { return orientation * dvec3(0.0, 0.0, -1.0); }
     [[nodiscard]] dvec3 right() const noexcept { return orientation * dvec3(1.0, 0.0, 0.0); }

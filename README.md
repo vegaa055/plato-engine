@@ -94,6 +94,16 @@ build\release\bin\sandbox.exe --scenario assets\scenarios\planet_terrain.scenari
 `assets/terrain/*.terrain.json`: edit one while the sandbox runs and the planet is made
 again.
 
+`depth_range.scenario.json` tests drawing from 1 mm to 1 AU in one picture (ADR 0036): a red
+plate behind every green one, and no red may show.
+
+```powershell
+build\release\bin\sandbox.exe --scenario assets\scenarios\depth_range.scenario.json --camera-frame bench --eye 0,0,0,0,0,-1 --no-debug-draw
+```
+
+`python tools/scenes/check_depth_range.py` takes its pictures and counts the wrong pixels (it
+needs a GPU, numpy and Pillow).
+
 ### Shader hot reload
 
 Shaders are written in [Slang](https://shader-slang.org) (`engine/render/shaders/`, shared
@@ -272,6 +282,8 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--inspector` (open the inspector on the ship),
                `--camera-frame NAME` (start the camera in a reference frame),
                `--over LAT,LON,ALT[,HEADING[,PITCH]]` (start above a planet's ground),
+               `--eye X,Y,Z,TOX,TOY,TOZ` (start at a place in the camera's frame),
+               `--near M` (nothing nearer is drawn), `--no-debug-draw`,
                `--show-levels` (tint each level of its detail),
                `--pilot NAME` (fly a craft, followed);
                F5 / F9 quick-save and quick-load
@@ -291,7 +303,7 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
 apps/cook/      plato-cook: cooks every imported mesh that needs it (run by the build)
 apps/simrun/   simrun: runs a scenario without a window and writes what it records as CSV
                (scenarios in assets/scenarios/, the bodies they use in assets/bodies/)
-tools/         scripts that make source assets
+tools/         scripts that make source assets and test scenes, and check their pictures
 tests/         unit tests (doctest); tests/shaders/ holds shaders the tests reflect
 docs/          architecture, roadmap, decisions
 ```

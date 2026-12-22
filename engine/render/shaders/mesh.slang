@@ -7,6 +7,11 @@
 // names. Positions are camera-relative (the camera is at the origin), so the direction
 // to the camera is -position.
 //
+// A vertex is placed about its mesh's middle first and the camera's offset is added last,
+// in two floats (ADR 0036). Close to a large mesh both are large and cancel, exactly: a
+// vertex stays put however the camera moves. Compiled with -fp-mode precise, or the
+// compiler may add them in another order.
+//
 // The sun casts shadows through cascaded shadow maps (shadow_cascades.hpp): vs_shadow
 // draws an instance into one cascade (the push constants name it), and the lit fragment
 // shaders dim the sun by how much of it a point sees (lib/frame.slang).
@@ -24,15 +29,14 @@ struct GpuMaterial {
 
 /// Must match render::GpuInstance.
 struct GpuInstance {
-    float4x4 clip_from_object; // projection * view rotation * camera-relative model
-    float4 world_x;            // rows of the camera-relative world-from-object 3x4
+    float4 world_x;  // rows of the camera-relative world-from-object 3x4
     float4 world_y;
     float4 world_z;
-    float4 normal_x;           // columns of the world-space normal matrix
-    float4 normal_y;
+    float4 normal_x; // xyz: columns of the world-space normal matrix; w: what the position
+    float4 normal_y; // (world_x.w, world_y.w, world_z.w) lost when it was rounded to floats
     float4 normal_z;
-    float4 tint;               // rgb: multiplies the vertex colour
-    uint material;             // index into the frame's material table
+    float4 tint;     // rgb: multiplies the vertex colour
+    uint material;   // index into the frame's material table
     uint3 reserved;
 };
 
@@ -67,10 +71,9 @@ struct VertexOutput {
 [shader("vertex")]
 VertexOutput vs_main(VertexInput input) {
     const GpuInstance instance = constants.instances[constants.instance];
-    const float4 p = float4(input.position, 1.0);
     VertexOutput output;
-    output.position = mul(instance.clip_from_object, p);
-    output.world_position = world_of(instance, p);
+    output.world_position = world_of(instance, input.position);
+    output.position = mul(constants.frame->clip_from_world, float4(output.world_position, 1.0));
     output.normal = instance.normal_x.xyz * input.normal.x +
                     instance.normal_y.xyz * input.normal.y +
                     instance.normal_z.xyz * input.normal.z;
@@ -80,8 +83,13 @@ VertexOutput vs_main(VertexInput input) {
 }
 
 /// Camera-relative world position of `p` (object space).
-float3 world_of(GpuInstance instance, float4 p) {
-    return float3(dot(instance.world_x, p), dot(instance.world_y, p), dot(instance.world_z, p));
+float3 world_of(GpuInstance instance, float3 p) {
+    const float3 about_middle = float3(dot(instance.world_x.xyz, p), dot(instance.world_y.xyz, p),
+                                       dot(instance.world_z.xyz, p));
+    const float3 middle = float3(instance.world_x.w, instance.world_y.w, instance.world_z.w);
+    const float3 middle_low = float3(instance.normal_x.w, instance.normal_y.w,
+                                     instance.normal_z.w);
+    return (about_middle + middle) + middle_low;
 }
 
 /// What vs_shadow reads: the position only (location 0, as in VertexInput).
@@ -93,7 +101,7 @@ struct ShadowInput {
 [shader("vertex")]
 float4 vs_shadow(ShadowInput input) : SV_Position {
     const GpuInstance instance = constants.instances[constants.instance];
-    const float3 world = world_of(instance, float4(input.position, 1.0));
+    const float3 world = world_of(instance, input.position);
     return mul(constants.frame->cascades[constants.cascade], float4(world, 1.0));
 }
 

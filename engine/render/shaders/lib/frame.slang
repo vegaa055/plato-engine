@@ -18,6 +18,7 @@ public struct GpuFrame {
     public float4 shadow;  // x: cascade count (0: no shadows), y: filter radius (texels),
                            // z: bias scale, w: shadow distance (metres)
     public float4 shadow2; // x: 1 / map size, y: show cascades (1), zw: unused
+    public float4x4 clip_from_world; // projection * view rotation (camera-relative world)
 };
 
 /// Tints for show_cascades: red, green, blue, yellow.

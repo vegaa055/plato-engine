@@ -17,7 +17,8 @@ hull and a planet 20 000 km away in one view) shape most of the choices below.
    `core::perspective_reverse_z` maps the near plane to depth 1 and infinity to 0
    (depth = near / distance). Floats are densest near 0, which is exactly where reverse-Z
    puts distant objects, so precision is roughly constant in relative terms all the way
-   out. There is no far plane to tune. The near plane is 5 cm by default, and a box 20 km
+   out. There is no far plane to tune. The near plane is 5 cm by default (0.1 mm since
+   ADR 0036), and a box 20 km
    away still sorts correctly against its neighbours. The projection also flips y, so
    world +y is up on screen and the viewport stays a plain positive-height one.
 

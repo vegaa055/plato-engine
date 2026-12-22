@@ -30,14 +30,15 @@ plato_set_compile_options(plato_render)
 # Engine shaders, compiled to <build>/bin/shaders/*.spv. Apps that render depend on
 # this target so the shaders are always up to date.
 plato_add_shaders(plato_render_shaders
-    SOURCES      shaders/background.slang shaders/debug.slang shaders/mesh.slang
-                 shaders/particles.slang shaders/sky_bake.slang shaders/stars.slang
+    SOURCES      shaders/background.slang shaders/debug.slang shaders/particles.slang
+                 shaders/sky_bake.slang shaders/stars.slang
     INCLUDE_DIRS shaders/lib
 )
-# The same sums must give the same bits in every patch, or cracks open between them.
-plato_add_shaders(plato_terrain_shaders
-    SOURCES      shaders/terrain.slang
+# These add large numbers that cancel, in an order that matters: vertices would jitter, and
+# cracks open between patches of terrain, if the compiler changed it.
+plato_add_shaders(plato_precise_shaders
+    SOURCES      shaders/mesh.slang shaders/terrain.slang
     INCLUDE_DIRS shaders/lib
     FLAGS        -fp-mode precise
 )
-add_dependencies(plato_render plato_render_shaders plato_terrain_shaders)
+add_dependencies(plato_render plato_render_shaders plato_precise_shaders)

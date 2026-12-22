@@ -79,6 +79,10 @@
 //                                            there (degrees), of the planet with terrain
 //                                            nearest to it, looking along HEADING (0 north,
 //                                            90 east), PITCH degrees up
+//   --eye X,Y,Z,TOX,TOY,TOZ                  start the camera at a place in its frame
+//                                            (--camera-frame), looking at another; metres
+//   --no-debug-draw                          start with debug drawing off (F3)
+//   --near M                                 nothing nearer than this is drawn, metres
 //   --show-levels                            tint each level of a planet's terrain
 //   --pilot NAME                             fly the craft named NAME (as Tab does) with
 //                                            the camera following it
@@ -172,6 +176,12 @@ struct OverGround {
     f64 pitch = 0.0;   ///< up
 };
 
+/// A place in the camera's frame, and what to look at from it: metres.
+struct EyeAt {
+    dvec3 position{0.0};
+    dvec3 target{0.0};
+};
+
 struct Options {
     bool headless = false;
     bool realtime = false;
@@ -192,7 +202,10 @@ struct Options {
     std::string camera_frame;       ///< start the camera in this frame (by name)
     std::string pilot;              ///< fly this craft at start, followed (by name)
     std::optional<OverGround> over; ///< start the camera there
-    bool show_levels = false;       ///< tint each level of terrain
+    std::optional<EyeAt> eye;       ///< start the camera there, in its frame
+    std::optional<f64> near_plane;  ///< metres
+    bool debug_draw = true;
+    bool show_levels = false; ///< tint each level of terrain
     std::string gpu;
     std::string world;      ///< a world file to start from, instead of sandbox.scene
     std::string scenario;   ///< a scenario, whose world to start from
@@ -231,13 +244,15 @@ std::optional<f64> parse_time_scale(std::string_view text) {
     return value;
 }
 
-/// "LAT,LON,ALT[,HEADING[,PITCH]]".
-std::optional<OverGround> parse_over(std::string_view text) {
-    std::array<f64, 5> values{};
+/// Up to N numbers with commas between them, and how many there are; none if it is
+/// anything else.
+template <usize N>
+std::optional<std::pair<std::array<f64, N>, usize>> parse_numbers(std::string_view text) {
+    std::array<f64, N> values{};
     usize count = 0;
     const char* at = text.data();
     const char* const end = at + text.size();
-    while (count < values.size()) {
+    while (count < N) {
         const auto [next, error] = std::from_chars(at, end, values[count]);
         if (error != std::errc{} || !std::isfinite(values[count])) {
             return std::nullopt;
@@ -245,20 +260,38 @@ std::optional<OverGround> parse_over(std::string_view text) {
         ++count;
         at = next;
         if (at == end) {
-            break;
+            return std::pair(values, count);
         }
         if (*at++ != ',') {
             return std::nullopt;
         }
     }
-    if (at != end || count < 3 || std::abs(values[0]) > 90.0 || !(values[2] >= 0.0)) {
+    return std::nullopt;
+}
+
+/// "LAT,LON,ALT[,HEADING[,PITCH]]".
+std::optional<OverGround> parse_over(std::string_view text) {
+    const auto numbers = parse_numbers<5>(text);
+    if (!numbers || numbers->second < 3 || std::abs(numbers->first[0]) > 90.0 ||
+        !(numbers->first[2] >= 0.0)) {
         return std::nullopt;
     }
+    const std::array<f64, 5>& values = numbers->first;
     return OverGround{.latitude = values[0],
                       .longitude = values[1],
                       .altitude = values[2],
                       .heading = values[3],
                       .pitch = values[4]};
+}
+
+/// "X,Y,Z,TOX,TOY,TOZ".
+std::optional<EyeAt> parse_eye(std::string_view text) {
+    const auto numbers = parse_numbers<6>(text);
+    if (!numbers || numbers->second != 6) {
+        return std::nullopt;
+    }
+    const std::array<f64, 6>& v = numbers->first;
+    return EyeAt{.position = dvec3(v[0], v[1], v[2]), .target = dvec3(v[3], v[4], v[5])};
 }
 
 Options parse_options(std::span<char*> args) {
@@ -304,6 +337,25 @@ Options parse_options(std::span<char*> args) {
             options.diagnostics = true;
         } else if (arg == "--show-levels") {
             options.show_levels = true;
+        } else if (arg == "--no-debug-draw") {
+            options.debug_draw = false;
+        } else if (arg == "--eye" && has_value) {
+            const std::string_view text(args[++i]);
+            options.eye = parse_eye(text);
+            if (!options.eye) {
+                PLATO_LOG_WARN("Ignoring invalid --eye value '{}' (X,Y,Z,TOX,TOY,TOZ)", text);
+            }
+        } else if (arg == "--near" && has_value) {
+            const std::string_view text(args[++i]);
+            f64 metres = 0.0;
+            const auto [end, error] =
+                std::from_chars(text.data(), text.data() + text.size(), metres);
+            if (error == std::errc{} && end == text.data() + text.size() && metres >= 1e-6 &&
+                metres <= 1e6) {
+                options.near_plane = metres;
+            } else {
+                PLATO_LOG_WARN("Ignoring invalid --near value '{}' (1e-6 to 1e6 metres)", text);
+            }
         } else if (arg == "--over" && has_value) {
             const std::string_view text(args[++i]);
             options.over = parse_over(text);
@@ -355,7 +407,8 @@ Options parse_options(std::span<char*> args) {
 
 // --- Input -----------------------------------------------------------------------
 
-/// The fastest the wheel makes the camera fly, m/s.
+/// The slowest and fastest the wheel makes the camera fly, m/s.
+constexpr f64 slowest_flight = 1e-3;
 constexpr f64 fastest_flight = 1e8;
 
 constexpr ActionId quit_action = "app.quit"_action;
@@ -813,6 +866,12 @@ public:
     }
     /// Puts the camera over the ground (--over) as soon as there is some.
     void start_over(const OverGround& over) { start_over_ = over; }
+    void set_eye(const EyeAt& eye) {
+        camera_.position = eye.position;
+        controller_.look_at(camera_, eye.target);
+    }
+    void hide_debug_drawing() { world_.resources().get<DebugView>().enabled = false; }
+    void set_near(f64 metres) { camera_.near = metres; }
     void show_terrain_levels() { world_.resources().get<DebugView>().terrain_levels = true; }
 
     [[nodiscard]] const VoxelRendering& voxels() const {
@@ -1065,10 +1124,10 @@ private:
             camera_frame_ui();
             ImGui::Text("yaw %.1f, pitch %.1f deg", glm::degrees(controller_.yaw()),
                         glm::degrees(controller_.pitch()));
-            constexpr f64 min_speed = 0.5;
+            constexpr f64 min_speed = slowest_flight;
             constexpr f64 max_speed = fastest_flight;
             ImGui::SliderScalar("speed (wheel)", ImGuiDataType_Double, &controller_.speed,
-                                &min_speed, &max_speed, "%.1f m/s", ImGuiSliderFlags_Logarithmic);
+                                &min_speed, &max_speed, "%.4g m/s", ImGuiSliderFlags_Logarithmic);
             bool follow = follow_;
             if (ImGui::Checkbox("follow the ship (F)", &follow)) {
                 set_follow(follow);
@@ -1583,8 +1642,8 @@ private:
             controls.boost = actions().down(fast_action) ? 5.0F : 1.0F;
             if (const f32 wheel = actions().value(speed_action); wheel != 0.0F) {
                 controller_.speed =
-                    std::clamp(controller_.speed * std::pow(1.25, static_cast<f64>(wheel)), 0.5,
-                               fastest_flight);
+                    std::clamp(controller_.speed * std::pow(1.25, static_cast<f64>(wheel)),
+                               slowest_flight, fastest_flight);
             }
         }
         // Near the ground, no faster than would cross the height above it in about a second.
@@ -1872,6 +1931,15 @@ int main(int argc, char** argv) {
     app.set_voxel_stress(options.voxel_stress);
     if (options.over) {
         app.start_over(*options.over);
+    }
+    if (options.eye) {
+        app.set_eye(*options.eye);
+    }
+    if (!options.debug_draw) {
+        app.hide_debug_drawing();
+    }
+    if (options.near_plane) {
+        app.set_near(*options.near_plane);
     }
     if (options.show_levels) {
         app.show_terrain_levels();

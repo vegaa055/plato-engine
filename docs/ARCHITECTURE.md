@@ -74,7 +74,8 @@ plato-engine/
 │  ├─ simrun/     headless CLI: runs a ScenarioDef, writes CSV
 │  └─ editor/     (later) the full editor
 ├─ assets/        source assets (JSON defs, glTF, textures)
-├─ tools/         scripts that make source assets (a station's model, a moon's heights)
+├─ tools/         scripts that make source assets (a station's model, a moon's heights) and test
+│                 scenes, and check the pictures of those
 ├─ tests/
 └─ docs/
 ```
@@ -369,7 +370,11 @@ Consequences:
 - Rendering uses **camera-relative** coordinates: `(float)(object_pos_d − camera_pos_d)`.
   The GPU never sees an absolute world position.
 - Depth uses **reverse-Z with an infinite far plane** from day one (32-bit float depth;
-  ADR 0005). Logarithmic depth or multi-frustum rendering comes later, for mm-to-AU scenes.
+  ADR 0005). It tells surfaces apart from 1 mm to 1 AU in one picture, so there is no
+  logarithmic depth or second frustum (ADR 0036). Leave 10⁻⁵ of the distance between
+  surfaces that nearly touch.
+- A mesh's vertices are placed about its middle first, and the camera's offset is added last,
+  in two floats: beside a large mesh nothing jitters (ADR 0036).
 - The view matrix carries rotation only; the sky background uses view directions only.
   Neither ever sees a position.
 - Interstellar distances need the **reference-frame tree** (ADR 0019): positions are stored
