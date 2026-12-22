@@ -75,6 +75,13 @@ the same file: `sandbox --scenario assets\scenarios\sun_earth_moon.scenario.json
 all, colliding under Barnes-Hut gravity (ADR 0033): `sandbox --scenario
 assets\scenarios\cluster_collision.scenario.json --camera-frame clusters`.
 
+Two scenarios are for the GPU (ADR 0034), so only the sandbox moves their particles:
+
+- `galaxy_collision.scenario.json`: 136,000 particles in two galaxies, with
+  `--camera-frame galaxies` and, to see it sooner, `--time-scale 3`.
+- `planet_rings.scenario.json`: a million in a planet's ring, where a moon clears a gap and
+  raises wakes, with `--camera-frame "ringed system" --time-scale 36000`.
+
 ### Shader hot reload
 
 Shaders are written in [Slang](https://shader-slang.org) (`engine/render/shaders/`, shared
@@ -226,13 +233,15 @@ engine/voxel/     voxel bodies: palette-compressed 32^3 chunks in a hash map, ed
                   plato.VoxelBody definitions
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
                   GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
-                  pipelines whose layouts come from reflection, buffers and images (VMA),
-                  staging uploads
+                  graphics and compute pipelines whose layouts come from reflection, buffers
+                  and images (VMA), staging uploads
 engine/render/    renderer: frames in flight, swapchain rebuilds, shader library (hot reload),
                   meshes, materials (unlit, lambert, Blinn-Phong, PBR; a pipeline per
                   kind), reverse-Z depth, camera and free-fly controller, procedural sky,
                   debug drawing (lines, arrows, spheres, grids, trails), GPU pass
                   timings, overlay pass
+engine/particles/ particle clouds of 10^5 to 10^6 (rings, galaxies: plato.ParticleSystem), moved
+                  by Vulkan compute and drawn from the same buffers
 engine/ui/        Dear ImGui on the platform layer and renderer: debug UI, stats panels,
                   the inspector (widgets generated from reflection)
 engine/render/shaders/  Slang shaders (compiled at build time; lib/ holds shared modules)

@@ -22,6 +22,7 @@
 #include "barriers.hpp"
 #include "debug_pass.hpp"
 #include "mesh_pass.hpp"
+#include "particle_pass.hpp"
 #include "shadow_cascades.hpp"
 #include "shadow_pass.hpp"
 #include "sky_pass.hpp"
@@ -91,6 +92,7 @@ struct Renderer::Impl {
     std::optional<SkyPass> sky;
     std::optional<ShadowPass> shadow_pass; ///< the mesh pass needs it (its set 0)
     std::optional<MeshPass> mesh_pass;
+    std::optional<ParticlePass> particle_pass;
     std::optional<DebugPass> debug_pass;
     MeshStore meshes;
     MaterialStore materials;
@@ -139,6 +141,7 @@ struct Renderer::Impl {
         depth.reset();
         profiler = {};
         debug_pass.reset();
+        particle_pass.reset();
         mesh_pass.reset();
         shadow_pass.reset();
         sky.reset();
@@ -305,6 +308,9 @@ void Renderer::Impl::reload_shaders() {
     if (mesh_pass) {
         std::ranges::copy(mesh_pass->pipelines(), std::back_inserter(pipelines));
     }
+    if (particle_pass) {
+        pipelines.push_back(&particle_pass->pipeline());
+    }
     if (debug_pass) {
         pipelines.push_back(&debug_pass->tested());
         pipelines.push_back(&debug_pass->overlay());
@@ -456,6 +462,11 @@ void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const F
     stats.draws = drawn.draws;
     stats.triangles = drawn.triangles;
     stats.pipeline_binds = drawn.pipeline_binds;
+    stats.particles = 0;
+    if (particle_pass && !view.particles.empty()) {
+        const rhi::GpuScope scope(device, &profiler, cmd, "Particles");
+        stats.particles = particle_pass->record(cmd, extent, view);
+    }
     stats.debug_lines = 0;
     if (debug_pass && view.debug != nullptr) {
         const rhi::GpuScope scope(device, &profiler, cmd, "Debug lines");
@@ -694,6 +705,13 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     } else {
         PLATO_LOG_WARN("No mesh pipelines ({}); meshes will not be drawn",
                        !shadow_pass ? shadow_pass.error() : mesh_pass.error());
+    }
+    if (auto particle_pass =
+            ParticlePass::create(impl->device, *impl->shaders, color_format, depth_format)) {
+        impl->particle_pass.emplace(std::move(*particle_pass));
+    } else {
+        PLATO_LOG_WARN("No particle pipeline ({}); particles will not be drawn",
+                       particle_pass.error());
     }
     if (auto debug_pass =
             DebugPass::create(impl->device, *impl->shaders, color_format, depth_format)) {

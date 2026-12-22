@@ -38,6 +38,9 @@
 // Debug drawing (Phase 3.3): a FrameView may carry a DebugDraw; its lines are drawn
 // after the meshes, against their depth (or over everything), as one-pixel lines.
 //
+// Particles (Phase 6.2): a FrameView's ParticleViews name GPU buffers that a solver keeps
+// (plato::particles); they are drawn from there, after the meshes, as added point sprites.
+//
 // Space look (Phase 3.5): the FrameView's Lighting and Sky (environment.hpp) set the
 // scene's look. Before the scene, the sun's cascaded shadow map is drawn from the
 // opaque meshes, and the nebula is baked into a cube map when the sky's settings
@@ -63,6 +66,7 @@
 #include <plato/render/material.hpp>
 #include <plato/render/mesh.hpp>
 #include <plato/render/overlay.hpp>
+#include <plato/render/particles.hpp>
 #include <plato/rhi/device.hpp>
 #include <plato/rhi/gpu_profiler.hpp>
 
@@ -109,6 +113,8 @@ struct FrameView {
     /// overhead (sim::Frames gives it). The sun's direction in `lighting` is in the
     /// view's axes; its disc is drawn where that puts it in the sky.
     dquat sky_orientation{1.0, 0.0, 0.0, 0.0};
+    /// Particle clouds, drawn from GPU buffers (particles.hpp) after the meshes.
+    std::span<const ParticleView> particles{};
     /// Lines, arrows and trails to draw over the scene. Null: none.
     const DebugDraw* debug = nullptr;
     /// Drawn over the scene, last. Null: none.
@@ -138,6 +144,7 @@ struct RendererStats {
     u64 triangles = 0;
     u32 pipeline_binds = 0;
     u32 debug_lines = 0;
+    u32 particles = 0;
     u32 shadow_draws = 0;    ///< casters drawn into the shadow cascades
     u32 shadow_cascades = 0; ///< cascades drawn (0: no shadows)
     u32 stars = 0;           ///< in the starfield

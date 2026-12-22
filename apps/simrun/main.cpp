@@ -31,6 +31,7 @@
 #include <plato/reflect/registry.hpp>
 #include <plato/sim/frames.hpp>
 #include <plato/sim/nbody.hpp>
+#include <plato/sim/particles.hpp>
 #include <plato/sim/scenario.hpp>
 
 #include <algorithm>
@@ -163,6 +164,9 @@ int run(const Options& options) {
                 names += (names.empty() ? "" : ", ") + name;
             }
             println("  skipped components it does not simulate: {}", names);
+        }
+        if (!run.world().registry().view<sim::ParticleSystem>().empty()) {
+            println("  particle systems stay still here: a GPU moves them, in the sandbox");
         }
     }
 

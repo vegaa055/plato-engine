@@ -17,6 +17,7 @@
 #include "damage.hpp"
 #include "orbit_lab.hpp"
 #include "orbits.hpp"
+#include "particles.hpp"
 #include "voxels.hpp"
 
 namespace sandbox {
@@ -416,6 +417,7 @@ void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
                                 .lighting = request.lighting,
                                 .sky = request.sky,
                                 .sky_orientation = request.sky_orientation,
+                                .particles = world.resources().get<ParticleClouds>().views,
                                 .debug = &world.resources().get<render::DebugDraw>(),
                                 .overlay = request.overlay});
     // Immediate mode: what was drawn this frame is forgotten.
@@ -909,6 +911,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
         // The renderer is not thread-safe: these two run alone (no Access).
         schedule.add(Phase::Extract, "Collect meshes", collect_meshes);
         add_orbit_drawing(schedule);
+        add_particle_systems(schedule);
         add_voxel_systems(schedule); // after Collect meshes: it adds to the RenderList
         schedule.add(Phase::Render, "Draw", draw);
     }

@@ -1,0 +1,49 @@
+{
+  "$type": "plato.Scenario@1",
+  "$id": "scenarios.planet_rings",
+  "duration": 864000,
+  "tick": 60,
+  "world": {
+    "entities": [
+      {
+        "name": "ringed system",
+        "components": {
+          "plato.Transform": {},
+          "plato.ReferenceFrame": { "extent": 1e10 },
+          "plato.GravitySystem": {
+            "integrator": { "method": "yoshida4", "max_step": 60 },
+            "warp_integrator": { "method": "yoshida4", "max_step": 300 }
+          }
+        },
+        "children": [
+          { "name": "Planet",
+            "components": {
+              "plato.Transform": { "scale": [1.16464e8, 1.16464e8, 1.16464e8] },
+              "plato.GravitySource": { "gm": 3.7931e16, "radius": 5.8232e7 },
+              "plato.GravityAffected": {},
+              "plato.ParticleSystem": {
+                "step": 60,
+                "size": 1.0,
+                "brightness": 0.03,
+                "clouds": [
+                  { "normal": [0, 1, 0], "seed": 3,
+                    "disk": { "count": 1000000, "inner": 7.45e7, "outer": 1.4e8, "thickness": 2e4,
+                              "inner_color": [0.75, 0.6, 0.45], "outer_color": [0.95, 0.88, 0.75] } }
+                ]
+              },
+              "sandbox.Model": { "mesh": "sandbox.meshes.planet", "material": "sandbox.materials.planet",
+                                 "tint": [0.95, 0.8, 0.55] } } },
+          { "name": "Moon",
+            "components": {
+              "plato.Transform": { "scale": [3e6, 3e6, 3e6] },
+              "plato.GravitySource": { "gm": 3e12, "radius": 1.5e6 },
+              "plato.GravityAffected": {},
+              "plato.InitialOrbit": { "around": "Planet",
+                "elements": { "semi_major_axis": 1.18e8, "eccentricity": 0.004 } },
+              "sandbox.Model": { "mesh": "sandbox.meshes.moon", "material": "sandbox.materials.chalk",
+                                 "tint": [0.9, 0.9, 0.95] } } }
+        ]
+      }
+    ]
+  }
+}

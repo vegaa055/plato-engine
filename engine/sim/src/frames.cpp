@@ -7,6 +7,7 @@
 #include <plato/sim/frames.hpp>
 #include <plato/sim/integrators.hpp>
 #include <plato/sim/nbody.hpp>
+#include <plato/sim/particles.hpp>
 #include <plato/sim/rails.hpp>
 
 #include <algorithm>
@@ -192,6 +193,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto added = register_integrator_types(types); !added) {
         return added;
     }
+    if (auto added = register_particle_types(types); !added) {
+        return added;
+    }
     if (auto added = register_gravity_types(types); !added) {
         return added;
     }
@@ -206,6 +210,9 @@ Result<> add_components(ecs::ComponentTypes& components) {
         return added;
     }
     if (auto added = add_rail_components(components); !added) {
+        return added;
+    }
+    if (auto added = add_particle_components(components); !added) {
         return added;
     }
     return add_gravity_components(components);

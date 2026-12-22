@@ -3,6 +3,7 @@
 #   plato_add_shaders(<target>
 #       SOURCES      a.slang b.slang      # files with entry points ([shader("vertex")] ...)
 #       INCLUDE_DIRS lib/                 # where `import` finds shared modules
+#       [FLAGS       -fp-mode precise]    # more slangc arguments, for all of these
 #       [OUTPUT_DIR  <dir>])              # default: <build>/bin/shaders
 #
 # Each source becomes <OUTPUT_DIR>/<name>.spv, one SPIR-V module holding all of its
@@ -45,7 +46,7 @@ set(PLATO_SLANG_FLAGS
     CACHE INTERNAL "slangc arguments for every shader")
 
 function(plato_add_shaders target)
-    cmake_parse_arguments(ARG "" "OUTPUT_DIR" "SOURCES;INCLUDE_DIRS" ${ARGN})
+    cmake_parse_arguments(ARG "" "OUTPUT_DIR" "SOURCES;INCLUDE_DIRS;FLAGS" ${ARGN})
     if(NOT ARG_OUTPUT_DIR)
         set(ARG_OUTPUT_DIR "${PLATO_SHADER_OUTPUT_DIR}")
     endif()
@@ -57,7 +58,7 @@ function(plato_add_shaders target)
 
     set(include_args "")
     set(manifest "compiler\t${PLATO_SLANGC}\n")
-    foreach(flag IN LISTS PLATO_SLANG_FLAGS)
+    foreach(flag IN LISTS PLATO_SLANG_FLAGS ARG_FLAGS)
         string(APPEND manifest "arg\t${flag}\n")
     endforeach()
     foreach(dir IN LISTS ARG_INCLUDE_DIRS)
@@ -76,7 +77,8 @@ function(plato_add_shaders target)
         add_custom_command(
             OUTPUT "${output}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${ARG_OUTPUT_DIR}"
-            COMMAND "${PLATO_SLANGC}" "${source}" ${PLATO_SLANG_FLAGS} ${include_args}
+            COMMAND "${PLATO_SLANGC}" "${source}" ${PLATO_SLANG_FLAGS} ${ARG_FLAGS}
+                    ${include_args}
                     -o "${output}" -depfile "${output}.d"
             DEPENDS "${source}"
             DEPFILE "${output}.d"

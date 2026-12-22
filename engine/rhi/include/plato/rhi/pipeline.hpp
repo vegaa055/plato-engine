@@ -4,6 +4,8 @@
 // the shaders' reflection, merged across stages. Rendering is dynamic (no render pass
 // objects); viewport and scissor are dynamic state, so a pipeline survives resizes.
 //
+// Compute pipelines are the same, with one stage and no fixed-function state.
+//
 // Vertex data is described in C++ (VertexLayout: stride, and per attribute its
 // location, format and offset) and checked against the vertex shader's reflected
 // inputs: every input the shader reads must be supplied, in the format it expects.
@@ -115,6 +117,45 @@ private:
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorSetLayout> set_layouts_{};
+    PushConstantBlock push_constants_{};
+};
+
+struct ComputePipelineDesc {
+    std::string_view name;
+    ShaderStage stage;
+};
+
+/// A compute pipeline and its layout. Move-only; destroys them. Buffers are reached
+/// through device addresses in the push constants, as everywhere; a module that
+/// declares descriptors is refused until something needs them.
+class ComputePipeline {
+public:
+    [[nodiscard]] static Result<ComputePipeline> create(const Device& device,
+                                                        const ComputePipelineDesc& desc);
+
+    ComputePipeline() = default;
+    ~ComputePipeline();
+    ComputePipeline(const ComputePipeline&) = delete;
+    ComputePipeline& operator=(const ComputePipeline&) = delete;
+    ComputePipeline(ComputePipeline&& other) noexcept;
+    ComputePipeline& operator=(ComputePipeline&& other) noexcept;
+
+    [[nodiscard]] VkPipeline handle() const noexcept { return pipeline_; }
+    [[nodiscard]] const PushConstantBlock& push_constants() const noexcept {
+        return push_constants_;
+    }
+    [[nodiscard]] explicit operator bool() const noexcept { return pipeline_ != VK_NULL_HANDLE; }
+
+    /// Bind it, push `size` bytes of constants (asserted to match the shader's block) and
+    /// run `groups` workgroups in a row.
+    void dispatch(VkCommandBuffer cmd, const void* constants, u32 size, u32 groups) const;
+
+private:
+    void destroy() noexcept;
+
+    VkDevice device_ = VK_NULL_HANDLE;
+    VkPipeline pipeline_ = VK_NULL_HANDLE;
+    VkPipelineLayout layout_ = VK_NULL_HANDLE;
     PushConstantBlock push_constants_{};
 };
 

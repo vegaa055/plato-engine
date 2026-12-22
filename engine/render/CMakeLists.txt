@@ -1,6 +1,7 @@
 # plato::render: draws frames on top of plato::rhi: frame architecture, shader library
 # (hot reload), meshes with a reverse-Z depth buffer, camera, materials, debug lines,
-# sun shadows (cascaded shadow maps), a baked sky and point-sprite stars.
+# sun shadows (cascaded shadow maps), a baked sky, point-sprite stars and
+# particle clouds from GPU buffers.
 
 add_library(plato_render
     src/camera.cpp
@@ -9,6 +10,7 @@ add_library(plato_render
     src/environment.cpp
     src/material.cpp
     src/mesh_pass.cpp
+    src/particle_pass.cpp
     src/renderer.cpp
     src/shader_library.cpp
     src/shader_pipeline.cpp
@@ -28,7 +30,7 @@ plato_set_compile_options(plato_render)
 # this target so the shaders are always up to date.
 plato_add_shaders(plato_render_shaders
     SOURCES      shaders/background.slang shaders/debug.slang shaders/mesh.slang
-                 shaders/sky_bake.slang shaders/stars.slang
+                 shaders/particles.slang shaders/sky_bake.slang shaders/stars.slang
     INCLUDE_DIRS shaders/lib
 )
 add_dependencies(plato_render plato_render_shaders)

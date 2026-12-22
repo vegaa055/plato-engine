@@ -58,6 +58,7 @@ add_test(NAME plato_runtime_tests COMMAND plato_runtime_tests)
 add_executable(plato_rhi_tests
     main.cpp
     rhi/test_buffer.cpp
+    rhi/test_compute_pipeline.cpp
     rhi/test_deletion_queue.cpp
     rhi/test_gpu_profiler.cpp
     rhi/test_device.cpp
@@ -74,6 +75,7 @@ add_test(NAME plato_rhi_tests COMMAND plato_rhi_tests)
 set(PLATO_TEST_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
 plato_add_shaders(plato_test_shaders
     SOURCES    shaders/reflect_test.slang shaders/pipeline_test.slang
+               shaders/compute_test.slang shaders/compute_bound_test.slang
     OUTPUT_DIR ${PLATO_TEST_SHADER_DIR}
 )
 add_dependencies(plato_rhi_tests plato_test_shaders)
@@ -115,6 +117,7 @@ add_executable(plato_render_tests
     render/test_camera.cpp
     render/test_debug_draw.cpp
     render/test_mesh.cpp
+    render/test_particles.cpp
     render/test_shader_library.cpp
     render/test_space_look.cpp
 )
@@ -170,6 +173,7 @@ add_executable(plato_sim_tests
     sim/test_gravity_tree.cpp
     sim/test_integrators.cpp
     sim/test_orbit.cpp
+    sim/test_particles.cpp
     sim/test_patched_conics.cpp
     sim/test_rails.cpp
     sim/test_scenario.cpp
@@ -179,6 +183,17 @@ target_link_libraries(plato_sim_tests PRIVATE plato::sim doctest::doctest)
 target_compile_definitions(plato_sim_tests PRIVATE PLATO_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets")
 plato_set_compile_options(plato_sim_tests)
 add_test(NAME plato_sim_tests COMMAND plato_sim_tests)
+
+# --- particles: the GPU solver against the CPU (skipped without a GPU) -------------
+add_executable(plato_particles_tests
+    main.cpp
+    particles/test_solver.cpp
+)
+target_link_libraries(plato_particles_tests PRIVATE plato::particles doctest::doctest)
+target_compile_definitions(plato_particles_tests PRIVATE
+    PLATO_PARTICLE_SHADER_DIR="${PLATO_SHADER_OUTPUT_DIR}")
+plato_set_compile_options(plato_particles_tests)
+add_test(NAME plato_particles_tests COMMAND plato_particles_tests)
 
 # --- physics: rigid bodies through Jolt -----------------------------------------
 add_executable(plato_physics_tests
@@ -199,6 +214,12 @@ add_test(NAME plato_physics_tests COMMAND plato_physics_tests)
 add_test(NAME simrun_cluster_collision
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/cluster_collision.scenario.json
                  --duration 0.25 --quiet)
+add_test(NAME simrun_galaxy_collision
+         COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/galaxy_collision.scenario.json
+                 --duration 0.25 --quiet)
+add_test(NAME simrun_planet_rings
+         COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/planet_rings.scenario.json
+                 --duration 86400 --quiet)
 add_test(NAME simrun_sun_earth_moon
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/sun_earth_moon.scenario.json
                  --duration 2592000 --quiet --assets ${PROJECT_SOURCE_DIR}/assets)

@@ -115,6 +115,7 @@
 #include <plato/reflect/registry.hpp>
 #include <plato/render/renderer.hpp>
 #include <plato/runtime/main_loop.hpp>
+#include <plato/sim/particles.hpp>
 #include <plato/ui/debug_ui.hpp>
 #include <plato/ui/inspector.hpp>
 #include <plato/ui/stats.hpp>
@@ -136,6 +137,7 @@
 #include "diagnostics.hpp"
 #include "orbit_lab.hpp"
 #include "orbits.hpp"
+#include "particles.hpp"
 #include "scene.hpp"
 #include "screenshot.hpp"
 #include "voxels.hpp"
@@ -700,6 +702,25 @@ public:
     }
     /// Whether a screenshot was asked for and never written.
     [[nodiscard]] bool screenshot_pending() const noexcept { return !capture_path_.empty(); }
+    void report_particles() const {
+        const auto* gpu = world_.resources().find<ParticleClouds>();
+        if (gpu != nullptr && gpu->solver && gpu->solver->stats().submissions > 0) {
+            const particles::SolverStats stats = gpu->solver->stats();
+            u32 drawn = 0;
+            f64 draw_ms = 0.0;
+            if (renderer_ != nullptr) {
+                const render::RendererStats drawing = renderer_->stats();
+                drawn = drawing.particles;
+                for (const rhi::GpuTiming& zone : drawing.gpu_zones) {
+                    draw_ms += zone.name == "Particles" ? zone.milliseconds : 0.0;
+                }
+            }
+            PLATO_LOG_INFO("Particles: {} drawn in the last frame in {:.2f} ms of GPU; {} steps "
+                           "in {} submissions, {:.2f} ms each lately",
+                           drawn, draw_ms, stats.steps, stats.submissions, stats.step_ms);
+        }
+    }
+
     [[nodiscard]] const VoxelRendering& voxels() const {
         return world_.resources().get<VoxelRendering>();
     }
@@ -752,6 +773,9 @@ private:
         }
         if (on("Rigid bodies")) {
             warp_limit_.tighten(physics::physics_warp_limit(world_, clock.tick_seconds()));
+        }
+        if (on("Particles")) {
+            warp_limit_.tighten(sim::particle_warp_limit(world_));
         }
         // Thrust is integrated one step a tick: no warp while the engine burns.
         for (auto [entity, controls] : world_.registry().view<ShipControls>().each()) {
@@ -996,6 +1020,7 @@ private:
         orbits_ui(world_, frame.loop.clock().sim_time());
         orbit_lab_ui(world_);
         gravity_ui(world_);
+        particles_ui(world_);
         rigid_body_ui(world_);
         ImGui::Checkbox("ImGui demo window", &show_demo_);
         ImGui::End();
@@ -1236,6 +1261,15 @@ private:
             const dvec3 scale = glm::abs(at.scale);
             radius = std::max(radius, (own ? 0.0 : glm::length(at.position)) +
                                           size * std::max({scale.x, scale.y, scale.z}));
+        }
+        for (auto [entity, system] : registry.view<sim::ParticleSystem>().each()) {
+            if (entity == frame || ecs::frame_of(registry, entity) == frame) {
+                const f64 out =
+                    entity == frame
+                        ? 0.0
+                        : glm::length(ecs::compute_world_transform(registry, entity).position);
+                radius = std::max(radius, out + sim::particle_extent(system));
+            }
         }
         if (const auto* lab = registry.try_get<OrbitLab>(frame)) {
             radius = std::max(radius, lab->semi_major_axis);
@@ -1597,6 +1631,7 @@ int main(int argc, char** argv) {
                 .components = &components,
                 .puff = puff ? std::move(*puff) : assets::AssetHandle<ecs::PrefabDef>{}},
                std::move(render_library));
+    init_particles(world, renderer ? &renderer->device() : nullptr);
     const auto ship = load_scene(world, scene);
     if (!ship) {
         PLATO_LOG_FATAL("Could not load the scene {}: {}", scene_name, ship.error());
@@ -1688,6 +1723,7 @@ int main(int argc, char** argv) {
         PLATO_LOG_INFO("Shadows: {} cascades, {} caster draws in the last frame; {} stars, "
                        "sky baked {} times",
                        stats.shadow_cascades, stats.shadow_draws, stats.stars, stats.sky_bakes);
+        app.report_particles();
         const VoxelRendering& voxels = app.voxels();
         PLATO_LOG_INFO(
             "Voxels: {} edits, {} chunk meshes made ({:.2f} ms each on average)", voxels.edits,
