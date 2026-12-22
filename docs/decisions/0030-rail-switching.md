@@ -128,7 +128,7 @@ Until now physics refused a body that had both ("one mover at a time").
   - Jolt's symplectic Euler at the tick rate leaves about ωdt/2 in eccentricity per visit.
   - Jolt keeps velocities in single precision: about 10⁻⁷ of the speed per hand-over.
 - **Off rails, a body stays in its frame.**
-  - Physics does not move bodies between frames.
+  - Physics moves other bodies between frames (ADR 0032), but not one with a switch.
   - A coasting body that would cross into another sphere of influence while off rails
     stays in the frame it was in.
 - **Every tick, each switch is measured against each focus.** That is fine for dozens,

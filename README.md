@@ -123,6 +123,10 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   panel rocking on a sprung hinge and a buoy on a 12 m line. A supply pod drifts in and docks
   with its arm. Fly the shuttle's nose into the core's port, slowly, to dock; U undocks.
   The tug is a craft of three parts held by joints that a hard crash breaks (ADR 0031).
+- **Across frames:** a body that flies out of its frame goes on in the next one, and the
+  camera following a craft goes with it. Fly the shuttle out of the rigid body lab to the
+  planet, and its moonlet leaves its rails as you come near: hit it, or carve it with the
+  mouse (ADR 0032).
 - **Time warp:** `[` and `]` go from 1/16 to about a million times real time, and `\` back
   to normal. High warp makes ticks longer, not less exact; what cannot keep up (the star
   cluster, above about x336) holds it back, and the stats panel's Simulation section says
@@ -236,7 +240,8 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--scenario FILE` (start from a scenario's world; it may have no ship),
                `--no-parallel` (every system on the main thread), `--threads N`,
                `--inspector` (open the inspector on the ship),
-               `--camera-frame NAME` (start the camera in a reference frame);
+               `--camera-frame NAME` (start the camera in a reference frame),
+               `--pilot NAME` (fly a craft, followed);
                F5 / F9 quick-save and quick-load
 assets/        source assets, copied to <build>/bin/assets; with hot reload, apps read and
                watch this folder itself. sandbox/scene.world.json is the sandbox's scene

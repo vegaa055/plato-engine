@@ -106,6 +106,17 @@ private:
     std::unordered_map<ecs::Entity, FrameId> ids_;
 };
 
+/// Puts an entity's and its descendants' world transforms, latest and previous, through
+/// `change` (Frames::pose of the old frame in the new): the frame they are measured in has
+/// changed under them. Interpolation then draws them going on from where they were.
+void change_frame(ecs::Registry& registry, ecs::Entity entity, const ecs::Transform& change);
+
+/// Makes an entity a child of `frame` (null: the world), where it is now: its Transform
+/// and world transforms re-expressed with `frames`, which must hold both frames as they
+/// are now. Its velocities are the caller's to convert (Frames::motion).
+[[nodiscard]] Result<> move_into_frame(ecs::World& world, ecs::Entity entity, ecs::Entity frame,
+                                       const Frames& frames);
+
 /// Registers plato.ReferenceFrame, plato.IntegratorDef, and the gravity (nbody.hpp) and
 /// rail (rails.hpp) components.
 [[nodiscard]] Result<> register_types(reflect::TypeRegistry& types);

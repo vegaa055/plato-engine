@@ -130,8 +130,9 @@ lines and a live energy-drift graph, that also runs headless from `simrun`.
 | 5.5 ✅ | On-rails ↔ off-rails | Distant bodies propagate analytically and are promoted to full simulation near the action, then demoted again without losing their state; rail switches about foci, handed over at the end of a tick (ADR 0030) |
 | 5.6 ✅ | Constraints | Docking (fixed and hinge constraints), tethers, multi-part ships; joints as entities naming bodies by key, a recorded pose, breaking that carries only its strength, docking ports (ADR 0031) |
 
-**Milestone 5:** fly a Newtonian ship around a voxel asteroid that is itself in orbit, collide
-with it, dig into it, and dock with a station.
+**Milestone 5 ✅:** fly a Newtonian ship around a voxel asteroid that is itself in orbit, collide
+with it, dig into it, and dock with a station. Bodies cross from frame to frame, so the shuttle
+flies from the station to the orbiting moonlet (ADR 0032).
 
 ---
 

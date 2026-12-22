@@ -1794,6 +1794,86 @@ struct PhysicsWorld::Impl {
         }
     }
 
+    // --- Across frames (ADR 0032) ---------------------------------------------------------
+
+    /// Moves each dynamic body that has left its frame, or come within another's extent,
+    /// into that frame: its position, rotation and velocities re-expressed there, and its
+    /// world transforms with them, so it is drawn going on from where it was. It is made
+    /// again in that frame's space next tick. Bodies joined together go together, or stay;
+    /// one held to its frame stays, and so does one with rails to go back on.
+    void cross_frames(ecs::World& world) {
+        const ecs::Registry& registry = world.registry();
+        std::map<ecs::Entity, ecs::Entity> wanted; ///< body -> the frame it is in now
+        for (const auto& [entity, link] : links) {
+            if (!link.dynamic || registry.all_of<sim::RailSwitch>(entity)) {
+                continue; // a switch's rails are its frame's (ADR 0030)
+            }
+            const sim::Frames::Located at = frames.locate(link.position, link.space);
+            if (at.frame != link.space && carried_by(at.frame) == ecs::null_entity) {
+                wanted[entity] = at.frame;
+            }
+        }
+        if (wanted.empty()) {
+            return;
+        }
+        std::map<ecs::Entity, std::vector<ecs::Entity>> joined;
+        std::set<ecs::Entity> pinned;
+        for (const auto& [entity, joint] : joints) {
+            if (joint.b == ecs::null_entity) {
+                pinned.insert(joint.a);
+            } else {
+                joined[joint.a].push_back(joint.b);
+                joined[joint.b].push_back(joint.a);
+            }
+        }
+        std::set<ecs::Entity> seen;
+        for (const auto& [entity, frame] : wanted) {
+            if (!seen.insert(entity).second) {
+                continue;
+            }
+            std::vector<ecs::Entity> group{entity};
+            bool together = true;
+            for (usize i = 0; i < group.size(); ++i) {
+                const ecs::Entity member = group[i];
+                const auto want = wanted.find(member);
+                together = together && !pinned.contains(member) && want != wanted.end() &&
+                           want->second == frame;
+                for (const ecs::Entity other : joined[member]) {
+                    if (seen.insert(other).second) {
+                        group.push_back(other);
+                    }
+                }
+            }
+            if (together) {
+                for (const ecs::Entity member : group) {
+                    move_body(world, member, frame);
+                }
+            }
+        }
+    }
+
+    void move_body(ecs::World& world, ecs::Entity entity, ecs::Entity frame) {
+        ecs::Registry& registry = world.registry();
+        const ecs::Entity from = links.at(entity).space;
+        const RigidBody& body = registry.get<RigidBody>(entity);
+        const ecs::Transform& transform = registry.get<ecs::Transform>(entity);
+        const sim::Motion there = frames.motion({.position = transform.position,
+                                                 .velocity = body.velocity,
+                                                 .orientation = transform.rotation,
+                                                 .angular_velocity = body.angular_velocity},
+                                                from, frame);
+        if (auto moved = sim::move_into_frame(world, entity, frame, frames); !moved) {
+            PLATO_LOG_WARN("Rigid bodies: {} stays in {}: {}", describe(registry, entity),
+                           frames.name(from), moved.error().message);
+            return;
+        }
+        RigidBody& now = registry.get<RigidBody>(entity); // set_parent may add components
+        now.velocity = there.velocity;
+        now.angular_velocity = there.angular_velocity;
+        PLATO_LOG_INFO("Rigid bodies: {} went from {} into {}", describe(registry, entity),
+                       frames.name(from), frames.name(frame));
+    }
+
     void sync_in(ecs::World& world) {
         ecs::Registry& registry = world.registry();
         frames = sim::Frames::now(registry);
@@ -1983,6 +2063,7 @@ void PhysicsWorld::step(ecs::World& world, f64 dt, f64 normal_dt, JobSystem* job
         impl.last_steps = steps;
     }
     impl.sync_out(world);
+    impl.cross_frames(world);
 }
 
 void PhysicsWorld::sync(ecs::World& world) {

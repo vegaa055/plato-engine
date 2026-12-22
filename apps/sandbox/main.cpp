@@ -58,7 +58,8 @@
 //   --resize-stress                          resize, minimize and restore the window
 //                                            and toggle vsync on a schedule, to test
 //                                            swapchain rebuilds (use with --frames N)
-//   --voxel-stress                           carve and build on the voxel asteroid
+//   --voxel-stress                           carve and build on the voxel body nearest
+//                                            the camera
 //                                            every few frames, aiming from the camera,
 //                                            to test edits, meshing and uploads
 //   --screenshot FILE                        save a frame as a PNG: near the end of a
@@ -74,6 +75,8 @@
 //   --camera-frame NAME                      start the camera in the reference frame
 //                                            named NAME (e.g. "far station"), near its
 //                                            origin
+//   --pilot NAME                             fly the craft named NAME (as Tab does) with
+//                                            the camera following it
 //
 // Shader hot reload: while the sandbox runs, edit engine/render/shaders/*.slang and save;
 // the scene updates within a second. A compile error is logged and the previous
@@ -170,6 +173,7 @@ struct Options {
     bool inspector = false;   ///< open the inspector at start
     bool diagnostics = false; ///< open the Diagnostics window at start
     std::string camera_frame; ///< start the camera in this frame (by name)
+    std::string pilot;        ///< fly this craft at start, followed (by name)
     std::string gpu;
     std::string world;      ///< a world file to start from, instead of sandbox.scene
     std::string scenario;   ///< a scenario, whose world to start from
@@ -249,6 +253,8 @@ Options parse_options(std::span<char*> args) {
             options.inspector = true;
         } else if (arg == "--diagnostics") {
             options.diagnostics = true;
+        } else if (arg == "--pilot" && has_value) {
+            options.pilot = args[++i];
         } else if (arg == "--camera-frame" && has_value) {
             options.camera_frame = args[++i];
         } else if (arg == "--time-scale" && has_value) {
@@ -684,7 +690,8 @@ public:
     [[nodiscard]] bool render_failed() const noexcept { return render_failed_; }
     void open_diagnostics() noexcept { show_diagnostics_ = true; }
     /// Opens the inspector on the ship.
-    /// Carve and build on the first voxel body every few frames (--voxel-stress).
+    /// Carve and build on the voxel body nearest the camera every few frames
+    /// (--voxel-stress).
     void set_voxel_stress(bool on) noexcept { voxel_stress_ = on; }
     /// Save frame `frame` to `path` (--screenshot).
     void schedule_screenshot(std::filesystem::path path, u64 frame) {
@@ -700,6 +707,25 @@ public:
     /// Puts the camera in the frame named `name`, near its origin, looking at it.
     /// False if there is no such frame.
     bool start_camera_in(std::string_view name) { return find_and_jump_to(name); }
+
+    /// Flies the craft named `name`, as Tab does, with the camera following it. False if
+    /// no craft has that name.
+    bool start_piloting(std::string_view name) {
+        InputFocus& focus = world_.resources().get<InputFocus>();
+        for (const ecs::Entity entity :
+             world_.registry().view<physics::Craft, physics::CraftControls>()) {
+            const auto* named = world_.registry().try_get<ecs::Name>(entity);
+            if (named == nullptr || named->value != name) {
+                continue;
+            }
+            while (focus.piloted != entity) {
+                toggle_pilot(); // through the craft in turn, the logging and resets with it
+            }
+            set_follow(true);
+            return true;
+        }
+        return false;
+    }
 
     void open_inspector() {
         show_inspector_ = true;
@@ -1145,7 +1171,24 @@ private:
             camera_frame_ =
                 ecs::null_entity; // the frame went (a reload): start again from the world
         }
-        if (follow_ || !auto_frames_) {
+        if (follow_) {
+            // In the followed entity's frame, wherever it goes: the camera's offset from it
+            // and its view turned into the new frame's axes.
+            const ecs::Entity frame =
+                world_.alive(followed()) ? ecs::frame_of(registry, followed()) : camera_frame_;
+            if (frame != camera_frame_) {
+                const std::string from = frames.name(camera_frame_);
+                camera_.position = frames.direction(camera_.position, camera_frame_, frame);
+                camera_.orientation = frames.tree().orientation(
+                    camera_.orientation, frames.id(camera_frame_), frames.id(frame));
+                camera_frame_ = frame;
+                controller_.attach(camera_);
+                PLATO_LOG_INFO("Camera followed into frame '{}' from '{}'", frames.name(frame),
+                               from);
+            }
+            return;
+        }
+        if (!auto_frames_) {
             return;
         }
         const sim::Frames::Located at = frames.locate(camera_.position, camera_frame_);
@@ -1249,19 +1292,28 @@ private:
         cursor.carve = actions().pressed(voxel_carve_action);
         cursor.build = actions().pressed(voxel_build_action);
         if (voxel_stress_) {
-            // From the camera toward a random point near the first body's centre: carve
-            // every 12th frame, build 6 frames later.
-            const ecs::Entity entity = world_.registry().view<Voxels>().front();
+            // From the camera toward a random point near the centre of the voxel body
+            // nearest it: carve every 12th frame, build 6 frames later.
+            const RenderFrame& render_frame = world_.resources().get<RenderFrame>();
+            const dvec3 eye = camera_.position + (follow_ ? ship_shown_ : dvec3(0.0));
+            ecs::Entity entity = ecs::null_entity;
+            dvec3 centre(0.0);
+            for (const ecs::Entity body : world_.registry().view<Voxels>()) {
+                const dvec3 at = render_frame
+                                     .place(world_.registry(), body,
+                                            ecs::compute_world_transform(world_.registry(), body))
+                                     .position;
+                if (entity == ecs::null_entity ||
+                    glm::length(at - eye) < glm::length(centre - eye)) {
+                    entity = body;
+                    centre = at;
+                }
+            }
             if (entity != ecs::null_entity) {
-                const RenderFrame& render_frame = world_.resources().get<RenderFrame>();
-                const dvec3 target =
-                    render_frame
-                        .place(world_.registry(), entity,
-                               ecs::compute_world_transform(world_.registry(), entity))
-                        .position +
-                    voxel_stress_random_.unit_vector() * voxel_stress_random_.uniform(0.0, 4.0);
+                const dvec3 target = centre + voxel_stress_random_.unit_vector() *
+                                                  voxel_stress_random_.uniform(0.0, 4.0);
                 cursor.active = true;
-                cursor.origin = camera_.position + (follow_ ? ship_shown_ : dvec3(0.0));
+                cursor.origin = eye;
                 cursor.direction = glm::normalize(target - cursor.origin);
                 cursor.carve = frame % 12 == 0;
                 cursor.build = frame % 12 == 6;
@@ -1586,6 +1638,11 @@ int main(int argc, char** argv) {
     if (!options.camera_frame.empty() && !app.start_camera_in(options.camera_frame)) {
         PLATO_LOG_WARN("No reference frame named '{}': the camera starts in the world's",
                        options.camera_frame);
+    }
+    if (!options.pilot.empty() && !app.start_piloting(options.pilot)) {
+        PLATO_LOG_WARN("No craft named '{}' to fly (one with plato.Craft and "
+                       "plato.CraftControls)",
+                       options.pilot);
     }
     app.set_voxel_stress(options.voxel_stress);
     if (!options.screenshot.empty()) {

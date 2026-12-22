@@ -153,6 +153,38 @@ Frames::Located Frames::locate(const dvec3& position, ecs::Entity in) const {
     return {.frame = entity(at.frame), .position = at.position};
 }
 
+void change_frame(ecs::Registry& registry, ecs::Entity entity, const ecs::Transform& change) {
+    if (auto* latest = registry.try_get<ecs::WorldTransform>(entity)) {
+        latest->value = ecs::compose(change, latest->value);
+    }
+    if (auto* previous = registry.try_get<ecs::PreviousWorldTransform>(entity)) {
+        previous->value = ecs::compose(change, previous->value);
+    }
+    if (registry.all_of<ecs::FrameOrigin>(entity)) {
+        return; // its descendants are measured from it, which has not changed
+    }
+    for (const ecs::Entity child : ecs::children(registry, entity)) {
+        change_frame(registry, child, change);
+    }
+}
+
+Result<> move_into_frame(ecs::World& world, ecs::Entity entity, ecs::Entity frame,
+                         const Frames& frames) {
+    ecs::Registry& registry = world.registry();
+    const ecs::Entity from = ecs::parent_of(registry, entity);
+    if (from == frame) {
+        return {};
+    }
+    ecs::Transform& transform = registry.get<ecs::Transform>(entity);
+    const ecs::Transform there = frames.transform(transform, from, frame);
+    if (auto moved = ecs::set_parent(world, entity, frame); !moved) {
+        return moved;
+    }
+    registry.get<ecs::Transform>(entity) = there;
+    change_frame(registry, entity, frames.pose(from, frame));
+    return {};
+}
+
 Result<> register_types(reflect::TypeRegistry& types) {
     if (auto added = types.add<ReferenceFrame>("plato.ReferenceFrame"); !added) {
         return std::unexpected(std::move(added.error()));

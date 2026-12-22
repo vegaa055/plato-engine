@@ -184,6 +184,7 @@ add_executable(plato_physics_tests
     main.cpp
     physics/test_collision.cpp
     physics/test_craft.cpp
+    physics/test_crossing.cpp
     physics/test_gravity.cpp
     physics/test_joints.cpp
     physics/test_physics.cpp

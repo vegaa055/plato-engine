@@ -80,23 +80,6 @@ Celestials gather_celestials(const ecs::Registry& registry) {
     return found;
 }
 
-/// Puts an entity and its descendants' world transforms, latest and previous, through
-/// `change`: the frame they are measured in has changed under them.
-void change_frame(ecs::Registry& registry, ecs::Entity entity, const ecs::Transform& change) {
-    if (auto* latest = registry.try_get<ecs::WorldTransform>(entity)) {
-        latest->value = ecs::compose(change, latest->value);
-    }
-    if (auto* previous = registry.try_get<ecs::PreviousWorldTransform>(entity)) {
-        previous->value = ecs::compose(change, previous->value);
-    }
-    if (registry.all_of<ecs::FrameOrigin>(entity)) {
-        return; // its descendants are measured from it, which has not changed
-    }
-    for (const ecs::Entity child : ecs::children(registry, entity)) {
-        change_frame(registry, child, change);
-    }
-}
-
 /// Works a craft's path out from where it is, at `time`.
 void start_coast(const ecs::Registry& registry, ecs::Entity entity, const Coast& coast,
                  const Celestials& celestials, f64 time, CoastRun& run) {

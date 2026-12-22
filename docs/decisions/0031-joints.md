@@ -160,8 +160,8 @@ written by nesting.
   pull them square.
 - **A craft's thrust acts at its own centre of mass, not the assembly's.** Its flight assist
   corrects the turning this causes.
-- **Bodies in different frames cannot be joined.** Neither can a body that changes frame:
-  its joints wait until both are in one again.
+- **Bodies in different frames cannot be joined.** Joined bodies change frame together
+  (ADR 0032), and a joint waits while its bodies are in different frames.
 - **Joints are checked against the keys every tick:** fine for hundreds.
 
 ## Left for later
