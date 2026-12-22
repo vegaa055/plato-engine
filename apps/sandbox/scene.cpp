@@ -8,6 +8,7 @@
 #include <plato/ecs/types.hpp>
 #include <plato/physics/bodies.hpp>
 #include <plato/reflect/registry.hpp>
+#include <plato/sim/cluster.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -775,6 +776,9 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
         if (!spawned) {
             return std::unexpected(std::move(spawned.error()));
         }
+        if (auto made = sim::apply_initial_clusters(trial, *context.components); !made) {
+            return std::unexpected(std::move(made.error()));
+        }
         if (auto placed = sim::apply_initial_orbits(trial); !placed) {
             return std::unexpected(std::move(placed.error()));
         }
@@ -798,6 +802,9 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
     auto spawned = ecs::spawn_world(world, scene, context);
     if (!spawned) {
         return std::unexpected(std::move(spawned.error())); // a prefab changed in between
+    }
+    if (auto made = sim::apply_initial_clusters(world, *context.components); !made) {
+        return std::unexpected(std::move(made.error()));
     }
     sim::place_on_rails(world, scene.time);
     if (auto placed = sim::apply_initial_orbits(world); !placed) {

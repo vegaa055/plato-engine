@@ -310,19 +310,35 @@ void gravity_ui(ecs::World& world) {
     }
     ImGui::TextDisabled("SIMD kernel: %s", sim::gravity_simd() ? "SSE2" : "none");
     for (const NamedRun& system : systems) {
-        const sim::GravityRun& run =
-            world.resources().get<sim::GravityRuns>().runs.at(system.entity);
+        sim::GravityRun& run = world.resources().get<sim::GravityRuns>().runs.at(system.entity);
         ImGui::SeparatorText(system.name.c_str());
         if (!run.error.empty()) {
             ImGui::TextColored(error_color, "%s", run.error.c_str());
             continue;
         }
-        // Every evaluation pulls each affected body from every source.
-        const u64 pairs = run.last.evaluations * run.affected.size() * run.sources.size();
+        // The latest evaluation's work, for each of the tick's.
+        const u64 pairs = run.last.evaluations * run.pulls;
         text(std::format("{}{}: {} bodies moved, {} pulling", sim::to_string(run.active().method()),
                          run.warping ? " (warp)" : "", run.affected.size(), run.sources.size()));
         text(std::format("last tick: {} steps, {} evaluations, {:.2f} M pairs", run.last.steps,
                          run.last.evaluations, static_cast<f64>(pairs) / 1e6));
+        if (run.theta > 0.0) {
+            const f64 direct = static_cast<f64>(run.affected.size()) *
+                               static_cast<f64>(std::max<usize>(run.sources.size(), 1));
+            text(std::format("Barnes-Hut, theta {:.2f}: {} cells, {:.1f}% of the direct sum's work",
+                             run.theta, run.tree.stats().nodes,
+                             100.0 * static_cast<f64>(run.pulls) / std::max(direct, 1.0)));
+            ImGui::PushID(system.name.c_str());
+            if (ImGui::SmallButton("Compare with the direct sum")) {
+                static_cast<void>(sim::tree_error(run));
+            }
+            ImGui::PopID();
+            if (run.compared) {
+                text(std::format("typical error {:.1e}, worst {:.1e} (of {} bodies)",
+                                 run.compared->typical, run.compared->worst,
+                                 run.compared->samples));
+            }
+        }
         if (run.probe) {
             text(std::format("energy drift {:+.1e}, worst {:.1e} (F4: graphs)",
                              run.probe->latest.drift.energy, run.probe->worst.energy));

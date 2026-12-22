@@ -115,7 +115,7 @@ The sandbox's 512-star cluster (262k pairs a tick, leapfrog) takes 0.23 ms a tic
   - **Later:** it joins a system when there are bodies to orbit (4.5) or becomes a Jolt
     body that feels the field (Phase 5, ARCHITECTURE §7).
 - **Left for later:**
-  - Barnes–Hut or a fast multipole method, for N in the tens of thousands (at the rate
+  - Barnes–Hut (since done: ADR 0033) or a fast multipole method, for N in the tens of thousands (at the rate
     above, O(N²) is about 48 ms an evaluation at 10k bodies on 4 threads).
   - AVX kernels, which would give the same bits.
   - Individual time steps per body.

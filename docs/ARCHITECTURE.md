@@ -53,8 +53,9 @@ plato-engine/
 │  ├─ geometry/   CPU meshes: primitives, asteroids, shapes as definitions, optimising,
 │  │              cooked .pmesh files
 │  ├─ cook/       asset import (glTF) and the cooker: source files into cooked files
-│  ├─ sim/        reference frames, integrators, N-body gravity, diagnostics, orbits,
-│  │              time warp limits, scenarios and their runs
+│  ├─ sim/        reference frames, integrators, N-body gravity (direct and Barnes–Hut),
+│  │              diagnostics, orbits, time warp limits, star clusters, scenarios and
+│  │              their runs
 │  ├─ physics/    Jolt bridge: rigid bodies and colliders, one space per frame,
 │  │              gravity in falling bubbles (tides, turning frames), craft:
 │  │              thrusters, fuel, reaction wheels, flight assist; voxel bodies
@@ -343,7 +344,7 @@ list is cleared. Trails are the one thing kept, by whoever moves (`render::Trail
 | Reference-frame tree (`sim::FrameTree`, frames as entities) | Barycentric → body-inertial → body-fixed → ship-local (ADR 0019) | 4 |
 | Chunk hash map (`ivec3 → Chunk`) + palette compression | Voxel bodies (`voxel::VoxelVolume`, ADR 0016) | 3 |
 | BVH | Render culling (Jolt has its own for collision) | 3–7 |
-| Octree (Barnes–Hut) | O(N log N) gravity | 6 |
+| Octree (Barnes–Hut; ADR 0033) | O(N log N) gravity | 6 |
 | Spatial hash grid | Particle neighbor search (SPH, collisions) | 6–8 |
 | Quadtree on a cube-sphere | Planet terrain LOD | 6 |
 | Sparse voxel octree | Voxel LOD, ray marching | 7+ |

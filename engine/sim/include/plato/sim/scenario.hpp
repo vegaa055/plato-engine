@@ -16,7 +16,8 @@
 //   }
 //
 // Bodies come from prefabs (`"prefab": "body.earth"`) and start where plato.InitialOrbit
-// puts them: on an orbit, given by its elements, about the parent or a sibling. A run
+// puts them: on an orbit, given by its elements, about the parent or a sibling. A star
+// cluster is one entity with a plato.InitialCluster (cluster.hpp). A run
 // spends a tick as the sandbox would at that time warp (ADR 0024): gravity takes the
 // steps its integrators say, orbits and coasting craft are exact.
 //
@@ -37,6 +38,7 @@
 #include <plato/ecs/world.hpp>
 #include <plato/ecs/world_file.hpp>
 #include <plato/sim/diagnostics.hpp>
+#include <plato/sim/gravity_tree.hpp>
 #include <plato/sim/orbit.hpp>
 
 #include <memory>
@@ -105,10 +107,10 @@ struct ScenarioDef {
 /// The normal tick, s: the sandbox's at x1.
 inline constexpr f64 normal_tick = 1.0 / 60.0;
 
-/// Registers plato.InitialOrbit and plato.Scenario (ecs::register_types and
-/// sim::register_types first).
+/// Registers plato.InitialOrbit, plato.InitialCluster (cluster.hpp) and plato.Scenario
+/// (ecs::register_types and sim::register_types first).
 [[nodiscard]] Result<> register_scenario_types(reflect::TypeRegistry& types);
-/// Lets world files hold plato.InitialOrbit.
+/// Lets world files hold plato.InitialOrbit and plato.InitialCluster.
 [[nodiscard]] Result<> add_scenario_components(ecs::ComponentTypes& components);
 
 /// Places every entity with a plato.InitialOrbit, all worked out before any is moved, and
@@ -173,6 +175,9 @@ public:
     [[nodiscard]] Result<std::string> csv_row();
     /// The drift of each recorded system since the start, now, in `record.systems` order.
     [[nodiscard]] Result<std::vector<Drift>> drifts();
+    /// How far each recorded system's Barnes-Hut tree is from the direct sum, now
+    /// (tree_error()); no samples for one that uses the direct sum.
+    [[nodiscard]] std::vector<TreeError> tree_errors(usize samples = 512);
     /// state_hash() now.
     [[nodiscard]] Result<u64> hash() const;
 

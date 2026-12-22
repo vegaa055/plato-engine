@@ -38,6 +38,9 @@ void on_hierarchy_removed(Registry& registry, Entity entity) {
     }
     if (auto* parent = registry.try_get<Hierarchy>(node.parent); parent != nullptr) {
         --parent->children;
+        if (parent->last_child == entity) {
+            parent->last_child = node.previous_sibling;
+        }
     }
 
     Entity child = node.first_child;

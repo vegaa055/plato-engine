@@ -11,7 +11,8 @@
 // Each tick, "Gravity" (Sim) gathers each system's bodies, advances them with the
 // system's integrator (plato.IntegratorDef, inline) and writes their positions and
 // velocities back. Sources pull each other and the test particles directly (O(N M),
-// gravity.hpp), across the job system when there is enough work. Systems do not pull
+// gravity.hpp), or through a Barnes-Hut tree if the system has a `theta` (O(N log N),
+// gravity_tree.hpp), across the job system when there is enough work. Systems do not pull
 // each other: a system is the whole of what its bodies feel.
 //
 // With a plato.GravityProbe beside it, "Gravity" also measures the system as it runs: its
@@ -33,6 +34,7 @@
 #include <plato/ecs/world.hpp>
 #include <plato/sim/diagnostics.hpp>
 #include <plato/sim/gravity.hpp>
+#include <plato/sim/gravity_tree.hpp>
 #include <plato/sim/integrators.hpp>
 #include <plato/sim/orbit.hpp>
 #include <plato/sim/time_warp.hpp>
@@ -59,6 +61,10 @@ struct GravitySystem {
     /// Plummer softening, m: no pull grows past what it is at this distance. 0: none
     /// (point masses; close passes need small steps).
     f64 softening = 0.0;
+    /// The Barnes-Hut opening angle, 0 to max_theta. 0: the direct sum, exact and O(N^2).
+    /// 0.5 is a few parts in 10^4 off it. Systems of fewer sources than tree_sources use
+    /// the direct sum anyway: it is faster there.
+    f64 theta = 0.0;
     /// Used instead of `integrator` in ticks that would take more than `warp_after` of its
     /// steps (time warp). Adaptive, or with a max_step: how long its steps may get. Not
     /// used if `integrator` is itself adaptive.
@@ -66,9 +72,12 @@ struct GravitySystem {
     u32 warp_after = 8; ///< steps; at least 1
 
     /// The integrators valid, the warp one adaptive or with a max_step; softening finite
-    /// and not negative; warp_after at least 1.
+    /// and not negative; theta 0 to max_theta; warp_after at least 1.
     [[nodiscard]] Result<> validate() const;
 };
+
+/// The fewest sources a tree is used for: about where it starts to be faster (ADR 0033).
+inline constexpr usize tree_sources = 1000;
 
 /// plato.GravitySource: pulls its system's other bodies.
 struct GravitySource {
@@ -117,9 +126,13 @@ struct GravityRun {
     GravitySources field;
     StepStats last; ///< the latest tick's steps
     f64 softening = 0.0;
+    f64 theta = 0.0; ///< 0 when the sources are too few for a tree
+    GravityTree tree;
+    u64 pulls = 0; ///< of a source on a body, or as much work, in the latest evaluation
+    std::optional<TreeError> compared; ///< the latest tree_error(), for a tool to show
     /// Counts the times something other than gravity changed the system: a body joining,
     /// leaving or moved by hand, a gm, a rail or the softening edited. What gravity keeps is only
-    /// kept within one epoch. (Another integrator is not a change: its error is.)
+    /// kept within one epoch. (Another integrator or theta is not a change: its error is.)
     u64 epoch = 0;
     std::optional<ProbeRun> probe; ///< if the system has a plato.GravityProbe
     MeasureMemory measuring;
@@ -150,6 +163,10 @@ void start_gravity(ecs::World& world, f64 time, JobSystem* jobs = nullptr);
 /// A system's energy and momenta now (start_gravity() or step_gravity() first), as its
 /// probe would measure them.
 [[nodiscard]] SystemTotals measure_gravity(GravityRun& run, JobSystem* jobs = nullptr);
+/// How far the system's tree is from the direct sum where its bodies are now, compared on
+/// about `samples` of them (start_gravity() or step_gravity() first). No error for a
+/// system that uses the direct sum. Changes nothing in the run but `compared`.
+[[nodiscard]] TreeError tree_error(GravityRun& run, usize samples = 512, JobSystem* jobs = nullptr);
 /// Advances every system by `dt` from `time` (the tick's start), as "Gravity" does.
 /// Adds GravityRuns if it is missing. `normal_dt`: the normal tick length, of which `dt`
 /// is a whole multiple at high time warp; 0: `dt` is normal.

@@ -26,6 +26,7 @@ namespace plato::ecs {
 struct Hierarchy {
     Entity parent = null_entity;
     Entity first_child = null_entity;
+    Entity last_child = null_entity;
     Entity next_sibling = null_entity;
     Entity previous_sibling = null_entity;
     u32 children = 0;

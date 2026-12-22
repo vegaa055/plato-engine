@@ -19,6 +19,8 @@ void unlink(Registry& registry, Entity entity) {
     }
     if (node.next_sibling != null_entity) {
         registry.get<Hierarchy>(node.next_sibling).previous_sibling = node.previous_sibling;
+    } else {
+        parent.last_child = node.previous_sibling;
     }
     --parent.children;
     node.parent = null_entity;
@@ -62,13 +64,10 @@ Result<void> set_parent(World& world, Entity child, Entity parent, Keep keep) {
         if (parent_node.first_child == null_entity) {
             parent_node.first_child = child;
         } else {
-            Entity last = parent_node.first_child;
-            while (registry.get<Hierarchy>(last).next_sibling != null_entity) {
-                last = registry.get<Hierarchy>(last).next_sibling;
-            }
-            registry.get<Hierarchy>(last).next_sibling = child;
-            node.previous_sibling = last;
+            registry.get<Hierarchy>(parent_node.last_child).next_sibling = child;
+            node.previous_sibling = parent_node.last_child;
         }
+        parent_node.last_child = child;
         ++parent_node.children;
     }
 

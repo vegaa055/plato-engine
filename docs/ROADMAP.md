@@ -142,7 +142,7 @@ flies from the station to the orbiting moonlet (ADR 0032).
 
 | # | Sub-phase | Deliverables |
 |---|---|---|
-| 6.1 | Barnes–Hut | Octree gravity, O(N log N), with θ tunable in the scenario; accuracy compared against direct sum |
+| 6.1 ✅ | Barnes–Hut | Octree gravity, O(N log N), with θ tunable in the scenario; accuracy compared against direct sum; quadrupole cells, star clusters made on loading (ADR 0033) |
 | 6.2 | GPU N-body | Vulkan compute for 10⁵–10⁶ particles (rings, debris disks, galaxy collisions), rendered straight from GPU buffers |
 | 6.3 | Planet LOD | Cube-sphere quadtree terrain, noise or heightmap elevation, cracks fixed between LOD levels |
 | 6.4 | Extreme depth range | Logarithmic depth or multi-frustum rendering, precision test scene (1 mm to 1 AU) |

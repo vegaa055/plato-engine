@@ -1,0 +1,41 @@
+{
+  "$type": "plato.Scenario@1",
+  "$id": "scenarios.cluster_collision",
+  "duration": 60,
+  "tick": 0.05,
+  "record": { "every": 5, "systems": ["clusters"] },
+  "world": {
+    "entities": [
+      {
+        "name": "clusters",
+        "components": {
+          "plato.Transform": {},
+          "plato.ReferenceFrame": { "extent": 3000 },
+          "plato.GravitySystem": {
+            "integrator": { "method": "leapfrog", "max_step": 0.05 },
+            "warp_integrator": { "method": "leapfrog", "max_step": 0.1 },
+            "softening": 1.0,
+            "theta": 0.8
+          },
+          "plato.GravityProbe": { "every_s": 2 }
+        },
+        "children": [
+          { "name": "gold cluster",
+            "components": {
+              "plato.Transform": { "position": [-50, 0, 10], "scale": [0.6, 0.6, 0.6] },
+              "plato.GravityAffected": { "velocity": [2.2, 0, 0] },
+              "plato.InitialCluster": { "bodies": 6000, "gm": 1200, "scale_radius": 18, "seed": 1 },
+              "sandbox.Model": { "mesh": "sandbox.meshes.moon", "material": "sandbox.materials.glow",
+                                 "tint": [1, 0.72, 0.38] } } },
+          { "name": "blue cluster",
+            "components": {
+              "plato.Transform": { "position": [75, 0, -15], "scale": [0.6, 0.6, 0.6] },
+              "plato.GravityAffected": { "velocity": [-3.3, 0, 0] },
+              "plato.InitialCluster": { "bodies": 4000, "gm": 800, "scale_radius": 12, "seed": 2 },
+              "sandbox.Model": { "mesh": "sandbox.meshes.moon", "material": "sandbox.materials.glow",
+                                 "tint": [0.42, 0.66, 1] } } }
+        ]
+      }
+    ]
+  }
+}

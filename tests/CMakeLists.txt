@@ -167,6 +167,7 @@ add_executable(plato_sim_tests
     sim/test_frame_tree.cpp
     sim/test_frames.cpp
     sim/test_gravity.cpp
+    sim/test_gravity_tree.cpp
     sim/test_integrators.cpp
     sim/test_orbit.cpp
     sim/test_patched_conics.cpp
@@ -194,7 +195,10 @@ target_link_libraries(plato_physics_tests PRIVATE plato::physics doctest::doctes
 plato_set_compile_options(plato_physics_tests)
 add_test(NAME plato_physics_tests COMMAND plato_physics_tests)
 
-# --- simrun: the shipped scenario, a month of it, as a program run ----------------
+# --- simrun: the shipped scenarios, a little of each, as program runs -------------
+add_test(NAME simrun_cluster_collision
+         COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/cluster_collision.scenario.json
+                 --duration 0.25 --quiet)
 add_test(NAME simrun_sun_earth_moon
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/sun_earth_moon.scenario.json
                  --duration 2592000 --quiet --assets ${PROJECT_SOURCE_DIR}/assets)

@@ -65,10 +65,15 @@ build\release\bin\simrun.exe assets\scenarios\sun_earth_moon.scenario.json --out
 It writes the recorded bodies' states and the drift of each gravity system as CSV, one row
 per `record.every`, and prints the worst drift and a hash of the final state: two runs that
 agree bit for bit have the same hash. `--duration S` runs another length, `--no-parallel`
-runs on one thread (the same bits), `--threads N`, `--assets DIR`, `--quiet`. Components it
+runs on one thread (the same bits), `--threads N`, `--assets DIR`, `--quiet`, and
+`--theta X` sets the Barnes-Hut opening angle (0: the direct sum). Components it
 does not simulate, such as the sandbox's models, are skipped and named. The sandbox shows
 the same file: `sandbox --scenario assets\scenarios\sun_earth_moon.scenario.json
 --camera-frame "solar system" --time-scale 1048576` (F4 for the energy graph).
+
+`assets/scenarios/cluster_collision.scenario.json` is two star clusters of 10,000 bodies in
+all, colliding under Barnes-Hut gravity (ADR 0033): `sandbox --scenario
+assets\scenarios\cluster_collision.scenario.json --camera-frame clusters`.
 
 ### Shader hot reload
 
@@ -203,7 +208,8 @@ engine/sim/       the simulation's model of space: reference frames (a tree of f
                   common ancestor; plato.ReferenceFrame entities, moved each tick) and
                   integrators (semi-implicit Euler, leapfrog, Yoshida4, RK4, adaptive
                   Dormand-Prince, chosen by a plato.IntegratorDef), N-body gravity
-                  (plato.GravitySystem entities whose children pull and are pulled) and
+                  (plato.GravitySystem entities whose children pull and are pulled; a
+                  Barnes-Hut tree for thousands of them; star clusters to start from) and
                   diagnostics (plato.GravityProbe: energy and momentum drift, CSV)
 engine/ecs/       entities and components (EnTT): transforms with parent-child hierarchy,
                   system phases (Input, Sim, PostSim, Extract, Render) and their schedule,

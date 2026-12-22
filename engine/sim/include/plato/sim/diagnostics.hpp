@@ -1,7 +1,8 @@
 // Diagnostics: is the simulation still right? (ADR 0022)
 //
 // Gravity alone keeps an isolated system's total energy, momentum and angular momentum.
-// Whatever they do in a run is error: the integrator's, its step's, or a bug's. A probe
+// Whatever they do in a run is error: the integrator's, its step's, a Barnes-Hut tree's
+// (which is measured with the exact, direct potential), or a bug's. A probe
 // (plato.GravityProbe beside a plato.GravitySystem) measures them as the system runs,
 // keeps their history, and says how far they have drifted from where they started.
 //

@@ -1,19 +1,22 @@
 // simrun: runs a scenario without a window, and writes what it records (ADR 0025).
 //
-//   simrun SCENARIO [--out FILE] [--duration S] [--threads N] [--no-parallel]
-//                   [--assets DIR] [--quiet]
+//   simrun SCENARIO [--out FILE] [--duration S] [--theta X] [--threads N]
+//                   [--no-parallel] [--assets DIR] [--quiet]
 //
 //   SCENARIO       a plato.Scenario file (assets/scenarios/sun_earth_moon.scenario.json)
 //   --out FILE     write the scenario's record as CSV (default: nothing written)
 //   --duration S   run this long instead, s (a whole number of the scenario's ticks)
+//   --theta X      every gravity system's Barnes-Hut opening angle instead of the
+//                  scenario's: 0 (the direct sum) to 1
 //   --threads N    worker threads (default: one fewer than the hardware threads)
 //   --no-parallel  everything on this thread: the same results, bit for bit
 //   --assets DIR   where prefabs are found (default: the folder the build's assets came
 //                  from, else <bin>/assets)
 //   --quiet        print only the result and failures
 //
-// Prints what it ran, the worst drift of each recorded gravity system, and the state hash:
-// a hash of the whole world at the end, equal only if the state is equal, bit for bit.
+// Prints what it ran, the worst drift of each recorded gravity system, how far its tree (if
+// it uses one) is from the direct sum at the end, and the state hash: a hash of the whole
+// world at the end, equal only if the state is equal, bit for bit.
 // Components it does not know (the sandbox's models) are skipped and named. Exits with 1
 // if the scenario cannot be read or run.
 
@@ -27,6 +30,7 @@
 #include <plato/platform/os.hpp>
 #include <plato/reflect/registry.hpp>
 #include <plato/sim/frames.hpp>
+#include <plato/sim/nbody.hpp>
 #include <plato/sim/scenario.hpp>
 
 #include <algorithm>
@@ -40,6 +44,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace plato;
 
@@ -60,6 +65,7 @@ struct Options {
     std::filesystem::path scenario;
     std::filesystem::path out;
     std::optional<f64> duration;
+    std::optional<f64> theta;
     std::optional<u32> threads;
     std::filesystem::path assets;
     bool parallel = true;
@@ -67,8 +73,8 @@ struct Options {
 };
 
 void usage() {
-    println("usage: simrun SCENARIO [--out FILE] [--duration S] [--threads N] [--no-parallel]\n"
-            "                       [--assets DIR] [--quiet]");
+    println("usage: simrun SCENARIO [--out FILE] [--duration S] [--theta X] [--threads N]\n"
+            "                       [--no-parallel] [--assets DIR] [--quiet]");
 }
 
 template <class T>
@@ -142,6 +148,11 @@ int run(const Options& options) {
         return EXIT_FAILURE;
     }
     sim::ScenarioRun& run = **started;
+    if (options.theta) {
+        for (auto [entity, system] : run.world().registry().view<sim::GravitySystem>().each()) {
+            system.theta = *options.theta;
+        }
+    }
     if (!options.quiet) {
         println("simrun: {}: {} in {} ticks of {} s, {} entities, {}", options.scenario.string(),
                 duration_text(scenario->duration), run.ticks(), scenario->tick_length(),
@@ -224,6 +235,14 @@ int run(const Options& options) {
                 scenario->record.systems[i], worst[i].energy, worst[i].momentum,
                 worst[i].angular_momentum);
     }
+    const std::vector<sim::TreeError> trees = run.tree_errors();
+    for (usize i = 0; i < trees.size(); ++i) {
+        if (trees[i].samples > 0) {
+            println("  {}: tree against direct sum, {} bodies: typical error {:.2e}, worst {:.2e}",
+                    scenario->record.systems[i], trees[i].samples, trees[i].typical,
+                    trees[i].worst);
+        }
+    }
     println("state hash: {:016x}", *hash);
     return EXIT_SUCCESS;
 }
@@ -242,6 +261,12 @@ int main(int argc, char** argv) {
             options.duration = parse<f64>(args[++i]);
             if (!options.duration) {
                 eprintln("simrun: --duration takes seconds, not '{}'", args[i]);
+                return EXIT_FAILURE;
+            }
+        } else if (arg == "--theta" && has_value) {
+            options.theta = parse<f64>(args[++i]);
+            if (!options.theta || !(*options.theta >= 0.0 && *options.theta <= sim::max_theta)) {
+                eprintln("simrun: --theta takes 0 to {}, not '{}'", sim::max_theta, args[i]);
                 return EXIT_FAILURE;
             }
         } else if (arg == "--threads" && has_value) {

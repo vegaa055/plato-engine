@@ -45,10 +45,14 @@ bool gather_members(const ecs::Registry& registry, ecs::Entity system, GravityRu
     run.state.resize(run.affected.size());
     run.field.resize(run.sources.size());
     run.source_body.assign(run.sources.size(), -1);
+    std::unordered_map<ecs::Entity, i64> bodies;
+    bodies.reserve(run.affected.size());
+    for (usize i = 0; i < run.affected.size(); ++i) {
+        bodies.emplace(run.affected[i], static_cast<i64>(i));
+    }
     for (usize k = 0; k < run.sources.size(); ++k) {
-        const auto found = std::find(run.affected.begin(), run.affected.end(), run.sources[k]);
-        if (found != run.affected.end()) {
-            run.source_body[k] = found - run.affected.begin();
+        if (const auto found = bodies.find(run.sources[k]); found != bodies.end()) {
+            run.source_body[k] = found->second;
         }
     }
     run.integrator.reset_step(); // the bodies changed: Dormand–Prince starts afresh
@@ -186,6 +190,7 @@ bool prepare_system(ecs::Registry& registry, ecs::Entity entity, const GravitySy
     changed |= read_bodies(registry, run);
     changed |= run.softening != system.softening;
     run.softening = system.softening;
+    run.theta = run.sources.size() >= tree_sources ? system.theta : 0.0;
     if (changed) {
         ++run.epoch;
     }
@@ -218,7 +223,8 @@ void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySyste
     const auto pull = [&run, softening, jobs](f64 t, std::span<const dvec3> x,
                                               std::span<const dvec3>, std::span<dvec3> a) {
         move_sources(run, t, x);
-        gravity_accelerations(run.field, x, a, softening, jobs);
+        run.tree.accelerations(run.field, x, a, softening, run.theta, jobs);
+        run.pulls = run.tree.stats().pulls();
     };
     advance(system, run, time, dt, normal_dt, pull);
 
@@ -246,11 +252,17 @@ void step_system(ecs::Registry& registry, ecs::Entity entity, const GravitySyste
 constexpr f64 work_per_body = 4.0;
 constexpr f64 work_per_rail = 64.0;
 constexpr f64 work_per_evaluation = 128.0;
+/// A body's share of building the tree, in pulls.
+constexpr f64 tree_work_per_body = 40.0;
 
 /// The longest tick one system can take.
 f64 longest_tick(const GravitySystem& system, const GravityRun& run, f64 normal_dt) {
     const auto bodies = static_cast<f64>(run.affected.size());
-    const f64 work = bodies * (static_cast<f64>(run.sources.size()) + work_per_body) +
+    // The tree's work is only known once it has run; until then, take the direct sum's.
+    const f64 pulls = run.theta > 0.0 && run.pulls > 0
+                          ? static_cast<f64>(run.pulls) + bodies * tree_work_per_body
+                          : bodies * static_cast<f64>(run.sources.size());
+    const f64 work = pulls + bodies * work_per_body +
                      static_cast<f64>(run.rails.size()) * work_per_rail + work_per_evaluation;
     const f64 evaluations = std::max(1.0, gravity_tick_budget / work);
     // What a fixed-step integrator can span, steps no longer than `step`.
@@ -295,6 +307,10 @@ Result<> GravitySystem::validate() const {
     if (!(softening >= 0.0) || !std::isfinite(softening)) {
         return fail(ErrorCode::InvalidData, "softening must be 0 or more metres, not {}",
                     softening);
+    }
+    if (!(theta >= 0.0 && theta <= max_theta)) {
+        return fail(ErrorCode::InvalidData, "theta must be 0 (the direct sum) to {}, not {}",
+                    max_theta, theta);
     }
     if (auto valid = warp_integrator.validate(); !valid) {
         return fail(valid.error().code, "warp_integrator: {}", valid.error().message);
@@ -389,6 +405,17 @@ void step_gravity(ecs::World& world, f64 time, f64 dt, JobSystem* jobs, f64 norm
 
 SystemTotals measure_gravity(GravityRun& run, JobSystem* jobs) {
     return measure(run, jobs);
+}
+
+TreeError tree_error(GravityRun& run, usize samples, JobSystem* jobs) {
+    if (!(run.theta > 0.0)) {
+        run.compared.reset();
+        return {};
+    }
+    move_sources(run, run.state.time, run.state.position);
+    run.compared = compare_with_direct(run.tree, run.field, run.state.position, run.softening,
+                                       run.theta, samples, jobs);
+    return *run.compared;
 }
 
 WarpLimit gravity_warp_limit(const ecs::World& world, f64 normal_dt) {

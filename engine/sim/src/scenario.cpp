@@ -3,6 +3,7 @@
 #include <plato/ecs/hierarchy.hpp>
 #include <plato/ecs/transform.hpp>
 #include <plato/reflect/registry.hpp>
+#include <plato/sim/cluster.hpp>
 #include <plato/sim/frames.hpp>
 #include <plato/sim/nbody.hpp>
 #include <plato/sim/rails.hpp>
@@ -288,11 +289,12 @@ Result<> register_scenario_types(reflect::TypeRegistry& types) {
             return std::unexpected(std::move(added.error()));
         }
     }
-    return {};
+    return register_cluster_types(types);
 }
 
 Result<> add_scenario_components(ecs::ComponentTypes& components) {
-    return components.add<InitialOrbit>();
+    return components.add<InitialOrbit>().and_then(
+        [&components] { return components.add<InitialCluster>(); });
 }
 
 // --- Worlds --------------------------------------------------------------------------
@@ -405,6 +407,9 @@ Result<std::unique_ptr<ScenarioRun>> ScenarioRun::start(const ScenarioDef& scena
     if (auto spawned = ecs::spawn_world(world, scenario.world, spawning); !spawned) {
         return std::unexpected(std::move(spawned.error()));
     }
+    if (auto made = apply_initial_clusters(world, *context.components); !made) {
+        return std::unexpected(std::move(made.error()));
+    }
     place_on_rails(world, run->start_time_);
     if (auto placed = apply_initial_orbits(world); !placed) {
         return std::unexpected(std::move(placed.error()));
@@ -497,6 +502,17 @@ Result<std::vector<Drift>> ScenarioRun::drifts() {
                                             : std::string());
         }
         result.push_back(drift_between(start_totals_[i], measure_gravity(found->second, jobs_)));
+    }
+    return result;
+}
+
+std::vector<TreeError> ScenarioRun::tree_errors(usize samples) {
+    std::vector<TreeError> result;
+    auto& runs = world_.resources().get<GravityRuns>().runs;
+    for (const ecs::Entity system : systems_) {
+        const auto found = runs.find(system);
+        result.push_back(found != runs.end() ? tree_error(found->second, samples, jobs_)
+                                             : TreeError{});
     }
     return result;
 }
