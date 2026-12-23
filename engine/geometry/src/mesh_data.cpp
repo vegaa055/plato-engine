@@ -22,8 +22,13 @@ void flatten(MeshData& mesh) {
         const vec3 normal = cross / length;
         const vec3 color = (a.color + b.color + c.color) / 3.0F;
         const auto base = static_cast<u32>(flat.vertices.size());
-        for (const Vertex* v : {&a, &b, &c}) {
-            flat.vertices.push_back({.position = v->position, .normal = normal, .color = color});
+        for (usize k = 0; k < 3; ++k) {
+            const Vertex& v = mesh.vertices[mesh.indices[t + k]];
+            flat.vertices.push_back(
+                {.position = v.position, .normal = normal, .color = color, .uv = v.uv});
+            if (!mesh.skin.empty()) {
+                flat.skin.push_back(mesh.skin[mesh.indices[t + k]]);
+            }
         }
         flat.indices.insert(flat.indices.end(), {base, base + 1, base + 2});
     }

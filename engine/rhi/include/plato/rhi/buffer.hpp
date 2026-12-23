@@ -135,7 +135,7 @@ public:
     /// The whole image: 2D, 2D array, cube, or 3D.
     [[nodiscard]] VkImageView view() const noexcept { return view_; }
     /// One layer's mip as a 2D image (`layer` < layers(), `mip` < mips()). For an image
-    /// with one of each, view().
+    /// with one of each, or one that is only read, view().
     [[nodiscard]] VkImageView layer_view(u32 layer, u32 mip = 0) const noexcept {
         return layer_views_.empty() ? view_ : layer_views_[mip * layers_ + layer];
     }

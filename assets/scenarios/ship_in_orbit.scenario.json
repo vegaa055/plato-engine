@@ -1,0 +1,108 @@
+{
+  "$type": "plato.Scenario@1",
+  "$id": "scenarios.ship_in_orbit",
+  "duration": 5760,
+  "tick": 60,
+  "world": {
+    "entities": [
+      {
+        "name": "Environment",
+        "components": {
+          "sandbox.Environment": {
+            "def": "sandbox.environment"
+          }
+        }
+      },
+      {
+        "name": "Terra",
+        "components": {
+          "plato.Transform": {
+            "rotation": [
+              0.9744,
+              0.1987,
+              0,
+              0.1052
+            ]
+          },
+          "plato.ReferenceFrame": {
+            "extent": 1000000000.0
+          },
+          "plato.GravitySource": {
+            "gm": 398600441800000.0,
+            "radius": 6371000.0
+          },
+          "sandbox.Rings": {
+            "def": "rings.terra"
+          }
+        },
+        "children": [
+          {
+            "name": "Terra's ground",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {
+                "angular_velocity": [
+                  0,
+                  7.292115e-05,
+                  0
+                ],
+                "extent": 25000000.0
+              },
+              "plato.GroundCollider": {
+                "terrain": "terrain.terra"
+              },
+              "sandbox.Terrain": {
+                "terrain": "terrain.terra"
+              },
+              "sandbox.Atmosphere": {
+                "def": "atmosphere.earth"
+              }
+            }
+          },
+          {
+            "name": "Selene",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {},
+              "plato.GravitySource": {
+                "gm": 4904869500000.0,
+                "radius": 1737400.0
+              },
+              "plato.Orbit": {
+                "elements": {
+                  "semi_major_axis": 60000000.0,
+                  "eccentricity": 0.01,
+                  "inclination": 0.09,
+                  "mean_anomaly": 1.2
+                }
+              },
+              "plato.GroundCollider": {
+                "terrain": "terrain.selene"
+              },
+              "sandbox.Terrain": {
+                "terrain": "terrain.selene"
+              }
+            }
+          },
+          {
+            "name": "explorer",
+            "prefab": "sandbox.prefabs.explorer",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {
+                "extent": 1000
+              },
+              "plato.Orbit": {
+                "elements": {
+                  "semi_major_axis": 6971000.0,
+                  "inclination": 0.35,
+                  "mean_anomaly": 0.6
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

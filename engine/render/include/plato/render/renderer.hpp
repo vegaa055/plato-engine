@@ -81,6 +81,10 @@
 //
 // The renderer only observes: it reads what it is given and never writes simulation
 // state.
+//
+// High-resolution assets (Phase 7.5, ADR 0044): create_texture() puts a texture in the one
+// table that all shaders read; meshes with joints are moved by a compute pass before anything
+// looks at them; and each instance is drawn in the coarsest level of detail that looks the same.
 #pragma once
 
 #include <plato/core/math.hpp>
@@ -99,6 +103,7 @@
 #include <plato/render/terrain.hpp>
 #include <plato/rhi/device.hpp>
 #include <plato/rhi/gpu_profiler.hpp>
+#include <plato/texture/texture_file.hpp>
 
 #include <filesystem>
 #include <memory>
@@ -165,6 +170,9 @@ struct FrameView {
     /// Lines, arrows and trails to draw over the scene. Null: none.
     const DebugDraw* debug = nullptr;
     Culling culling{};
+    /// Meshes are drawn in a coarser level of detail where that is off by no more than this many
+    /// pixels. 0: always in full.
+    f32 detail_pixels = 1.0F;
     /// From light to picture: exposure, tone curve, bloom.
     Film film{};
     /// Since the last frame, for what follows the picture in its own time (the automatic
@@ -198,6 +206,8 @@ struct RendererStats {
     /// that drew them.
     u32 instances = 0;
     u32 meshlets = 0;
+    u32 coarser_instances = 0; ///< drawn in less than full detail
+    u32 moved_instances = 0;   ///< whose vertices joints moved
     u32 draw_commands = 0;
     u32 pipeline_binds = 0;
     /// What the GPU made of them, in the latest frame it has finished (frames_in_flight
@@ -223,6 +233,9 @@ struct RendererStats {
     u64 mesh_bytes = 0;
     u64 mesh_bytes_used = 0;
     u64 uploaded_bytes = 0;
+    /// Textures alive, and the GPU memory of their pixels.
+    usize textures = 0;
+    u64 texture_bytes = 0;
     /// The last frame's passes that ran and that nothing needed, and the barriers between
     /// them; the images made for passes only, and the GPU memory they take.
     u32 passes = 0;
@@ -275,6 +288,10 @@ public:
     [[nodiscard]] Result<MeshHandle> create_mesh(const MeshData& mesh,
                                                  std::span<const geometry::Meshlet> meshlets,
                                                  std::string_view name);
+    /// The same in several levels of detail (geometry::build_detail, or a cooked mesh's), of
+    /// which each instance is drawn in one.
+    [[nodiscard]] Result<MeshHandle>
+    create_mesh(const MeshData& mesh, const geometry::MeshDetail& detail, std::string_view name);
     /// Free a mesh once the GPU has finished with it. Its handle goes stale at once.
     void destroy_mesh(MeshHandle mesh);
     [[nodiscard]] bool has_mesh(MeshHandle mesh) const noexcept;
@@ -286,13 +303,24 @@ public:
     /// Its memory is used again once the GPU has finished with it.
     void destroy_terrain_patch(TerrainPatchHandle patch);
 
+    /// What textures should be read as (texture::read_texture_file).
+    [[nodiscard]] texture::TextureSupport texture_support() const noexcept;
+    /// Upload a texture (copied now; drawn from the next frame on), for materials to name.
+    [[nodiscard]] Result<TextureHandle> create_texture(const texture::TextureData& texture,
+                                                       std::string_view name);
+    /// Free a texture once the GPU has finished with it. Materials go on without it.
+    void destroy_texture(TextureHandle texture);
+
     /// A material from a definition (validated; its pipeline is built now if it is the
-    /// first to need it). `name` is for logs and debuggers.
+    /// first to need it). `name` is for logs and debuggers. `textures`: those the definition
+    /// names; what it names counts for nothing here.
     [[nodiscard]] Result<MaterialHandle> create_material(const MaterialDef& def,
-                                                         std::string_view name);
+                                                         std::string_view name,
+                                                         const MaterialTextures& textures = {});
     /// Change a material in place: instances using it change from the next frame. On
     /// failure (an invalid definition) the material is unchanged.
-    [[nodiscard]] Result<> update_material(MaterialHandle material, const MaterialDef& def);
+    [[nodiscard]] Result<> update_material(MaterialHandle material, const MaterialDef& def,
+                                           const MaterialTextures& textures = {});
     /// Its instances fall back to the default material. The default cannot be destroyed.
     void destroy_material(MaterialHandle material);
     [[nodiscard]] bool has_material(MaterialHandle material) const noexcept;

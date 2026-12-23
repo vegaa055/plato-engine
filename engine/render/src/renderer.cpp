@@ -8,6 +8,7 @@
 #include <plato/rhi/buffer_heap.hpp>
 #include <plato/rhi/deletion_queue.hpp>
 #include <plato/rhi/swapchain.hpp>
+#include <plato/rhi/texture_table.hpp>
 #include <plato/rhi/timeline.hpp>
 #include <plato/rhi/upload.hpp>
 
@@ -111,6 +112,7 @@ struct Renderer::Impl {
     std::optional<LitSet> lit; ///< the shadow map and the sky's light: what is lit needs it
     std::optional<MeshPass> mesh_pass;
     std::optional<CullPass> cull_pass; ///< if and only if there is a mesh pass
+    std::optional<SkinPass> skin_pass;
     std::optional<TerrainPass> terrain_pass;
     std::optional<ParticlePass> particle_pass;
     std::optional<DebugPass> debug_pass;
@@ -121,6 +123,8 @@ struct Renderer::Impl {
     rhi::BufferHeap mesh_heap; ///< the meshes' vertices, meshlets and indices
     MeshStore meshes;
     TerrainStore terrain;
+    std::optional<rhi::TextureTable> texture_table;
+    TextureStore textures;
     MaterialStore materials;
     MaterialHandle default_material;
     /// Each frame's passes. Its transient images (the depth buffer) are shared by the frames
@@ -163,6 +167,8 @@ struct Renderer::Impl {
         uploader.clear();
         meshes.clear();
         mesh_heap.clear();
+        textures.clear();
+        texture_table.reset();
         terrain.clear();
         for (FrameSlot& frame : frames) {
             frame.mesh_data = {};
@@ -182,6 +188,7 @@ struct Renderer::Impl {
         space.clear();
         particle_pass.reset();
         terrain_pass.reset();
+        skin_pass.reset();
         cull_pass.reset();
         mesh_pass.reset();
         lit.reset();
@@ -359,6 +366,9 @@ void Renderer::Impl::reload_shaders() {
     if (cull_pass) {
         std::ranges::copy(cull_pass->shaders(), std::back_inserter(compute));
     }
+    if (skin_pass) {
+        std::ranges::copy(skin_pass->shaders(), std::back_inserter(compute));
+    }
     if (media_pass) {
         std::ranges::copy(media_pass->shaders(), std::back_inserter(compute));
     }
@@ -474,11 +484,20 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
     bool culled = false; // there are meshes, and the GPU chooses which of them are drawn
     if (mesh_pass) {
         const u64 in_use_until = timeline->last_submitted();
+        SkinPass* skins = skin_pass ? &*skin_pass : nullptr;
+        if (skins != nullptr) {
+            skins->begin(deletions, in_use_until);
+        }
+        const MeshAssets assets{.meshes = meshes,
+                                .materials = materials,
+                                .textures = textures,
+                                .default_material = default_material,
+                                .skins = skins};
         auto ready =
             cull_pass->begin(view, extent, cascades, deletions, in_use_until)
                 .and_then([&](const CullViews& views) {
-                    return mesh_pass->prepare(extent, view, meshes, materials, default_material,
-                                              cascades, cascades.count > 0 ? map_size : 0, views,
+                    return mesh_pass->prepare(extent, view, assets, cascades,
+                                              cascades.count > 0 ? map_size : 0, views,
                                               space.space(), frame.mesh_data);
                 })
                 .and_then([&]() -> Result<> {
@@ -486,18 +505,23 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
                         return {};
                     }
                     culled = true;
+                    if (skins != nullptr) {
+                        skins->add_to(*graph);
+                    }
                     return cull_pass->add_first(*graph, mesh_pass->to_cull(), cascades.count,
-                                                deletions, in_use_until);
+                                                deletions, in_use_until, skins);
                 });
         if (!ready) {
             culled = false;
             PLATO_LOG_ERROR("Meshes not drawn: {}", ready.error());
         }
         shadow_map = shadow_pass->add_to(*graph, cascades, *mesh_pass,
-                                         culled ? &*cull_pass : nullptr, mesh_heap);
+                                         culled ? &*cull_pass : nullptr, mesh_heap, skins);
     }
     stats.instances = culled ? mesh_pass->instances() : 0;
     stats.meshlets = culled ? mesh_pass->meshlets() : 0;
+    stats.coarser_instances = culled ? mesh_pass->coarser() : 0;
+    stats.moved_instances = culled && skin_pass ? static_cast<u32>(skin_pass->jobs()) : 0;
     stats.draw_commands = 0;
     stats.pipeline_binds = 0;
     stats.particles = 0;
@@ -526,6 +550,9 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
         }
         if (culled) {
             pass.uses(cull_pass->draws(), Use::IndirectRead);
+            if (skin_pass) {
+                skin_pass->read_by(pass, Use::VertexRead);
+            }
         }
     };
     RenderPass& scene = graph->add_pass("Scene")
@@ -651,7 +678,8 @@ void Renderer::Impl::draw_scene(FrameSlot& frame, const PassContext& pass, const
 
 void Renderer::Impl::draw_meshes(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
                                  const IndirectDraws& written) {
-    stats.pipeline_binds += mesh_pass->record(cmd, batches, written, mesh_heap, lit->handle());
+    stats.pipeline_binds += mesh_pass->record(
+        cmd, batches, written, mesh_heap, {.lit = lit->handle(), .textures = texture_table->set()});
     stats.draw_commands += static_cast<u32>(batches.size());
 }
 
@@ -846,6 +874,16 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
             return std::unexpected(lit.error());
         }
     }
+    auto table = rhi::TextureTable::create(impl->device);
+    if (!table) {
+        return std::unexpected(table.error());
+    }
+    impl->texture_table.emplace(std::move(*table));
+    if (auto skin_pass = SkinPass::create(impl->device, *impl->shaders)) {
+        impl->skin_pass.emplace(std::move(*skin_pass));
+    } else {
+        PLATO_LOG_WARN("No skinning ({}); meshes with joints will not move", skin_pass.error());
+    }
     if (impl->lit) {
         if (auto mesh_pass =
                 MeshPass::create(impl->device, *impl->shaders, light_format, depth_format)) {
@@ -927,6 +965,21 @@ Result<MeshHandle> Renderer::create_mesh(const MeshData& mesh, std::string_view 
 Result<MeshHandle> Renderer::create_mesh(const MeshData& mesh,
                                          std::span<const geometry::Meshlet> meshlets,
                                          std::string_view name) {
+    return create_mesh(
+        mesh, geometry::MeshDetail{.meshlets = {meshlets.begin(), meshlets.end()}, .levels = {}},
+        name);
+}
+
+Result<MeshHandle> Renderer::create_mesh(const MeshData& mesh, const geometry::MeshDetail& detail,
+                                         std::string_view name) {
+    const std::vector<geometry::Meshlet>& meshlets = detail.meshlets;
+    if (!mesh.skin.empty() && (mesh.skin.size() != mesh.vertices.size() ||
+                               mesh.vertices.size() > SkinPass::most_vertices)) {
+        return fail(ErrorCode::InvalidArgument,
+                    "mesh '{}' has {} vertices, of which {} follow joints: all or none do, and at "
+                    "most {}",
+                    name, mesh.vertices.size(), mesh.skin.size(), SkinPass::most_vertices);
+    }
     if (meshlets.empty()) {
         return fail(ErrorCode::InvalidArgument,
                     "mesh '{}' needs vertices, and a multiple of 3 indices of them (has {} and {})",
@@ -945,11 +998,7 @@ Result<MeshHandle> Renderer::create_mesh(const MeshData& mesh,
         r.mesh_heap.free(*range);
         return std::unexpected(uploaded.error());
     }
-    return r.meshes.emplace(GpuMesh{
-        .range = *range,
-        .record = {.vertices = range->address, .meshlets = range->address + packed.meshlets},
-        .meshlets = static_cast<u32>(meshlets.size()),
-        .name = std::string(name)});
+    return r.meshes.emplace(describe_mesh(mesh, detail, *range, packed, name));
 }
 
 void Renderer::destroy_mesh(MeshHandle mesh) {
@@ -979,9 +1028,82 @@ void Renderer::destroy_terrain_patch(TerrainPatchHandle patch) {
     impl_->terrain.destroy(patch, impl_->deletions, impl_->timeline->last_submitted() + 1);
 }
 
-Result<MaterialHandle> Renderer::create_material(const MaterialDef& def, std::string_view name) {
+texture::TextureSupport Renderer::texture_support() const noexcept {
+    return {.block_compression = impl_->device.block_compression()};
+}
+
+Result<TextureHandle> Renderer::create_texture(const texture::TextureData& texture,
+                                               std::string_view name) {
     Impl& r = *impl_;
-    auto entry = make_material(def, name);
+    if (texture.levels.empty()) {
+        return fail(ErrorCode::InvalidArgument, "texture '{}' has no pixels", name);
+    }
+    const bool srgb = texture.srgb();
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    switch (texture.format) {
+    case texture::Format::Rgba8:
+        format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+        break;
+    case texture::Format::Bc5: format = VK_FORMAT_BC5_UNORM_BLOCK; break;
+    case texture::Format::Bc7:
+        format = srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
+        break;
+    }
+    if (texture.format != texture::Format::Rgba8 && !r.device.block_compression()) {
+        return fail(ErrorCode::Unsupported, "texture '{}': this GPU cannot read its format", name);
+    }
+    auto image = rhi::Image::create(
+        r.device, {.name = name,
+                   .extent = {.width = texture.width, .height = texture.height},
+                   .format = format,
+                   .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                   .mips = static_cast<u32>(texture.levels.size())});
+    if (!image) {
+        return fail(image.error().code, "texture '{}': {}", name, image.error().message);
+    }
+    std::vector<rhi::StagingUploader::ImagePart> parts;
+    for (u32 l = 0; l < texture.levels.size(); ++l) {
+        const texture::Level& level = texture.levels[l];
+        parts.push_back({.mip = l,
+                         .extent = {.width = level.width, .height = level.height},
+                         .offset = level.offset});
+    }
+    const auto number = r.texture_table->add(image->view());
+    if (!number) {
+        return fail(number.error().code, "texture '{}': {}", name, number.error().message);
+    }
+    if (auto uploaded = r.uploader.upload(*image, texture.bytes, parts); !uploaded) {
+        r.texture_table->free(*number); // nothing was drawn with it
+        return std::unexpected(uploaded.error());
+    }
+    r.stats.texture_bytes += texture.bytes.size();
+    return r.textures.emplace(GpuTexture{.image = std::move(*image),
+                                         .number = *number,
+                                         .bytes = texture.bytes.size(),
+                                         .name = std::string(name)});
+}
+
+void Renderer::destroy_texture(TextureHandle texture) {
+    Impl& r = *impl_;
+    GpuTexture* gpu = r.textures.get(texture);
+    if (gpu == nullptr) {
+        return;
+    }
+    r.stats.texture_bytes -= gpu->bytes;
+    // As for meshes: a pending upload into it is recorded before any later frame.
+    r.deletions.push(
+        r.timeline->last_submitted() + 1,
+        [table = &*r.texture_table, number = gpu->number, image = std::move(gpu->image)]() mutable {
+            image = {};
+            table->free(number);
+        });
+    r.textures.erase(texture);
+}
+
+Result<MaterialHandle> Renderer::create_material(const MaterialDef& def, std::string_view name,
+                                                 const MaterialTextures& textures) {
+    Impl& r = *impl_;
+    auto entry = make_material(def, name, textures);
     if (!entry) {
         return std::unexpected(std::move(entry.error()));
     }
@@ -995,13 +1117,14 @@ Result<MaterialHandle> Renderer::create_material(const MaterialDef& def, std::st
     return r.materials.emplace(std::move(*entry));
 }
 
-Result<> Renderer::update_material(MaterialHandle material, const MaterialDef& def) {
+Result<> Renderer::update_material(MaterialHandle material, const MaterialDef& def,
+                                   const MaterialTextures& textures) {
     Impl& r = *impl_;
     GpuMaterialEntry* existing = r.materials.get(material);
     if (existing == nullptr) {
         return fail(ErrorCode::NotFound, "no material {}", material);
     }
-    auto entry = make_material(def, existing->name);
+    auto entry = make_material(def, existing->name, textures);
     if (!entry) {
         return std::unexpected(std::move(entry.error()));
     }
@@ -1162,6 +1285,7 @@ RendererStats Renderer::stats() const noexcept {
     stats.terrain_patches_alive = impl_->terrain.size();
     stats.terrain_bytes = impl_->terrain.bytes();
     stats.materials = impl_->materials.size();
+    stats.textures = impl_->textures.size();
     stats.material_pipelines = impl_->mesh_pass ? impl_->mesh_pass->pipeline_count() : 0;
     stats.uploaded_bytes = impl_->uploader.total_bytes();
     stats.width = impl_->swapchain->extent().width;

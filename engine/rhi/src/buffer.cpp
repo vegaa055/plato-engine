@@ -274,7 +274,11 @@ Result<Image> Image::make(const Device& device, const ImageDesc& desc, const Ima
         return std::unexpected(made.error());
     }
     device.set_debug_name(image.view_, desc.name);
-    if (layers > 1 || desc.mips > 1) {
+    // Views of single mips and layers are for rendering or writing into them.
+    constexpr VkImageUsageFlags written = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                          VK_IMAGE_USAGE_STORAGE_BIT;
+    if ((layers > 1 || desc.mips > 1) && (desc.usage & written) != 0) {
         image.layer_views_.resize(usize{layers} * desc.mips, VK_NULL_HANDLE);
         for (u32 index = 0; index < image.layer_views_.size(); ++index) {
             const u32 layer = index % layers;

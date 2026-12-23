@@ -31,6 +31,7 @@
 #include "cull_pass.hpp"
 #include "shader_pipeline.hpp"
 #include "shadow_cascades.hpp"
+#include "skin_pass.hpp"
 
 namespace plato::render {
 
@@ -55,8 +56,14 @@ static_assert(sizeof(GpuMeshlet) == 48);
 struct GpuMesh {
     rhi::BufferRange range;
     GpuMeshRecord record;
-    u32 meshlets = 0;
+    std::vector<geometry::MeshLevel> levels; ///< the finest first; their indices do not count
+    f32 radius = 0.0F;                       ///< round its origin
     std::string name;
+    // For one that joints move:
+    VkDeviceAddress skin = 0;    ///< geometry::SkinVertex; 0: nothing moves it
+    VkDeviceAddress indices = 0; ///< the page's index buffer
+    u32 vertices = 0;
+    u32 joints = 0; ///< how many it needs
 };
 
 /// The same, not on the GPU yet: what goes into the heap.
@@ -64,6 +71,7 @@ struct PackedMesh {
     static constexpr u64 alignment = 16;
     std::vector<std::byte> bytes;
     u64 meshlets = 0; ///< where they begin
+    u64 skin = 0;     ///< where that begins, if the mesh has one
 };
 /// `offset`: of the mesh in its page, bytes: a multiple of `alignment`. `meshlets`: of `mesh`.
 [[nodiscard]] PackedMesh pack_mesh(const MeshData& mesh,
@@ -71,7 +79,27 @@ struct PackedMesh {
 /// The size of that.
 [[nodiscard]] u64 packed_size(const MeshData& mesh, usize meshlets) noexcept;
 
+/// What a mesh in the heap at `range` is, `packed` as pack_mesh() did it.
+[[nodiscard]] GpuMesh describe_mesh(const MeshData& mesh, const geometry::MeshDetail& detail,
+                                    const rhi::BufferRange& range, const PackedMesh& packed,
+                                    std::string_view name);
+
 using MeshStore = SlotMap<GpuMesh, MeshTag>;
+
+/// Which of a mesh's levels to draw when it is `distance` away from its middle: the coarsest that
+/// is off by at most `pixels`. `focal`: how many pixels something one metre large, one metre
+/// ahead takes up; `scale`: the instance's largest.
+[[nodiscard]] u32 level_for(const GpuMesh& mesh, f32 distance, f32 scale, f32 focal,
+                            f32 pixels) noexcept;
+
+/// A texture's GPU copy, and its number in the table.
+struct GpuTexture {
+    rhi::Image image;
+    u32 number = 0;
+    u64 bytes = 0;
+    std::string name;
+};
+using TextureStore = SlotMap<GpuTexture, TextureTag>;
 
 // --- Data the shaders read (mesh.slang); every member 16-byte aligned, so C++ and
 // --- Slang lay them out the same.
@@ -97,13 +125,16 @@ struct GpuFrame {
 };
 static_assert(sizeof(GpuFrame) == 528);
 
+inline constexpr u32 no_texture = 0xFFFFFFFFU;
 struct GpuMaterial {
     vec4 base_color;
     vec4 emissive;
     vec4 params; ///< roughness, metallic, specular, shininess
-    vec4 reserved{0.0F};
+    /// Numbers in the texture table: base colour, normal, surface, emissive.
+    std::array<u32, 4> textures{no_texture, no_texture, no_texture, no_texture};
+    vec4 mapping{1.0F, 1.0F, 1.0F, 0.0F}; ///< uv scale, normal strength
 };
-static_assert(sizeof(GpuMaterial) == 64);
+static_assert(sizeof(GpuMaterial) == 80);
 
 struct GpuInstance {
     vec4 world_x; ///< Rows of the camera-relative world-from-object 3x4.
@@ -148,7 +179,8 @@ struct MaterialKey {
 
 /// A material: what the shaders read, and its pipeline's key.
 struct GpuMaterialEntry {
-    GpuMaterial gpu;
+    GpuMaterial gpu; ///< without its textures' numbers: those are looked up every frame
+    MaterialTextures textures;
     MaterialKey key;
     std::string name;
 };
@@ -156,7 +188,8 @@ struct GpuMaterialEntry {
 using MaterialStore = SlotMap<GpuMaterialEntry, MaterialTag>;
 
 /// A validated definition as the GPU sees it.
-[[nodiscard]] Result<GpuMaterialEntry> make_material(const MaterialDef& def, std::string_view name);
+[[nodiscard]] Result<GpuMaterialEntry> make_material(const MaterialDef& def, std::string_view name,
+                                                     const MaterialTextures& textures = {});
 
 /// One instance's GPU data, minus its material index. The camera's position is
 /// subtracted in double precision (to_camera_relative) before anything becomes float.
@@ -194,9 +227,10 @@ struct DrawBatch {
 class MeshletList {
 public:
     void clear();
-    /// The next instance's, for a draw with this pipeline from this page. A batch is of one
-    /// pipeline and page, and of whole groups.
-    void add(u32 pipeline, u32 page, u32 instance, u32 meshlets, bool both_sides);
+    /// The next instance's, for a draw with this pipeline from this page: `meshlets` of its
+    /// mesh's from `first_meshlet` on. A batch is of one pipeline and page, and of whole groups.
+    void add(u32 pipeline, u32 page, u32 instance, u32 meshlets, bool both_sides,
+             u32 first_meshlet = 0);
 
     [[nodiscard]] std::span<const DrawBatch> batches() const noexcept { return batches_; }
     [[nodiscard]] const std::vector<GpuMeshletRun>& runs() const noexcept { return runs_; }
@@ -211,6 +245,22 @@ private:
     u32 meshlets_ = 0;
 };
 
+/// What instances and materials name.
+struct MeshAssets {
+    const MeshStore& meshes;
+    const MaterialStore& materials;
+    const TextureStore& textures;
+    MaterialHandle default_material;
+    SkinPass* skins = nullptr; ///< null: meshes with joints stay as they were modelled
+};
+
+/// The descriptor sets meshes are drawn with: LitSet's, and the texture table's. Null if no
+/// material's shader reads it.
+struct MeshSets {
+    VkDescriptorSet lit = VK_NULL_HANDLE;
+    VkDescriptorSet textures = VK_NULL_HANDLE;
+};
+
 class MeshPass {
 public:
     [[nodiscard]] static Result<MeshPass> create(const rhi::Device& device, ShaderLibrary& shaders,
@@ -222,11 +272,10 @@ public:
 
     /// Writes the frame's data into `frame_buffer` (grown if needed: the GPU must be done
     /// with it) and lists the draws; records nothing. Instances whose mesh is gone are
-    /// skipped; a missing material means `default_material`. `views`: CullPass::begin's;
-    /// `space`: SpaceData's.
+    /// skipped; a missing material means the default one. What joints move is left for the
+    /// SkinPass to do. `views`: CullPass::begin's; `space`: SpaceData's.
     [[nodiscard]] Result<> prepare(VkExtent2D extent, const FrameView& view,
-                                   const MeshStore& meshes, const MaterialStore& materials,
-                                   MaterialHandle default_material, const CascadeSet& cascades,
+                                   const MeshAssets& assets, const CascadeSet& cascades,
                                    u32 shadow_map_size, const CullViews& views,
                                    VkDeviceAddress space, rhi::Buffer& frame_buffer);
     /// What prepare() listed; nothing if it failed.
@@ -237,12 +286,14 @@ public:
     /// Of the instances; the casters' are not counted again.
     [[nodiscard]] u32 meshlets() const noexcept { return opaque_.meshlets() + blended_.meshlets(); }
 
+    /// Of the instances: how many are drawn in less than full detail.
+    [[nodiscard]] u32 coarser() const noexcept { return coarser_; }
+
     /// Inside dynamic rendering with a depth attachment: opaque() or blended(), as the GPU
-    /// wrote them at `written`. `lit`: LitSet's; null if every material is
-    /// unlit. Returns the pipelines bound.
+    /// wrote them at `written`. Returns the pipelines bound.
     u32 record(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
                const IndirectDraws& written, const rhi::BufferHeap& heap,
-               VkDescriptorSet lit) const;
+               const MeshSets& sets) const;
     /// Inside dynamic rendering into cascade `index`'s layer of the shadow map: the shadow
     /// casters (opaque, casting), with `depth_only` (mesh.slang's vs_shadow).
     void record_casters(VkCommandBuffer cmd, const rhi::GraphicsPipeline& depth_only, u32 index,
@@ -263,6 +314,10 @@ private:
     // Reused each frame.
     std::vector<DrawItem> items_;
     std::vector<GpuMeshRecord> records_;
+    std::vector<u32> record_of_; ///< for each item
+    std::vector<GpuJoint> joints_;
+    std::vector<SkinConstants> moving_;
+    u32 coarser_ = 0;
     MeshletList opaque_;
     MeshletList blended_;
     MeshletList casters_;

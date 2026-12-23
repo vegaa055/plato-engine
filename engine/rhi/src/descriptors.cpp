@@ -1,6 +1,8 @@
+#include <plato/core/assert.hpp>
 #include <plato/rhi/descriptors.hpp>
 #include <plato/rhi/device.hpp>
 
+#include <algorithm>
 #include <utility>
 
 namespace plato::rhi {
@@ -21,6 +23,11 @@ Result<Sampler> Sampler::create(const Device& device, const SamplerDesc& desc) {
     info.minLod = 0.0F;
     info.maxLod = desc.mips ? VK_LOD_CLAMP_NONE : 0.0F;
     info.borderColor = desc.border;
+    if (desc.anisotropy > 1.0F) {
+        info.anisotropyEnable = VK_TRUE;
+        info.maxAnisotropy =
+            std::min(desc.anisotropy, device.properties().limits.maxSamplerAnisotropy);
+    }
 
     Sampler sampler;
     sampler.device_ = device.device();
@@ -57,11 +64,25 @@ Sampler& Sampler::operator=(Sampler&& other) noexcept {
 
 Result<DescriptorSetLayout>
 DescriptorSetLayout::create(const Device& device, std::string_view name,
-                            std::span<const VkDescriptorSetLayoutBinding> bindings) {
+                            std::span<const VkDescriptorSetLayoutBinding> bindings,
+                            std::span<const VkDescriptorBindingFlags> flags) {
+    PLATO_ASSERT(flags.empty() || flags.size() == bindings.size());
+    VkDescriptorSetLayoutBindingFlagsCreateInfo flags_info{};
+    flags_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+    flags_info.bindingCount = static_cast<u32>(flags.size());
+    flags_info.pBindingFlags = flags.data();
     VkDescriptorSetLayoutCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     info.bindingCount = static_cast<u32>(bindings.size());
     info.pBindings = bindings.data();
+    if (!flags.empty()) {
+        info.pNext = &flags_info;
+        if (std::ranges::any_of(flags, [](VkDescriptorBindingFlags f) {
+                return (f & VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT) != 0;
+            })) {
+            info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+        }
+    }
 
     DescriptorSetLayout layout;
     layout.device_ = device.device();
@@ -99,9 +120,11 @@ DescriptorSetLayout& DescriptorSetLayout::operator=(DescriptorSetLayout&& other)
 
 Result<DescriptorPool> DescriptorPool::create(const Device& device, std::string_view name,
                                               u32 max_sets,
-                                              std::span<const VkDescriptorPoolSize> sizes) {
+                                              std::span<const VkDescriptorPoolSize> sizes,
+                                              VkDescriptorPoolCreateFlags flags) {
     VkDescriptorPoolCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    info.flags = flags;
     info.maxSets = max_sets;
     info.poolSizeCount = static_cast<u32>(sizes.size());
     info.pPoolSizes = sizes.data();

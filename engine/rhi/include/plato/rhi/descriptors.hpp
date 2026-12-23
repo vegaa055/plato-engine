@@ -26,6 +26,7 @@
 
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace plato::rhi {
 
@@ -44,6 +45,9 @@ struct SamplerDesc {
     VkBorderColor border = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
     /// Reads an image's mips, blending between two; else only the first one.
     bool mips = false;
+    /// Above 1: up to this many samples along the way a surface tilts away (what the GPU
+    /// allows, if that is less), so that it stays sharp at a glancing angle.
+    f32 anisotropy = 1.0F;
 };
 
 /// Move-only.
@@ -69,9 +73,12 @@ private:
 /// Move-only.
 class DescriptorSetLayout {
 public:
+    /// `flags`: none, or one for each binding. A set with a binding that is updated after it is
+    /// bound comes from a pool made for that.
     [[nodiscard]] static Result<DescriptorSetLayout>
     create(const Device& device, std::string_view name,
-           std::span<const VkDescriptorSetLayoutBinding> bindings);
+           std::span<const VkDescriptorSetLayoutBinding> bindings,
+           std::span<const VkDescriptorBindingFlags> flags = {});
 
     DescriptorSetLayout() = default;
     ~DescriptorSetLayout();
@@ -81,6 +88,10 @@ public:
     DescriptorSetLayout& operator=(DescriptorSetLayout&& other) noexcept;
 
     [[nodiscard]] VkDescriptorSetLayout handle() const noexcept { return layout_; }
+    /// Hands it over: destroying it is the caller's now.
+    [[nodiscard]] VkDescriptorSetLayout release() noexcept {
+        return std::exchange(layout_, VK_NULL_HANDLE);
+    }
 
 private:
     VkDevice device_ = VK_NULL_HANDLE;
@@ -92,7 +103,8 @@ class DescriptorPool {
 public:
     [[nodiscard]] static Result<DescriptorPool> create(const Device& device, std::string_view name,
                                                        u32 max_sets,
-                                                       std::span<const VkDescriptorPoolSize> sizes);
+                                                       std::span<const VkDescriptorPoolSize> sizes,
+                                                       VkDescriptorPoolCreateFlags flags = 0);
 
     DescriptorPool() = default;
     ~DescriptorPool();

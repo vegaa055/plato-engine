@@ -38,6 +38,12 @@ struct ImportedMeshDef {
     /// Keep this share of the triangles (geometry::simplify); 1 keeps them all.
     f32 simplify = 1.0F;
     f32 simplify_error = 0.01F; ///< the most the surface may move, relative to its size
+    /// The most levels of detail it is cooked in, itself included (build_detail): 1 for a
+    /// mesh that has to look the same from afar.
+    u32 levels = 10;
+    /// Keep what moves it: the skeleton of a skinned mesh, nodes that animations move,
+    /// and the animations. Without this it is as the file has it at rest.
+    bool animated = false;
 
     [[nodiscard]] Result<> validate() const;
 };

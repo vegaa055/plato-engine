@@ -510,6 +510,7 @@ TEST_CASE("cooking a mesh simplifies, flattens and optimises it as asked") {
                                                          geometry::Shading::Smooth))));
     const fs::path definition = dir.path() / "ball.mesh.json";
     ImportedMeshDef def = def_for("ball.gltf");
+    def.levels = 1; // no others among its triangles
     const auto plain = cook::cook_mesh(def, definition);
     REQUIRE(plain);
     CHECK(plain->key == *cook::cook_key(def, definition));

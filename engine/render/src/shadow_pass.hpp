@@ -34,7 +34,7 @@ public:
     /// (FragmentSampled). What it is given must last until the graph has executed.
     [[nodiscard]] GraphImage add_to(RenderGraph& graph, const CascadeSet& cascades,
                                     const MeshPass& meshes, const CullPass* culling,
-                                    const rhi::BufferHeap& heap);
+                                    const rhi::BufferHeap& heap, const SkinPass* skins);
 
     /// The map and its comparison sampler.
     [[nodiscard]] SampledImage map() const noexcept { return {map_.view(), sampler_.handle()}; }

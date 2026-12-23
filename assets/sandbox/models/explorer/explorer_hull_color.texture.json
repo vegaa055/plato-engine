@@ -1,0 +1,6 @@
+{
+  "$type": "plato.Texture@1",
+  "$id": "sandbox.textures.explorer_hull_color",
+  "source": "explorer_hull_color.jpg",
+  "content": "color"
+}

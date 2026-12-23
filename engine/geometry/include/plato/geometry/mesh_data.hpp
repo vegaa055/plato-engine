@@ -17,18 +17,31 @@
 
 namespace plato::geometry {
 
-/// One vertex, interleaved. render::Vertex is this; mesh.slang's VertexInput must match.
+/// One vertex, interleaved. render::Vertex is this; lib/geometry.slang's Vertex must match.
 struct Vertex {
     vec3 position;
     vec3 normal; ///< Unit length, pointing out of the surface.
     vec3 color;  ///< Linear RGB.
+    /// Where it is in the material's textures: (0, 0) their top left, (1, 1) the bottom right,
+    /// and past that they repeat. Generated meshes have none: zero.
+    vec2 uv{0.0F};
 };
-static_assert(sizeof(Vertex) == 36);
+static_assert(sizeof(Vertex) == 44);
+
+/// Which joints of a skeleton (skeleton.hpp) move a vertex, and how much each: the weights
+/// add up to 255. lib/geometry.slang's SkinVertex must match.
+struct SkinVertex {
+    u8 joints[4] = {};
+    u8 weights[4] = {255, 0, 0, 0};
+};
+static_assert(sizeof(SkinVertex) == 8);
 
 /// Triangles wind counter-clockwise seen from outside (the front side).
 struct MeshData {
     std::vector<Vertex> vertices;
     std::vector<u32> indices;
+    /// One for each vertex of a mesh that a skeleton moves; else empty.
+    std::vector<SkinVertex> skin = {};
 
     [[nodiscard]] usize triangle_count() const noexcept { return indices.size() / 3; }
 };

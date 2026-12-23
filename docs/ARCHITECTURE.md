@@ -51,7 +51,8 @@ plato-engine/
 │  ├─ assets/     asset registry, handles, loaders, cooking, hot reload
 │  ├─ ecs/        EnTT wrapper, scheduling, scene/world serialization
 │  ├─ geometry/   CPU meshes: primitives, asteroids, shapes as definitions, optimising,
-│  │              cooked .pmesh files
+│  │              levels of detail, joints and clips, cooked .pmesh files
+│  ├─ texture/    textures as definitions, cooked .ktx2 files (ADR 0044)
 │  ├─ cook/       asset import (glTF) and the cooker: source files into cooked files
 │  ├─ sim/        reference frames, integrators, N-body gravity (direct and Barnes–Hut),
 │  │              diagnostics, orbits, time warp limits, star clusters, scenarios and
@@ -91,6 +92,7 @@ plato-engine/
 ui ──► render ──► rhi ──► platform ──► core
  │       │
  │       ├──► geometry ──► reflect, core   (MeshData is geometry's)
+ │       ├──► texture ──► reflect, core   (TextureData is texture's)
  │       ├──► reflect   (MaterialDef is a reflected definition)
  │       └──(reads snapshots only)──► sim
  └──► ecs (world and schedule panels)
@@ -99,7 +101,8 @@ physics ──► voxel   (voxel bodies' colliders; ADR 0029)
 physics ──► terrain   (planets' solid ground; ADR 0039)
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
 terrain ──► geometry, reflect, core   (apps upload the patches and draw them with render; ADR 0035)
-cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
+cook   ──► geometry, texture, assets, reflect, core   (tools and development builds; ADR 0018)
+texture ──► reflect, core   (render uploads what it reads; ADR 0044)
 sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023. Time warp: ADR 0024. Scenarios: ADR 0025)
 particles ──► render (a particle's layout), rhi, sim, core   (ADR 0034)
 physics ──► sim, voxel, terrain, ecs, assets, reflect, core; Jolt privately   (ADR 0026. Gravity: ADR
@@ -335,6 +338,15 @@ it with meshoptimizer, and writes a compressed `.pmesh` keyed by a hash of the s
 and the source bytes; programs load the cooked file, cook it first if it is stale, and
 cook and swap it again when a source file changes.
 
+Textures go the same way (ADR 0044): a `plato.Texture` names a picture and says what is in it,
+the cooker writes a `.ktx2` file, and materials name textures by asset. All textures are in one
+table, which shaders index by the numbers that materials hold.
+
+A mesh is cooked with its meshlets, its coarser levels of detail, and what moves it: joints and
+clips. The renderer picks a level per instance, by how many pixels its error covers. An
+instance with joints has its vertices moved by a compute shader first; everything after that
+reads them like any others.
+
 A scene's look is a definition too (ADR 0017): a `plato.Environment` holds the sun,
 fill and ambient light, the shadow settings and the sky (nebula, galactic band, the
 stars' seed and count, the sun's disc), and the film the scene is seen on. The renderer
@@ -381,6 +393,8 @@ tours (`sandbox.Tour`) are files that use it.
 | Reference-frame tree (`sim::FrameTree`, frames as entities) | Barycentric → body-inertial → body-fixed → ship-local (ADR 0019) | 4 |
 | Chunk hash map (`ivec3 → Chunk`) + palette compression | Voxel bodies (`voxel::VoxelVolume`, ADR 0016) | 3 |
 | Meshlets in a buffer heap (`rhi::BufferHeap`), depth pyramid | Render culling on the GPU (ADR 0042); Jolt has its own BVH for collision | 7 |
+| Texture table (`rhi::TextureTable`) | Every texture in one descriptor set, by number (ADR 0044) | 7 |
+| Joint tree and clips (`geometry::Rig`) | Meshes that bend and move (ADR 0044) | 7 |
 | Octree (Barnes–Hut; ADR 0033) | O(N log N) gravity | 6 |
 | GPU particle buffers (ADR 0034) | 10⁵–10⁶ particles, stepped and drawn without leaving the GPU | 6 |
 | Spatial hash grid | Particle neighbor search (SPH, collisions) | 6–8 |
@@ -438,8 +452,8 @@ FetchContent. See [decision 0001](decisions/0001-build-and-dependencies.md).
 | Profiling | **Tracy**, **RenderDoc**, Vulkan validation layers | CPU and GPU profiling, frame capture |
 | Testing | **doctest** | Unit tests and physics truth tests; header-only, fast to compile |
 | Jobs | **enkiTS**, behind `plato::JobSystem` (Jolt gets an adapter) | Parallel systems, asset loads, later meshing and N-body (ADR 0011) |
-| Meshes | **fastgltf** (in `cook`), **meshoptimizer** (in `geometry`) | glTF import; welding, cache and fetch order, simplification, the `.pmesh` codecs (ADR 0018), meshlets (ADR 0042) |
-| Textures | **stb_image**, **KTX-Software** (BasisU) | Load source images, ship compressed GPU textures |
+| Meshes | **fastgltf** (in `cook`), **meshoptimizer** (in `geometry`) | glTF import; welding, cache and fetch order, simplification, the `.pmesh` codecs (ADR 0018), meshlets (ADR 0042), levels of detail (ADR 0044) |
+| Textures | **Basis Universal** (encoder in `cook`, transcoder in `texture`) | Read PNG and JPEG, write compressed KTX2 files, turn them into what the GPU reads (ADR 0044) |
 | Noise | Plato's own gradient noise and fBm (`core/noise.hpp`, deterministic, double); **FastNoise2** (SIMD, in `voxel`) | Shapes, where determinism counts (ADR 0013); voxel bodies and later planet surfaces, where speed counts (ADR 0016) |
 | Hot reload | Plato's own polling `FileWatcher` (core); **efsw** if polling stops scaling | Watch files, reload assets and shaders |
 | Random | **PCG** (PCG32, written out in `core/random.hpp`) | Small, fast, seedable, reproducible on every platform |

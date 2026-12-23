@@ -2,6 +2,7 @@
 
 #include <plato/astro/ephemeris_components.hpp>
 #include <plato/cook/cook.hpp>
+#include <plato/core/jobs.hpp>
 #include <plato/core/log.hpp>
 #include <plato/ecs/commands.hpp>
 #include <plato/ecs/events.hpp>
@@ -327,17 +328,50 @@ void debug_shapes(ecs::World& world, const ecs::SystemContext& context) {
     }
 }
 
+/// Where in `clip` an entity is, `now` simulated seconds in.
+f32 clip_time(const geometry::AnimationClip& clip, const Animated& animated, f64 now) {
+    const auto duration = static_cast<f64>(clip.duration);
+    if (!(duration > 0.0)) {
+        return 0.0F;
+    }
+    const f64 at = std::fmod(animated.start + now * animated.speed, duration);
+    return static_cast<f32>(at < 0.0 ? at + duration : at);
+}
+
 void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
-    auto& instances = world.resources().get<RenderList>().instances;
+    RenderList& list = world.resources().get<RenderList>();
+    auto& instances = list.instances;
     instances.clear();
+    list.joints.clear();
+    struct Moving {
+        usize instance;
+        usize first;
+        usize count;
+    };
+    std::vector<Moving> moving;
+    // What is shown is between the last two ticks, and so is the time.
+    const f64 now = context.time - (1.0 - context.alpha) * context.normal_dt;
     const RenderLibrary& library = world.resources().get<RenderLibrary>();
     const RenderFrame& render_frame = world.resources().get<RenderFrame>();
     const DrawRequest& request = world.resources().get<DrawRequest>();
     const ecs::Registry& registry = world.registry();
     for (auto [entity, model, latest] : registry.view<Model, ecs::WorldTransform>().each()) {
-        const render::MeshHandle mesh = library.find_mesh(model.mesh);
-        if (mesh.is_null()) {
+        const auto named = library.meshes.find(model.mesh);
+        if (named == library.meshes.end()) {
             continue; // an unknown mesh name draws nothing (load_scene warns about it)
+        }
+        const render::MeshHandle mesh = named->second.mesh;
+        if (const geometry::Rig* rig = named->second.rig.get(); rig != nullptr) {
+            const auto* animated = registry.try_get<Animated>(entity);
+            const geometry::AnimationClip* clip =
+                animated != nullptr ? rig->find_clip(animated->clip) : nullptr;
+            const usize first = list.joints.size();
+            const usize count = rig->skeleton.joints.size();
+            list.joints.resize(first + count);
+            geometry::sample(rig->skeleton, clip,
+                             clip != nullptr ? clip_time(*clip, *animated, now) : 0.0F,
+                             std::span(list.joints).subspan(first));
+            moving.push_back({.instance = instances.size(), .first = first, .count = count});
         }
         const ecs::Transform shown = render_frame.place(
             registry, entity, ecs::interpolated_world_transform(registry, entity, context.alpha));
@@ -356,6 +390,9 @@ void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
                              .orientation = shown.rotation,
                              .scale = shown.scale * grown,
                              .tint = model.tint});
+    }
+    for (const Moving& m : moving) { // now that the joints stay where they are
+        instances[m.instance].joints = std::span(list.joints).subspan(m.first, m.count);
     }
 }
 
@@ -463,6 +500,7 @@ void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
          .space = world.resources().get<SpaceEffects>().view(),
          .debug = &world.resources().get<render::DebugDraw>(),
          .culling = world.resources().get<DebugView>().culling,
+         .detail_pixels = world.resources().get<DebugView>().detail_pixels,
          .film = request.film,
          .seconds = request.seconds,
          .fade = request.fade,
@@ -506,13 +544,109 @@ Result<render::MeshHandle> make_mesh(render::Renderer& renderer,
     return renderer.create_mesh(*mesh, shape.name());
 }
 
+/// Has the library look at `source`, which `name` is made from.
+void watch_source(RenderLibrary& library, const std::filesystem::path& source,
+                  const std::string& name) {
+    const auto [owners, first] = library.source_owners.try_emplace(source);
+    owners->second.insert(name);
+    if (first) {
+        library.sources.watch_file(source);
+    }
+}
+
+/// A cooked texture's pixels: cooked first if stale (with cooking.cook). Any thread's.
+Result<cook::LoadedTexture> read_texture(const MeshCooking& cooking, const std::string& name,
+                                         const texture::TextureDef& def,
+                                         const std::filesystem::path& definition,
+                                         const texture::TextureSupport& support) {
+    const std::filesystem::path cooked = cook::cooked_texture_path(cooking.cooked_dir, name);
+    if (cooking.cook) {
+        return cook::load_or_cook(def, definition, cooked, support);
+    }
+    auto read = texture::read_texture_file(cooked, support);
+    if (!read) {
+        return fail(read.error().code, "{} (run plato-cook, or drop --cooked-only)",
+                    read.error().message);
+    }
+    return cook::LoadedTexture{.texture = std::move(*read), .cooked = false};
+}
+
+/// The textures `def` names. One there is none of is logged and left out.
+render::MaterialTextures textures_of(const RenderLibrary& library, const std::string& material,
+                                     const render::MaterialDef& def) {
+    const auto find = [&](const std::string& name) {
+        if (name.empty()) {
+            return render::TextureHandle{};
+        }
+        const auto entry = library.textures.find(name);
+        if (entry == library.textures.end()) {
+            PLATO_LOG_WARN("Material {}: no texture named '{}'", material, name);
+            return render::TextureHandle{};
+        }
+        return entry->second.texture;
+    };
+    return {.base_color = find(def.base_color_texture),
+            .normal = find(def.normal_texture),
+            .surface = find(def.surface_texture),
+            .emissive = find(def.emissive_texture)};
+}
+
+/// Every plato.Texture there is: read, and cooked if stale, on all threads.
+void load_textures(RenderLibrary& library, render::Renderer& renderer,
+                   assets::AssetRegistry& assets, JobSystem& jobs) {
+    struct Loading {
+        std::string name;
+        std::filesystem::path definition;
+        assets::AssetHandle<texture::TextureDef> def;
+        Result<cook::LoadedTexture> loaded = cook::LoadedTexture{};
+    };
+    std::vector<Loading> loading;
+    for (const assets::AssetInfo* info : assets.assets()) {
+        if (info->type != "plato.Texture") {
+            continue;
+        }
+        auto def = assets.load_now<texture::TextureDef>(info->id);
+        if (!def) {
+            PLATO_LOG_ERROR("Texture {}: {}", info->name, def.error());
+            continue;
+        }
+        loading.push_back({.name = info->name, .definition = info->path, .def = std::move(*def)});
+    }
+    const texture::TextureSupport support = renderer.texture_support();
+    jobs.parallel_for(static_cast<u32>(loading.size()), 1, [&](u32 begin, u32 end, u32) {
+        for (u32 i = begin; i < end; ++i) {
+            Loading& one = loading[i];
+            one.loaded = read_texture(library.cooking, one.name, *one.def, one.definition, support);
+        }
+    });
+    for (Loading& one : loading) {
+        if (!one.loaded) {
+            PLATO_LOG_ERROR("Texture {}: {}", one.name, one.loaded.error());
+            continue;
+        }
+        auto texture = renderer.create_texture(one.loaded->texture, one.name);
+        if (!texture) {
+            PLATO_LOG_ERROR("Texture {}: {}", one.name, texture.error());
+            continue;
+        }
+        library.cooked += one.loaded->cooked ? 1U : 0U;
+        if (library.cooking.watch) {
+            watch_source(library, cook::source_path(*one.def, one.definition), one.name);
+        }
+        const u32 version = one.def.version();
+        library.textures.emplace(one.name, RenderLibrary::Texture{.def = std::move(one.def),
+                                                                  .definition = one.definition,
+                                                                  .texture = *texture,
+                                                                  .version = version});
+    }
+}
+
 /// The cooked mesh of an imported one: cooked first if stale (with cooking.cook), and
 /// its source files watched (with cooking.watch).
-Result<render::MeshHandle> make_imported_mesh(render::Renderer& renderer, RenderLibrary& library,
-                                              const std::string& name,
-                                              const geometry::ImportedMeshDef& def,
-                                              const std::filesystem::path& definition, f32& radius,
-                                              usize& triangles) {
+Result<render::MeshHandle>
+make_imported_mesh(render::Renderer& renderer, RenderLibrary& library, const std::string& name,
+                   const geometry::ImportedMeshDef& def, const std::filesystem::path& definition,
+                   f32& radius, usize& triangles, std::shared_ptr<const geometry::Rig>& rig) {
     const std::filesystem::path cooked = cook::cooked_path(library.cooking.cooked_dir, name);
     geometry::MeshFile file;
     if (library.cooking.cook) {
@@ -530,9 +664,7 @@ Result<render::MeshHandle> make_imported_mesh(render::Renderer& renderer, Render
         if (library.cooking.watch) {
             if (auto sources = cook::source_files(cook::source_path(def, definition))) {
                 for (const std::filesystem::path& source : *sources) {
-                    if (library.source_owner.emplace(source, name).second) {
-                        library.sources.watch_file(source);
-                    }
+                    watch_source(library, source, name);
                 }
             }
         }
@@ -545,8 +677,10 @@ Result<render::MeshHandle> make_imported_mesh(render::Renderer& renderer, Render
         file = std::move(*read);
     }
     radius = file.info.bounds.radius;
-    triangles = file.mesh.triangle_count();
-    return renderer.create_mesh(file.mesh, name);
+    triangles = file.detail.levels.empty() ? file.mesh.triangle_count()
+                                           : file.detail.levels.front().index_count / 3;
+    rig = file.rig.empty() ? nullptr : std::make_shared<geometry::Rig>(std::move(file.rig));
+    return renderer.create_mesh(file.mesh, file.detail, name);
 }
 
 } // namespace
@@ -573,9 +707,10 @@ render::MaterialHandle RenderLibrary::find_material(std::string_view name) const
 }
 
 RenderLibrary create_render_library(render::Renderer& renderer, assets::AssetRegistry& assets,
-                                    MeshCooking cooking) {
+                                    MeshCooking cooking, JobSystem& jobs) {
     RenderLibrary library;
     library.cooking = std::move(cooking);
+    load_textures(library, renderer, assets, jobs); // materials name them
     usize triangles = 0;
     usize imported_triangles = 0;
     for (const assets::AssetInfo* info : assets.assets()) {
@@ -585,7 +720,8 @@ RenderLibrary create_render_library(render::Renderer& renderer, assets::AssetReg
                 PLATO_LOG_ERROR("Material {}: {}", info->name, def.error());
                 continue;
             }
-            auto material = renderer.create_material(**def, info->name);
+            auto material = renderer.create_material(**def, info->name,
+                                                     textures_of(library, info->name, **def));
             if (!material) {
                 PLATO_LOG_ERROR("Material {}: {}", info->name, material.error());
                 continue;
@@ -604,8 +740,9 @@ RenderLibrary create_render_library(render::Renderer& renderer, assets::AssetReg
             }
             f32 radius = 0.0F;
             usize count = 0;
-            auto mesh =
-                make_imported_mesh(renderer, library, info->name, **def, info->path, radius, count);
+            std::shared_ptr<const geometry::Rig> rig;
+            auto mesh = make_imported_mesh(renderer, library, info->name, **def, info->path, radius,
+                                           count, rig);
             if (!mesh) {
                 PLATO_LOG_ERROR("Imported mesh {}: {}", info->name, mesh.error());
                 continue;
@@ -618,7 +755,8 @@ RenderLibrary create_render_library(render::Renderer& renderer, assets::AssetReg
                                                                    .definition = info->path,
                                                                    .mesh = *mesh,
                                                                    .version = version,
-                                                                   .radius = radius});
+                                                                   .radius = radius,
+                                                                   .rig = std::move(rig)});
             continue;
         }
         if (info->type != "plato.Shape") {
@@ -643,40 +781,79 @@ RenderLibrary create_render_library(render::Renderer& renderer, assets::AssetReg
                                                                .definition = {},
                                                                .mesh = *mesh,
                                                                .version = version,
-                                                               .radius = radius});
+                                                               .radius = radius,
+                                                               .rig = nullptr});
     }
     PLATO_LOG_INFO("{} meshes generated from shapes ({} triangles), {} cooked ({} triangles, {} "
-                   "cooked now); {} materials",
+                   "files cooked now); {} materials, {} textures ({:.1f} MiB)",
                    library.meshes.size() - library.imported, triangles, library.imported,
-                   imported_triangles, library.cooked, library.materials.size());
+                   imported_triangles, library.cooked, library.materials.size(),
+                   library.textures.size(),
+                   static_cast<f64>(renderer.stats().texture_bytes) / (1024.0 * 1024.0));
     return library;
 }
 
 usize refresh_render_library(RenderLibrary& library, render::Renderer& renderer) {
     usize replaced = 0;
-    for (auto& [name, entry] : library.materials) {
-        if (entry.def.version() == entry.version || !entry.def.ready()) {
-            continue;
-        }
-        entry.version = entry.def.version();
-        if (auto updated = renderer.update_material(entry.material, *entry.def); !updated) {
-            PLATO_LOG_ERROR("Material {} changed, but was kept: {}", name, updated.error());
-            continue;
-        }
-        ++replaced;
-        PLATO_LOG_INFO("Material {} updated", name);
-    }
-    // Imported meshes' sources, as often as the registry checks its files.
+    // Imported files' sources, as often as the registry checks its files.
     if (library.cooking.watch && library.since_poll.elapsed_seconds() >= 0.25) {
         library.since_poll.reset();
         for (const std::filesystem::path& changed : library.sources.poll()) {
-            if (const auto owner = library.source_owner.find(changed);
-                owner != library.source_owner.end()) {
-                if (const auto entry = library.meshes.find(owner->second);
-                    entry != library.meshes.end()) {
-                    entry->second.sources_changed = true;
+            const auto owners = library.source_owners.find(changed);
+            if (owners == library.source_owners.end()) {
+                continue;
+            }
+            for (const std::string& owner : owners->second) {
+                if (const auto mesh = library.meshes.find(owner); mesh != library.meshes.end()) {
+                    mesh->second.sources_changed = true;
+                }
+                if (const auto texture = library.textures.find(owner);
+                    texture != library.textures.end()) {
+                    texture->second.sources_changed = true;
                 }
             }
+        }
+    }
+    bool textures_changed = false;
+    for (auto& [name, entry] : library.textures) {
+        if ((entry.def.version() == entry.version && !entry.sources_changed) ||
+            !entry.def.ready()) {
+            continue;
+        }
+        entry.version = entry.def.version();
+        entry.sources_changed = false;
+        auto loaded = read_texture(library.cooking, name, *entry.def, entry.definition,
+                                   renderer.texture_support());
+        auto made = loaded ? renderer.create_texture(loaded->texture, name)
+                           : Result<render::TextureHandle>(std::unexpected(loaded.error()));
+        if (!made) {
+            PLATO_LOG_ERROR("Texture {} changed, but was kept: {}", name, made.error());
+            continue;
+        }
+        if (library.cooking.watch) {
+            watch_source(library, cook::source_path(*entry.def, entry.definition), name);
+        }
+        renderer.destroy_texture(entry.texture);
+        entry.texture = *made;
+        textures_changed = true;
+        ++replaced;
+        PLATO_LOG_INFO("Texture {} loaded again", name);
+    }
+    for (auto& [name, entry] : library.materials) {
+        if ((entry.def.version() == entry.version && !textures_changed) || !entry.def.ready()) {
+            continue;
+        }
+        const bool edited = entry.def.version() != entry.version;
+        entry.version = entry.def.version();
+        if (auto updated = renderer.update_material(entry.material, *entry.def,
+                                                    textures_of(library, name, *entry.def));
+            !updated) {
+            PLATO_LOG_ERROR("Material {} changed, but was kept: {}", name, updated.error());
+            continue;
+        }
+        if (edited) {
+            ++replaced;
+            PLATO_LOG_INFO("Material {} updated", name);
         }
     }
     for (auto& [name, entry] : library.meshes) {
@@ -689,8 +866,9 @@ usize refresh_render_library(RenderLibrary& library, render::Renderer& renderer)
             entry.sources_changed = false;
             f32 radius = 0.0F;
             usize triangles = 0;
+            std::shared_ptr<const geometry::Rig> rig;
             auto mesh = make_imported_mesh(renderer, library, name, *entry.imported,
-                                           entry.definition, radius, triangles);
+                                           entry.definition, radius, triangles, rig);
             if (!mesh) {
                 PLATO_LOG_ERROR("Imported mesh {} changed, but was kept: {}", name, mesh.error());
                 continue;
@@ -698,6 +876,7 @@ usize refresh_render_library(RenderLibrary& library, render::Renderer& renderer)
             renderer.destroy_mesh(entry.mesh);
             entry.mesh = *mesh;
             entry.radius = radius;
+            entry.rig = std::move(rig);
             ++replaced;
             PLATO_LOG_INFO("Mesh {} imported again ({} triangles)", name, triangles);
             continue;
@@ -726,9 +905,10 @@ Result<> register_types(reflect::TypeRegistry& types) {
     for (auto added :
          {types.add<ShipDef>("sandbox.ShipDef", 2), types.add<Velocity>("sandbox.Velocity"),
           types.add<Spin>("sandbox.Spin"), types.add<Model>("sandbox.Model", 2),
-          types.add<ShipTuning>("sandbox.ShipTuning"), types.add<Lifetime>("sandbox.Lifetime"),
-          types.add<Traced>("sandbox.Traced"), types.add<Environment>("sandbox.Environment"),
-          types.add<SunLight>("sandbox.SunLight"), types.add<OrbitLine>("sandbox.OrbitLine")}) {
+          types.add<Animated>("sandbox.Animated"), types.add<ShipTuning>("sandbox.ShipTuning"),
+          types.add<Lifetime>("sandbox.Lifetime"), types.add<Traced>("sandbox.Traced"),
+          types.add<Environment>("sandbox.Environment"), types.add<SunLight>("sandbox.SunLight"),
+          types.add<OrbitLine>("sandbox.OrbitLine")}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }
@@ -777,6 +957,7 @@ Result<> add_components(ecs::ComponentTypes& components) {
                        components.add<Velocity>(),
                        components.add<Spin>(),
                        components.add<Model>(),
+                       components.add<Animated>(),
                        components.add<ShipTuning>(),
                        components.add<Lifetime>(),
                        components.add<Traced>(),
@@ -803,6 +984,13 @@ Result<> add_components(ecs::ComponentTypes& components) {
 Result<> Model::validate() const {
     if (!(min_pixels >= 0.0 && min_pixels <= 1000.0)) {
         return fail(ErrorCode::InvalidData, "min_pixels must be 0-1000, not {}", min_pixels);
+    }
+    return {};
+}
+
+Result<> Animated::validate() const {
+    if (!(std::abs(speed) <= 1000.0) || !std::isfinite(start)) {
+        return fail(ErrorCode::InvalidData, "speed must be within 1000, and start a number");
     }
     return {};
 }

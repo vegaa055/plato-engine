@@ -1,0 +1,6 @@
+{
+  "$type": "plato.ImportedMesh@1",
+  "$id": "sandbox.meshes.explorer_boom",
+  "source": "explorer_boom.glb",
+  "animated": true
+}

@@ -114,6 +114,7 @@ struct Device::Impl {
     usize gpu_index = 0;
     bool validation = false;
     bool debug_utils = false;
+    bool block_compression = false;
     MessageCounters messages;
 
     Impl() = default;
@@ -222,6 +223,10 @@ Result<void> Device::Impl::choose_physical_device(const DeviceDesc& desc) {
     features12.descriptorIndexing = VK_TRUE;  // arrays of images, by a number
     features12.runtimeDescriptorArray = VK_TRUE;
     features12.descriptorBindingPartiallyBound = VK_TRUE;
+    // The texture table (texture_table.hpp): a number per pixel, and changed while in use.
+    features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+    features12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+    features12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
     features12.timelineSemaphore = VK_TRUE;
     features12.drawIndirectCount = VK_TRUE; // the GPU also says how many draws it wrote
     features12.scalarBlockLayout = VK_TRUE; // C++-like struct layout in shader buffers
@@ -321,6 +326,10 @@ Result<void> Device::Impl::choose_physical_device(const DeviceDesc& desc) {
 
     gpu_index = choice->index;
     physical = *by_index[gpu_index];
+    // Textures are unpacked where it is missing (some integrated GPUs, software ones).
+    VkPhysicalDeviceFeatures compression{};
+    compression.textureCompressionBC = VK_TRUE;
+    block_compression = physical.enable_features_if_present(compression);
     // For the GPU-memory readout (Phase 1.5); harmless where unsupported.
     physical.enable_extension_if_present(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     return {};
@@ -443,6 +452,9 @@ const VkPhysicalDeviceProperties& Device::properties() const noexcept {
 }
 std::span<const GpuInfo> Device::gpus() const noexcept {
     return impl_->gpus;
+}
+bool Device::block_compression() const noexcept {
+    return impl_->block_compression;
 }
 const GpuInfo& Device::gpu() const noexcept {
     return impl_->gpus[impl_->gpu_index];

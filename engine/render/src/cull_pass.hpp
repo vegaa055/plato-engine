@@ -28,6 +28,7 @@
 #include "render_graph.hpp"
 #include "shader_pipeline.hpp"
 #include "shadow_cascades.hpp"
+#include "skin_pass.hpp"
 
 namespace plato::render {
 
@@ -182,9 +183,11 @@ public:
                                           u64 in_use_until);
 
     /// The first pass, before anything is drawn. `cascades`: how many look at the casters.
+    /// `skins`: what moves some of the meshes, already in the graph; null if nothing does.
     /// What is given must last until the graph has executed.
     [[nodiscard]] Result<> add_first(RenderGraph& graph, const CullInput& input, u32 cascades,
-                                     rhi::DeletionQueue& deletions, u64 in_use_until);
+                                     rhi::DeletionQueue& deletions, u64 in_use_until,
+                                     const SkinPass* skins = nullptr);
     /// Whether there is a second one: whether what may be hidden is culled this frame.
     [[nodiscard]] bool twice() const noexcept { return twice_; }
     /// The pyramid and the second pass, once `depth` has the terrain and first().
@@ -250,6 +253,7 @@ private:
     std::array<CullTarget, max_cascades> cascades_{};
     VkDeviceSize aside_ = 0; ///< what is put aside of the opaque
     bool twice_ = false;
+    const SkinPass* skins_ = nullptr;
     GraphBuffer draws_graph_;
     GraphBuffer counts_graph_;
     GraphImage pyramid_graph_;

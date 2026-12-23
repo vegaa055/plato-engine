@@ -5,6 +5,7 @@
 #include <plato/render/starfield.hpp>
 
 #include <array>
+#include <cmath>
 #include <utility>
 
 namespace plato::render {
@@ -71,6 +72,12 @@ Result<> MaterialDef::validate() const {
     if (!(emissive.x >= 0.0F && emissive.y >= 0.0F && emissive.z >= 0.0F) ||
         !(emissive.x <= 1e4F && emissive.y <= 1e4F && emissive.z <= 1e4F)) {
         return fail(ErrorCode::InvalidData, "emissive must be 0-10000 on every channel");
+    }
+    if (!(std::abs(uv_scale.x) <= 1e4F && std::abs(uv_scale.y) <= 1e4F)) {
+        return fail(ErrorCode::InvalidData, "uv_scale must be within 10000");
+    }
+    if (!(normal_strength >= 0.0F && normal_strength <= 4.0F)) {
+        return fail(ErrorCode::InvalidData, "normal_strength must be 0-4, not {}", normal_strength);
     }
     return {};
 }

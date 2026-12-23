@@ -40,7 +40,7 @@ struct DescriptorBinding {
     u32 set = 0;
     u32 binding = 0;
     VkDescriptorType type = VK_DESCRIPTOR_TYPE_MAX_ENUM;
-    u32 count = 1;                 ///< Array size; 0 for a runtime-sized (bindless) array.
+    u32 count = 1;                 ///< Array size; 0 for a runtime-sized one (a TextureTable).
     VkShaderStageFlags stages = 0; ///< The entry points that use it.
 };
 

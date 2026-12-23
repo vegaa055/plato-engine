@@ -1,0 +1,15 @@
+{
+  "$type": "plato.Material@1",
+  "$id": "sandbox.materials.explorer_metal",
+  "shading": "pbr",
+  "base_color": [
+    0.52,
+    0.52,
+    0.54
+  ],
+  "metallic": 1,
+  "roughness": 0.55,
+  "double_sided": true,
+  "normal_texture": "sandbox.textures.explorer_metal_normal",
+  "surface_texture": "sandbox.textures.explorer_metal_surface"
+}

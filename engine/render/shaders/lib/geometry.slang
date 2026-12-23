@@ -2,11 +2,18 @@
 // (cull.slang) and those that are drawn with (mesh.slang). Must match mesh_pass.hpp.
 module geometry;
 
-/// Must match geometry::Vertex (36 bytes).
+/// Must match geometry::Vertex (44 bytes).
 public struct Vertex {
     public float px, py, pz;
     public float nx, ny, nz;
     public float r, g, b;
+    public float u, v;
+};
+
+/// Must match geometry::SkinVertex (8 bytes): four bytes each, the lowest first.
+public struct SkinVertex {
+    public uint joints;
+    public uint weights;
 };
 
 /// Must match render::GpuMeshlet (48 bytes).

@@ -5,11 +5,13 @@
 #include <plato/rhi/deletion_queue.hpp>
 #include <plato/rhi/descriptors.hpp>
 #include <plato/rhi/device.hpp>
+#include <plato/rhi/texture_table.hpp>
 #include <plato/rhi/upload.hpp>
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <numeric>
 #include <vector>
@@ -236,6 +238,56 @@ TEST_CASE("images with mips get a view for each mip of each layer") {
     CHECK_FALSE(Image::create(*device, desc).has_value());
     auto sampler = Sampler::create(*device, {.name = "Mips", .mips = true});
     CHECK(sampler.has_value());
+    CHECK(device->validation_counts().errors == 0);
+}
+
+TEST_CASE("a texture goes up with its mips, and gets a number in the table") {
+    auto device =
+        Device::create({.app_name = "Plato tests", .window = nullptr, .validation = true});
+    if (!device) {
+        MESSAGE("Skipped: " << device.error().message);
+        return;
+    }
+    {
+        auto table = TextureTable::create(*device);
+        REQUIRE(table.has_value());
+        CHECK(table->set() != VK_NULL_HANDLE);
+        const auto image = Image::create(
+            *device, {.name = "Texture",
+                      .extent = {.width = 4, .height = 4},
+                      .format = VK_FORMAT_R8G8B8A8_SRGB,
+                      .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                      .mips = 3});
+        REQUIRE(image.has_value());
+        const auto one = table->add(image->view());
+        const auto two = table->add(image->view());
+        REQUIRE(one.has_value());
+        REQUIRE(two.has_value());
+        CHECK(*one != *two);
+        CHECK(table->size() == 2);
+        table->free(*one);
+        CHECK(table->size() == 1);
+        CHECK(table->add(image->view()).value() == *one); // numbers are used again
+        for (u32 i = table->size(); i < TextureTable::capacity; ++i) {
+            REQUIRE(table->add(image->view()).has_value());
+        }
+        CHECK_FALSE(table->add(image->view()).has_value()); // full
+
+        // Each mip from its own place, and none from outside what there is.
+        StagingUploader uploader(*device);
+        const std::vector<std::byte> pixels(4 * (16 + 4 + 1) + 12);
+        const std::array<StagingUploader::ImagePart, 3> parts{
+            {{.mip = 0, .extent = {.width = 4, .height = 4}, .offset = 0},
+             {.mip = 1, .extent = {.width = 2, .height = 2}, .offset = 64},
+             {.mip = 2, .extent = {.width = 1, .height = 1}, .offset = 80}}};
+        CHECK(uploader.upload(*image, pixels, parts).has_value());
+        CHECK_FALSE(uploader.empty());
+        DeletionQueue deletions;
+        CHECK(run_commands(*device,
+                           [&](VkCommandBuffer cmd) { uploader.record(cmd, deletions, 1); }));
+        deletions.flush();
+        CHECK(uploader.empty());
+    }
     CHECK(device->validation_counts().errors == 0);
 }
 

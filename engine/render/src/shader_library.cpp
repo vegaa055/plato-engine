@@ -125,6 +125,9 @@ Result<ShaderManifest> parse_shader_manifest(std::string_view text) {
     if (manifest.compiler.empty()) {
         return fail(ErrorCode::InvalidData, "shader manifest names no compiler");
     }
+    for (ShaderManifest::Shader& shader : manifest.shaders) {
+        shader.arguments = manifest.arguments;
+    }
     return manifest;
 }
 
@@ -270,7 +273,7 @@ struct ShaderLibrary::Impl {
                        .depfile = depfile_path(hot_path(shader.name))};
         job.command.push_back(manifest.compiler.string());
         job.command.push_back(shader.source.string());
-        job.command.insert(job.command.end(), manifest.arguments.begin(), manifest.arguments.end());
+        job.command.insert(job.command.end(), shader.arguments.begin(), shader.arguments.end());
         for (const fs::path& dir : manifest.include_dirs) {
             job.command.emplace_back("-I");
             job.command.push_back(dir.string());
@@ -395,7 +398,6 @@ Result<ShaderLibrary> ShaderLibrary::create(const rhi::Device& device, ShaderLib
                 break;
             }
             combined.compiler = parsed->compiler;
-            combined.arguments = parsed->arguments; // the same for every target
             combined.include_dirs.insert(combined.include_dirs.end(), parsed->include_dirs.begin(),
                                          parsed->include_dirs.end());
             combined.shaders.insert(combined.shaders.end(), parsed->shaders.begin(),

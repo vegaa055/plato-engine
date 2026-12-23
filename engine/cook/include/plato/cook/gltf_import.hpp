@@ -11,8 +11,12 @@
 //   - Normals, turned with their nodes. A primitive without normals is shaded flat, as
 //     glTF requires.
 //   - Colour: COLOR_0 (linear RGB; any alpha ignored) times the material's base colour
-//     factor times `color`. Textures, texture coordinates, skins and morph targets are not
-//     read yet: the renderer has no textures (Phase 7).
+//     factor times `color`.
+//   - Texture coordinates: TEXCOORD_0. The textures themselves are assets of their own
+//     (texture/texture.hpp), named by materials, so the file's are not read.
+//   - What moves it, if asked (`animated`): skins (JOINTS_0 and WEIGHTS_0), nodes that carry
+//     meshes, and every animation's translations, rotations and scales. Morph targets are not
+//     read.
 //   - Accessors of any component type (KHR_mesh_quantization), sparse ones included.
 //
 // Files that require an extension the importer does not know (Draco, meshopt
@@ -22,6 +26,7 @@
 #include <plato/core/result.hpp>
 #include <plato/geometry/imported_mesh.hpp>
 #include <plato/geometry/mesh_data.hpp>
+#include <plato/geometry/skeleton.hpp>
 
 #include <filesystem>
 #include <vector>
@@ -37,10 +42,11 @@ struct ImportStats {
 
 /// The mesh `def` describes, from the glTF file at `path` (def.source already resolved).
 /// Only the geometry settings are applied here (mesh, scale, up, center, color);
-/// cook_mesh() does the rest.
+/// cook_mesh() does the rest. What moves an animated one goes into `rig`.
 [[nodiscard]] Result<geometry::MeshData> import_gltf(const std::filesystem::path& path,
                                                      const geometry::ImportedMeshDef& def,
-                                                     ImportStats* stats = nullptr);
+                                                     ImportStats* stats = nullptr,
+                                                     geometry::Rig* rig = nullptr);
 
 /// The files a glTF file reads: itself, and the external buffers it names (relative
 /// URIs), in order. What has to be watched, and hashed, to know it changed.

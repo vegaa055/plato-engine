@@ -42,9 +42,11 @@ struct ShaderManifest {
     struct Shader {
         std::string name;
         std::filesystem::path source;
+        /// To the compiler: those of its manifest (targets have FLAGS of their own).
+        std::vector<std::string> arguments{};
     };
     std::filesystem::path compiler;
-    std::vector<std::string> arguments{};
+    std::vector<std::string> arguments{}; ///< as the file lists them, for all its shaders
     std::vector<std::filesystem::path> include_dirs{};
     std::vector<Shader> shaders{};
 };

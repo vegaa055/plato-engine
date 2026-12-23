@@ -1,5 +1,6 @@
 // What is left out of the picture, and that the picture does not show it: the sides of the
-// view, the lists of meshlets, and the culling itself on a real (headless) device.
+// view, the lists of meshlets, and the culling itself on a real (headless) device. On the same:
+// textures, levels of detail, and meshes that joints move.
 #include <plato/core/random.hpp>
 #include <plato/geometry/meshlets.hpp>
 #include <plato/geometry/primitives.hpp>
@@ -10,6 +11,7 @@
 #include <plato/rhi/buffer_heap.hpp>
 #include <plato/rhi/deletion_queue.hpp>
 #include <plato/rhi/descriptors.hpp>
+#include <plato/rhi/texture_table.hpp>
 #include <plato/rhi/upload.hpp>
 
 #include <doctest/doctest.h>
@@ -171,39 +173,84 @@ constexpr VkExtent2D picture{.width = 320, .height = 180};
 constexpr u64 picture_bytes = u64{picture.width} * picture.height * 4;
 constexpr u32 frames = 8;
 
-/// A crowd round the middle, some of it behind a wall, drawn without lights.
-struct Crowd {
+/// Things to draw, without lights.
+struct Stage {
+    const rhi::Device* device;
+    rhi::StagingUploader* uploader;
     rhi::BufferHeap heap;
     MeshStore meshes;
+    rhi::TextureTable table;
+    TextureStore textures;
     MaterialStore materials;
     MaterialHandle plain;
     std::vector<MeshInstance> instances;
 
-    Crowd(const rhi::Device& device, rhi::StagingUploader& uploader)
-        : heap(device, {.name = "Meshes", .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT}) {
-        const auto add_mesh = [&](MeshData mesh) {
-            const auto meshlets = geometry::build_meshlets(mesh);
-            const auto range =
-                heap.allocate(packed_size(mesh, meshlets.size()), PackedMesh::alignment);
-            REQUIRE(range);
-            const PackedMesh packed = pack_mesh(mesh, meshlets, range->offset);
-            REQUIRE(uploader.upload(heap.page(range->page), packed.bytes, range->offset));
-            return meshes.emplace(GpuMesh{.range = *range,
-                                          .record = {.vertices = range->address,
-                                                     .meshlets = range->address + packed.meshlets},
-                                          .meshlets = static_cast<u32>(meshlets.size()),
-                                          .name = "Mesh"});
-        };
-        const MeshHandle ball = add_mesh(
-            geometry::make_icosphere(vec3(1.0F), 4, vec3(1.0F), geometry::Shading::Smooth));
-        const MeshHandle box = add_mesh(geometry::make_box(vec3(1.0F), vec3(1.0F)));
-        const auto add_material = [&](MaterialDef def) {
-            def.shading = "unlit";
-            auto entry = make_material(def, "Material");
-            REQUIRE(entry);
-            return materials.emplace(std::move(*entry));
-        };
+    Stage(const rhi::Device& on, rhi::StagingUploader& with)
+        : device(&on)
+        , uploader(&with)
+        , heap(on, {.name = "Meshes", .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT})
+        , table(std::move(rhi::TextureTable::create(on).value())) {
         plain = add_material({});
+    }
+
+    /// In up to `levels` levels of detail.
+    MeshHandle add_mesh(MeshData mesh, u32 levels = 1) {
+        const geometry::MeshDetail detail = geometry::build_detail(mesh, levels);
+        const auto range =
+            heap.allocate(packed_size(mesh, detail.meshlets.size()), PackedMesh::alignment);
+        REQUIRE(range);
+        const PackedMesh packed = pack_mesh(mesh, detail.meshlets, range->offset);
+        REQUIRE(uploader->upload(heap.page(range->page), packed.bytes, range->offset));
+        return meshes.emplace(describe_mesh(mesh, detail, *range, packed, "Mesh"));
+    }
+    MaterialHandle add_material(MaterialDef def, const MaterialTextures& with = {}) {
+        def.shading = "unlit";
+        auto entry = make_material(def, "Material", with);
+        REQUIRE(entry);
+        return materials.emplace(std::move(*entry));
+    }
+    /// Two texels wide and high, linear.
+    TextureHandle add_texture(const std::array<std::array<u8, 4>, 4>& texels) {
+        auto image = rhi::Image::create(
+            *device, {.name = "Texture",
+                      .extent = {.width = 2, .height = 2},
+                      .format = VK_FORMAT_R8G8B8A8_UNORM,
+                      .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
+        REQUIRE(image);
+        const rhi::StagingUploader::ImagePart part{
+            .mip = 0, .extent = {.width = 2, .height = 2}, .offset = 0};
+        REQUIRE(uploader->upload(*image, std::as_bytes(std::span(texels)), std::span(&part, 1)));
+        const auto number = table.add(image->view());
+        REQUIRE(number);
+        return textures.emplace(
+            GpuTexture{.image = std::move(*image), .number = *number, .bytes = 16, .name = "T"});
+    }
+};
+
+/// A long egg along y from -1 to 1, its lower end held by the first joint and its upper end by the
+/// second.
+MeshData make_post() {
+    MeshData mesh = geometry::make_uv_sphere(vec3(0.6F, 2.0F, 0.6F), 24, 24, vec3(1.0F),
+                                             geometry::Shading::Smooth);
+    for (const Vertex& v : mesh.vertices) {
+        const auto upper = static_cast<u8>(
+            std::lround(255.0F * std::clamp(v.position.y * 0.5F + 0.5F, 0.0F, 1.0F)));
+        mesh.skin.push_back(
+            {.joints = {0, 1, 0, 0}, .weights = {static_cast<u8>(255 - upper), upper, 0, 0}});
+    }
+    return mesh;
+}
+
+/// A crowd round the middle, some of it behind a wall.
+struct Crowd : Stage {
+    std::vector<std::array<mat4, 2>> joints;
+
+    Crowd(const rhi::Device& on, rhi::StagingUploader& with)
+        : Stage(on, with) {
+        const MeshHandle ball = add_mesh(
+            geometry::make_icosphere(vec3(1.0F), 4, vec3(1.0F), geometry::Shading::Smooth), 6);
+        const MeshHandle box = add_mesh(geometry::make_box(vec3(1.0F), vec3(1.0F)));
+        const MeshHandle post = add_mesh(make_post(), 4);
         const std::array<MaterialHandle, 3> kinds{plain, add_material({.double_sided = true}),
                                                   add_material({.blend = "additive"})};
         Pcg32 random(5);
@@ -229,6 +276,20 @@ struct Crowd {
                       random.uniform(-60.0, 60.0)},
                 scale);
         }
+        // Bent far out of the shape they were modelled in.
+        joints.resize(100);
+        for (std::array<mat4, 2>& bent : joints) {
+            bent = {mat4(1.0F),
+                    glm::rotate(glm::translate(mat4(1.0F),
+                                               vec3(static_cast<f32>(random.uniform(-3.0, 3.0)))),
+                                static_cast<f32>(random.uniform(-2.0, 2.0)),
+                                vec3(1.0F, 0.0F, 0.0F))};
+            add(post, plain,
+                dvec3{random.uniform(-40.0, 40.0), random.uniform(-9.0, 9.0),
+                      random.uniform(-40.0, 40.0)},
+                dvec3(random.uniform(0.5, 1.5)));
+            instances.back().joints = bent;
+        }
         add(box, plain, dvec3(0.0, 0.0, 10.0), dvec3(14.0));
         add(ball, plain, dvec3(-22.0, 2.0, -4.0), dvec3(9.0));
     }
@@ -244,14 +305,28 @@ struct Crowd {
 struct Drawn {
     std::vector<u8> pixels; ///< all frames'
     std::vector<RendererStats> stats;
+
+    [[nodiscard]] std::array<u8, 4> at(u32 x, u32 y) const {
+        std::array<u8, 4> pixel{};
+        std::memcpy(pixel.data(), pixels.data() + (y * picture.width + x) * 4, 4);
+        return pixel;
+    }
 };
 
-Drawn draw(const rhi::Device& device, ShaderLibrary& shaders, const Crowd& crowd,
-           const Culling& culling, const Commands& commands, rhi::StagingUploader& uploader) {
+struct Look {
+    Culling culling{};
+    f32 detail_pixels = 1.0F;
+    Camera (*camera)(u32 frame) = &Crowd::camera;
+};
+
+Drawn draw(const rhi::Device& device, ShaderLibrary& shaders, const Stage& crowd, const Look& look,
+           const Commands& commands, rhi::StagingUploader& uploader) {
     constexpr VkFormat color_format = VK_FORMAT_R8G8B8A8_UNORM;
     constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
     auto cull = CullPass::create(device, shaders);
     REQUIRE_MESSAGE(cull, (cull ? "" : cull.error().message));
+    auto skins = SkinPass::create(device, shaders);
+    REQUIRE_MESSAGE(skins, (skins ? "" : skins.error().message));
     auto mesh_pass = MeshPass::create(device, shaders, color_format, depth_format);
     REQUIRE_MESSAGE(mesh_pass, (mesh_pass ? "" : mesh_pass.error().message));
     for (const GpuMaterialEntry& material : crowd.materials.values()) {
@@ -274,16 +349,23 @@ Drawn draw(const rhi::Device& device, ShaderLibrary& shaders, const Crowd& crowd
     Drawn drawn;
     for (u32 f = 0; f < frames; ++f) {
         FrameView view;
-        view.camera = Crowd::camera(f);
+        view.camera = look.camera(f);
         view.meshes = crowd.instances;
-        view.culling = culling;
+        view.culling = look.culling;
+        view.detail_pixels = look.detail_pixels;
         view.lighting.shadows.distance = 40.0F;
         const f32 wide = static_cast<f32>(picture.width) / static_cast<f32>(picture.height);
         const CascadeSet cascades = fit_cascades(view.camera, wide, view.lighting, 512);
         REQUIRE(cascades.count > 0);
         const auto views = cull->begin(view, picture, cascades, deletions, 0);
         REQUIRE(views);
-        REQUIRE(mesh_pass->prepare(picture, view, crowd.meshes, crowd.materials, crowd.plain,
+        skins->begin(deletions, 0);
+        REQUIRE(mesh_pass->prepare(picture, view,
+                                   {.meshes = crowd.meshes,
+                                    .materials = crowd.materials,
+                                    .textures = crowd.textures,
+                                    .default_material = crowd.plain,
+                                    .skins = &*skins},
                                    cascades, 512, *views, 0, frame_buffer));
         const VkCommandBuffer cmd = commands.begin();
         if (!uploader.empty()) {
@@ -297,32 +379,38 @@ Drawn draw(const rhi::Device& device, ShaderLibrary& shaders, const Crowd& crowd
                                                      .extent = picture,
                                                      .format = depth_format,
                                                      .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
-        REQUIRE(cull->add_first(graph, mesh_pass->to_cull(), cascades.count, deletions, 0));
+        skins->add_to(graph);
+        REQUIRE(
+            cull->add_first(graph, mesh_pass->to_cull(), cascades.count, deletions, 0, &*skins));
         const auto record = [&](const PassContext& pass, std::span<const DrawBatch> batches,
                                 const IndirectDraws& written) {
-            CHECK(mesh_pass->record(pass.cmd, batches, written, crowd.heap, VK_NULL_HANDLE) > 0);
+            const u32 bound = mesh_pass->record(pass.cmd, batches, written, crowd.heap,
+                                                {.textures = crowd.table.set()});
+            CHECK((bound > 0) == !batches.empty());
         };
         const bool twice = cull->twice();
-        graph.add_pass("Scene")
-            .color(color, vec4(0.0F, 0.0F, 0.0F, 1.0F))
-            .depth(depth, 0.0F)
-            .uses(cull->draws(), Use::IndirectRead)
-            .record([&, twice](const PassContext& pass) {
-                record(pass, mesh_pass->opaque(), cull->first());
-                if (!twice) {
-                    record(pass, mesh_pass->blended(), cull->blended());
-                }
-            });
+        RenderPass& scene = graph.add_pass("Scene")
+                                .color(color, vec4(0.0F, 0.0F, 0.0F, 1.0F))
+                                .depth(depth, 0.0F)
+                                .uses(cull->draws(), Use::IndirectRead);
+        skins->read_by(scene, Use::VertexRead);
+        scene.record([&, twice](const PassContext& pass) {
+            record(pass, mesh_pass->opaque(), cull->first());
+            if (!twice) {
+                record(pass, mesh_pass->blended(), cull->blended());
+            }
+        });
         if (twice) {
             cull->add_again(graph, depth);
-            graph.add_pass("Scene, rest")
-                .color(color)
-                .depth(depth)
-                .uses(cull->draws(), Use::IndirectRead)
-                .record([&](const PassContext& pass) {
-                    record(pass, mesh_pass->opaque(), cull->again());
-                    record(pass, mesh_pass->blended(), cull->blended());
-                });
+            RenderPass& rest = graph.add_pass("Scene, rest")
+                                   .color(color)
+                                   .depth(depth)
+                                   .uses(cull->draws(), Use::IndirectRead);
+            skins->read_by(rest, Use::VertexRead);
+            rest.record([&](const PassContext& pass) {
+                record(pass, mesh_pass->opaque(), cull->again());
+                record(pass, mesh_pass->blended(), cull->blended());
+            });
         }
         cull->add_readback(graph, readback);
         graph.add_pass("Copy")
@@ -340,6 +428,8 @@ Drawn draw(const rhi::Device& device, ShaderLibrary& shaders, const Crowd& crowd
         sets->reset();
         RendererStats stats;
         stats.meshlets = mesh_pass->meshlets();
+        stats.coarser_instances = mesh_pass->coarser();
+        stats.moved_instances = static_cast<u32>(skins->jobs());
         cull->read(readback, stats);
         drawn.stats.push_back(stats);
     }
@@ -367,13 +457,15 @@ TEST_CASE("culling on the GPU leaves out much, and the picture is the same") {
         const Commands commands(*device);
         rhi::StagingUploader uploader(*device);
         const Crowd crowd(*device, uploader);
-        const auto with = [&](const Culling& culling) {
-            return draw(*device, *shaders, crowd, culling, commands, uploader);
+        const auto with = [&](const Culling& culling, f32 detail_pixels = 0.0F) {
+            return draw(*device, *shaders, crowd,
+                        {.culling = culling, .detail_pixels = detail_pixels}, commands, uploader);
         };
         const Drawn all = with({.outside = false, .facing_away = false, .hidden = false});
         for (const RendererStats& stats : all.stats) {
             CHECK(stats.draws == stats.meshlets);
             CHECK(stats.outside + stats.facing_away + stats.hidden == 0);
+            CHECK(stats.moved_instances == 100);
         }
         // There is something to see, and it moves.
         CHECK(std::ranges::count_if(all.pixels, [](u8 v) { return v != 0 && v != 255; }) >
@@ -401,6 +493,155 @@ TEST_CASE("culling on the GPU leaves out much, and the picture is the same") {
                 CHECK(stats.shadow_draws > 0);
                 CHECK(stats.shadow_draws < stats.meshlets * 2);
             }
+        }
+
+        // The same with levels of detail, of which each has meshlets of its own.
+        const Drawn coarser = with({.outside = false, .facing_away = false, .hidden = false}, 1.0F);
+        const Drawn some = with({}, 1.0F);
+        CHECK(some.pixels == coarser.pixels);
+        for (usize f = 0; f < some.stats.size(); ++f) {
+            const RendererStats& stats = some.stats[f];
+            CHECK(stats.coarser_instances > 100);
+            CHECK(stats.meshlets < all.stats[f].meshlets / 2);
+            CHECK(stats.draws + stats.outside + stats.facing_away + stats.hidden == stats.meshlets);
+        }
+    }
+    CHECK(device->validation_counts().errors == 0);
+    CHECK(device->validation_counts().warnings == 0);
+}
+
+namespace {
+
+/// The middle, from 5 m in front.
+Camera from_ahead(u32 /*frame*/) {
+    return looking(dvec3(0.0, 0.0, 5.0), dvec3(0.0, 0.0, -1.0));
+}
+
+/// Of the first picture's pixels, how many differ by more than `least` in some channel.
+u32 different(const Drawn& a, const Drawn& b, int least) {
+    u32 count = 0;
+    for (u32 y = 0; y < picture.height; ++y) {
+        for (u32 x = 0; x < picture.width; ++x) {
+            const auto p = a.at(x, y);
+            const auto q = b.at(x, y);
+            bool differs = false;
+            for (usize c = 0; c < 4; ++c) {
+                differs = differs || std::abs(int{p[c]} - int{q[c]}) > least;
+            }
+            count += differs ? 1U : 0U;
+        }
+    }
+    return count;
+}
+
+} // namespace
+
+TEST_CASE("joints, textures and levels of detail on the GPU") {
+    if (!std::filesystem::exists(executable_directory() / "shaders" / "skin.spv")) {
+        MESSAGE("no compiled shaders (no Vulkan SDK): skipped");
+        return;
+    }
+    auto device =
+        rhi::Device::create({.app_name = "Plato tests", .window = nullptr, .validation = true});
+    if (!device) {
+        MESSAGE("Skipped: " << device.error().message);
+        return;
+    }
+    {
+        auto shaders = ShaderLibrary::create(*device, {.hot_reload = false});
+        REQUIRE(shaders);
+        const Commands commands(*device);
+        rhi::StagingUploader uploader(*device);
+        const auto drawn = [&](const Stage& stage, f32 detail_pixels = 1.0F) {
+            return draw(*device, *shaders, stage,
+                        {.detail_pixels = detail_pixels, .camera = &from_ahead}, commands,
+                        uploader);
+        };
+
+        SUBCASE("joints put vertices where the CPU says") {
+            const std::array<mat4, 2> joints{
+                glm::translate(mat4(1.0F), vec3(-0.5F, 0.2F, 0.0F)),
+                glm::rotate(glm::translate(mat4(1.0F), vec3(0.8F, 0.0F, 0.0F)), 0.7F,
+                            vec3(0.0F, 0.0F, 1.0F))};
+            MeshData moved = make_post();
+            for (usize v = 0; v < moved.vertices.size(); ++v) {
+                const geometry::SkinVertex& skin = moved.skin[v];
+                const vec4 at(moved.vertices[v].position, 1.0F);
+                moved.vertices[v].position =
+                    vec3(joints[0] * at) * (static_cast<f32>(skin.weights[0]) / 255.0F) +
+                    vec3(joints[1] * at) * (static_cast<f32>(skin.weights[1]) / 255.0F);
+            }
+            moved.skin.clear();
+            Stage by_joints(*device, uploader);
+            by_joints.instances.push_back(
+                {.mesh = by_joints.add_mesh(make_post()), .joints = joints});
+            Stage by_hand(*device, uploader);
+            by_hand.instances.push_back({.mesh = by_hand.add_mesh(moved)});
+            Stage at_rest(*device, uploader);
+            at_rest.instances.push_back({.mesh = at_rest.add_mesh(make_post())});
+            const Drawn one = drawn(by_joints);
+            const Drawn two = drawn(by_hand);
+            const Drawn rest = drawn(at_rest);
+            CHECK(one.stats[0].moved_instances == 1);
+            CHECK(rest.stats[0].moved_instances == 0);
+            CHECK(different(one, two, 0) < 20); // a pixel's edge here and there
+            CHECK(different(one, rest, 0) > 500);
+        }
+
+        SUBCASE("a texture is on the side it is modelled on, and repeats") {
+            Stage stage(*device, uploader);
+            // Red, green / blue, white.
+            const TextureHandle four = stage.add_texture(
+                {{{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}, {255, 255, 255, 255}}});
+            const MaterialHandle material =
+                stage.add_material({.base_color_texture = "four"}, {.base_color = four});
+            MeshData square;
+            for (const vec2 corner : {vec2(-1, -1), vec2(1, -1), vec2(1, 1), vec2(-1, 1)}) {
+                square.vertices.push_back({.position = vec3(corner, 0.0F),
+                                           .normal = vec3(0.0F, 0.0F, 1.0F),
+                                           .color = vec3(1.0F),
+                                           .uv = {corner.x * 0.5F + 0.5F, 0.5F - corner.y * 0.5F}});
+            }
+            square.indices = {0, 1, 2, 0, 2, 3};
+            stage.instances.push_back({.mesh = stage.add_mesh(square), .material = material});
+            const Drawn seen = drawn(stage);
+            // The square's corners in the picture: the four texels.
+            const u32 half = 16;
+            const u32 x = picture.width / 2;
+            const u32 y = picture.height / 2;
+            const auto is = [&](u32 px, u32 py, const std::array<int, 3>& color) {
+                const auto got = seen.at(px, py);
+                CAPTURE(int{got[0]});
+                CAPTURE(int{got[1]});
+                CAPTURE(int{got[2]});
+                for (usize c = 0; c < 3; ++c) {
+                    CHECK(std::abs(int{got[c]} - color[c]) < 16); // filtered
+                }
+            };
+            is(x - half, y - half, {255, 0, 0});
+            is(x + half, y - half, {0, 255, 0});
+            is(x - half, y + half, {0, 0, 255});
+            is(x + half, y + half, {255, 255, 255});
+
+            // Without its texture the material is as if it named none.
+            stage.textures.erase(four);
+            CHECK(drawn(stage).at(x - half, y - half) == std::array<u8, 4>{255, 255, 255, 255});
+        }
+
+        SUBCASE("far things are drawn coarser, and look the same") {
+            Stage stage(*device, uploader);
+            const MeshHandle ball = stage.add_mesh(
+                geometry::make_icosphere(vec3(1.0F), 5, vec3(1.0F), geometry::Shading::Smooth), 10);
+            for (int i = 0; i < 9; ++i) {
+                stage.instances.push_back(
+                    {.mesh = ball, .position = dvec3(6.0 * (i % 3 - 1), 4.0 * (i / 3 - 1), -12.0)});
+            }
+            const Drawn full = drawn(stage, 0.0F);
+            const Drawn coarser = drawn(stage, 1.0F);
+            CHECK(full.stats[0].coarser_instances == 0);
+            CHECK(coarser.stats[0].coarser_instances == 9);
+            CHECK(coarser.stats[0].meshlets * 4 < full.stats[0].meshlets);
+            CHECK(different(full, coarser, 8) < 150); // outlines, by less than a pixel
         }
     }
     CHECK(device->validation_counts().errors == 0);

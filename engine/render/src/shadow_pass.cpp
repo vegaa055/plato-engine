@@ -59,12 +59,15 @@ Result<ShadowPass> ShadowPass::create(const rhi::Device& device, ShaderLibrary& 
 
 GraphImage ShadowPass::add_to(RenderGraph& graph, const CascadeSet& cascades,
                               const MeshPass& meshes, const CullPass* culling,
-                              const rhi::BufferHeap& heap) {
+                              const rhi::BufferHeap& heap, const SkinPass* skins) {
     const GraphImage map = graph.import_image("Shadow map", map_, map_state_);
     RenderPass& shadows = graph.add_pass("Shadows");
     shadows.uses(map, Use::DepthAttachment, Before::Discard);
     if (culling != nullptr) {
         shadows.uses(culling->draws(), Use::IndirectRead);
+        if (skins != nullptr) {
+            skins->read_by(shadows, Use::VertexRead);
+        }
     }
     shadows.record([this, &cascades, &meshes, culling, &heap](const PassContext& pass) {
         PLATO_PROFILE_ZONE("ShadowPass");

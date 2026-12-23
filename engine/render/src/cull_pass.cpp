@@ -185,8 +185,10 @@ void CullPass::run(VkCommandBuffer cmd, std::span<const Task> tasks) const {
 }
 
 Result<> CullPass::add_first(RenderGraph& graph, const CullInput& input, u32 cascades,
-                             rhi::DeletionQueue& deletions, u64 in_use_until) {
+                             rhi::DeletionQueue& deletions, u64 in_use_until,
+                             const SkinPass* skins) {
     input_ = input;
+    skins_ = skins;
     twice_ = twice_ && input.opaque.group_count > 0;
     // Where everything goes.
     u64 size = 0;
@@ -234,56 +236,62 @@ Result<> CullPass::add_first(RenderGraph& graph, const CullInput& input, u32 cas
             const VkBufferCopy all{.srcOffset = 0, .dstOffset = 0, .size = counts_size};
             vkCmdCopyBuffer(pass.cmd, zeros_.handle(), counts_.handle(), 1, &all);
         });
-    graph.add_pass("Culling")
-        .uses(draws_graph_, Use::ComputeWrite, Before::Discard)
-        .uses(counts_graph_, Use::ComputeWrite)
-        .uses(pyramid_graph_, Use::ComputeSampled)
-        .record([this, cascades](const PassContext& pass) {
-            std::array<Task, max_cascades + 2> tasks{};
-            u32 count = 0;
-            for (u32 c = 0; c < std::min(cascades, max_cascades); ++c) {
-                tasks[count++] = {.list = &input_.casters,
-                                  .target = &cascades_[c],
-                                  .view = CullViews::cascades + c,
-                                  .counts = CullViews::cascades + c,
-                                  .step = step_only};
-            }
-            tasks[count++] = {.list = &input_.opaque,
-                              .target = &first_,
+    RenderPass& culling = graph.add_pass("Culling")
+                              .uses(draws_graph_, Use::ComputeWrite, Before::Discard)
+                              .uses(counts_graph_, Use::ComputeWrite)
+                              .uses(pyramid_graph_, Use::ComputeSampled);
+    if (skins_ != nullptr) {
+        skins_->read_by(culling, Use::ComputeRead);
+    }
+    culling.record([this, cascades](const PassContext& pass) {
+        std::array<Task, max_cascades + 2> tasks{};
+        u32 count = 0;
+        for (u32 c = 0; c < std::min(cascades, max_cascades); ++c) {
+            tasks[count++] = {.list = &input_.casters,
+                              .target = &cascades_[c],
+                              .view = CullViews::cascades + c,
+                              .counts = CullViews::cascades + c,
+                              .step = step_only};
+        }
+        tasks[count++] = {.list = &input_.opaque,
+                          .target = &first_,
+                          .view = CullViews::first,
+                          .counts = CullViews::first,
+                          .step = twice_ ? step_first : step_only};
+        if (!twice_) {
+            tasks[count++] = {.list = &input_.blended,
+                              .target = &blended_,
                               .view = CullViews::first,
-                              .counts = CullViews::first,
-                              .step = twice_ ? step_first : step_only};
-            if (!twice_) {
-                tasks[count++] = {.list = &input_.blended,
-                                  .target = &blended_,
-                                  .view = CullViews::first,
-                                  .counts = blended_counts,
-                                  .step = step_only};
-            }
-            run(pass.cmd, std::span<const Task>(tasks).first(count));
-        });
+                              .counts = blended_counts,
+                              .step = step_only};
+        }
+        run(pass.cmd, std::span<const Task>(tasks).first(count));
+    });
     return {};
 }
 
 void CullPass::add_again(RenderGraph& graph, GraphImage depth) {
     pyramid_.add_to(graph, depth, pyramid_graph_);
-    graph.add_pass("Culling")
-        .uses(draws_graph_, Use::ComputeWrite)
-        .uses(counts_graph_, Use::ComputeWrite)
-        .uses(pyramid_graph_, Use::ComputeSampled)
-        .record([this](const PassContext& pass) {
-            const std::array<Task, 2> tasks{Task{.list = &input_.opaque,
-                                                 .target = &again_,
-                                                 .view = CullViews::again,
-                                                 .counts = CullViews::again,
-                                                 .step = step_again},
-                                            Task{.list = &input_.blended,
-                                                 .target = &blended_,
-                                                 .view = CullViews::again,
-                                                 .counts = blended_counts,
-                                                 .step = step_only}};
-            run(pass.cmd, tasks);
-        });
+    RenderPass& culling = graph.add_pass("Culling")
+                              .uses(draws_graph_, Use::ComputeWrite)
+                              .uses(counts_graph_, Use::ComputeWrite)
+                              .uses(pyramid_graph_, Use::ComputeSampled);
+    if (skins_ != nullptr) {
+        skins_->read_by(culling, Use::ComputeRead);
+    }
+    culling.record([this](const PassContext& pass) {
+        const std::array<Task, 2> tasks{Task{.list = &input_.opaque,
+                                             .target = &again_,
+                                             .view = CullViews::again,
+                                             .counts = CullViews::again,
+                                             .step = step_again},
+                                        Task{.list = &input_.blended,
+                                             .target = &blended_,
+                                             .view = CullViews::again,
+                                             .counts = blended_counts,
+                                             .step = step_only}};
+        run(pass.cmd, tasks);
+    });
 }
 
 void CullPass::add_readback(RenderGraph& graph, CullReadback& readback) {

@@ -117,3 +117,65 @@ TEST_CASE("a small mesh is one meshlet, as it was; a broken one has none") {
     out.indices[4] = static_cast<u32>(out.vertices.size());
     CHECK(build_meshlets(out).empty());
 }
+
+TEST_CASE("coarser levels: half the triangles each, a little further off, all of one mesh") {
+    for (auto& [name, mesh] : meshes()) {
+        CAPTURE(name);
+        const auto before = triangles_of(mesh);
+        const usize vertices = mesh.vertices.size();
+        const MeshDetail detail = build_detail(mesh);
+        if (name != "smooth ball") { // faceted: no two triangles share a vertex
+            CHECK(detail.levels.size() == 1);
+            CHECK(triangles_of(mesh) == before);
+            continue;
+        }
+        REQUIRE(detail.levels.size() > 2);
+        CHECK(mesh.vertices.size() == vertices);
+        // The first is the mesh as it was.
+        MeshData first = mesh;
+        first.indices.resize(detail.levels[0].index_count);
+        CHECK(triangles_of(first) == before);
+        CHECK(detail.levels[0].error == 0.0F);
+
+        u32 index = 0;
+        u32 meshlet = 0;
+        u32 wrong = 0;
+        for (usize l = 0; l < detail.levels.size(); ++l) {
+            CAPTURE(l);
+            const MeshLevel& level = detail.levels[l];
+            CHECK(level.first_index == index);
+            CHECK(level.first_meshlet == meshlet);
+            CHECK(level.index_count % 3 == 0);
+            if (l > 0) {
+                CHECK(level.index_count < detail.levels[l - 1].index_count);
+                CHECK(level.error >= detail.levels[l - 1].error);
+                CHECK(level.error > 0.0F);
+                CHECK(level.error < bounds(mesh).radius);
+            }
+            for (u32 m = 0; m < level.meshlet_count; ++m) {
+                const Meshlet& piece = detail.meshlets[meshlet + m];
+                CHECK(piece.first_index == index);
+                for (u32 i = 0; i < piece.index_count; ++i) {
+                    const vec3 p = mesh.vertices[mesh.indices[index + i]].position;
+                    wrong += glm::length(p - piece.centre) > piece.radius * 1.0001F + 1e-6F;
+                }
+                index += piece.index_count;
+            }
+            meshlet += level.meshlet_count;
+        }
+        CHECK(index == mesh.indices.size());
+        CHECK(meshlet == detail.meshlets.size());
+        CHECK(wrong == 0);
+
+        // The coarsest that is good enough, never one that is not.
+        CHECK(choose_level(detail.levels, 0.0F) == 0);
+        CHECK(choose_level(detail.levels, 1e9F) == detail.levels.size() - 1);
+        CHECK(choose_level(detail.levels, detail.levels[1].error) >= 1);
+        CHECK(choose_level(detail.levels, detail.levels[1].error * 0.99F) == 0);
+    }
+    MeshData small = make_box(vec3(1.0F), vec3(1.0F));
+    CHECK(build_detail(small).levels.size() == 1);
+    MeshData one = make_icosphere(vec3(1.0F), 4, vec3(1.0F), Shading::Smooth);
+    CHECK(build_detail(one, 1).levels.size() == 1);
+    CHECK(choose_level({}, 1.0F) == 0);
+}

@@ -164,13 +164,16 @@ wobble measured in its pictures is a thousandth of a pixel (ADR 0038).
 |---|---|---|
 | 7.1 ✅ | Render graph | Passes say which images and buffers they use; the barriers between them, which of them run, and the images made only for them (which share memory) follow from that. The picture is the same in every pixel (ADR 0040) |
 | 7.2 ✅ | PBR | The scene is drawn as light, in 16-bit floats, and made into a picture by bloom, exposure (fixed or automatic) and a tone curve; the sky lights things and is reflected in them by roughness; metallic-roughness materials give back all the light they get, to within 1% (ADR 0041) |
-| 7.3 ✅ | GPU-driven | Meshes are pieces of a few large buffers that shaders reach by address, split into meshlets; compute shaders leave out those that are outside the view, facing away or hidden (by a depth pyramid, in two passes) and write the indirect draws of the rest, for the camera and for the shadows. The picture is the same in every pixel (ADR 0042). Mesh shaders were not needed; a table of textures comes with the first textures (7.5) |
+| 7.3 ✅ | GPU-driven | Meshes are pieces of a few large buffers that shaders reach by address, split into meshlets; compute shaders leave out those that are outside the view, facing away or hidden (by a depth pyramid, in two passes) and write the indirect draws of the rest, for the camera and for the shadows. The picture is the same in every pixel (ADR 0042). Mesh shaders were not needed; the table of textures came with the first textures (7.5) |
 | 7.4 ✅ | Space effects | Atmospheric scattering, planetary rings, eclipse shadows with their penumbra, volumetric nebulae and engine plumes, all from definitions. One function says how much sunlight reaches a point, past planets, through air and through rings (ADR 0043) |
-| 7.5 | High-res assets | KTX2/BasisU textures in a bindless table, LODs from meshoptimizer, meshlets made by the cooker, skinned animation |
+| 7.5 ✅ | High-res assets | Textures are cooked into KTX2 files (Basis Universal) and are all in one table that shaders index; the cooker makes meshlets and levels of detail, and each instance is drawn with the coarsest that is off by no more than a pixel; skinned and jointed meshes are moved by a compute shader, from clips in the glTF file (ADR 0044) |
 | 7.6 | Optional | Ray-traced shadows/reflections (`VK_KHR_ray_query`), sparse voxel octree rendering |
 
 **Milestone 7:** a high-resolution PBR ship model in orbit over a planet with an atmosphere
-and rings, at a stable frame rate.
+and rings, at a stable frame rate. ✅ `sandbox --tour sandbox.tours.ship_in_orbit`: a 45 m ship
+of 457,000 triangles with ten textures and a boom that moves. A frame takes 4.3 ms on average all
+along the tour. From 6 and 40 m away the GPU needs 1.3 and 0.7 ms of that, and 99% of frames come
+within 4.7 ms (RTX 2080 Ti, 1280 × 720).
 
 ---
 

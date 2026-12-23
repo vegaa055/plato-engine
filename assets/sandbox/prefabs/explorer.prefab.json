@@ -1,0 +1,71 @@
+{
+  "$type": "plato.Prefab@1",
+  "$id": "sandbox.prefabs.explorer",
+  "root": {
+    "name": "explorer",
+    "components": {
+      "plato.Transform": {}
+    },
+    "children": [
+      {
+        "name": "hull",
+        "components": {
+          "plato.Transform": {},
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.explorer_hull",
+            "material": "sandbox.materials.explorer_hull"
+          }
+        }
+      },
+      {
+        "name": "habitat",
+        "components": {
+          "plato.Transform": {},
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.explorer_hab",
+            "material": "sandbox.materials.explorer_hab"
+          }
+        }
+      },
+      {
+        "name": "metalwork",
+        "components": {
+          "plato.Transform": {},
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.explorer_metal",
+            "material": "sandbox.materials.explorer_metal"
+          }
+        }
+      },
+      {
+        "name": "tanks",
+        "components": {
+          "plato.Transform": {},
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.explorer_foil",
+            "material": "sandbox.materials.explorer_foil"
+          }
+        }
+      },
+      {
+        "name": "boom",
+        "components": {
+          "plato.Transform": {
+            "position": [
+              1.0,
+              3.3,
+              -14.5
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.explorer_boom",
+            "material": "sandbox.materials.explorer_metal"
+          },
+          "sandbox.Animated": {
+            "clip": "sweep"
+          }
+        }
+      }
+    ]
+  }
+}

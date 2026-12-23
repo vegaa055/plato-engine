@@ -1,5 +1,5 @@
 # plato::geometry: meshes as plain CPU data and the procedural generators that make
-# them (primitives, asteroids), with shapes as reflected definitions; optimising meshes
+# them (primitives, asteroids), skeletons and animations, with shapes as reflected definitions; optimising meshes
 # and the cooked .pmesh format (meshoptimizer, private). Below render, so voxels and
 # physics can make and read meshes without the GPU.
 
@@ -12,6 +12,7 @@ add_library(plato_geometry
     src/meshlets.cpp
     src/primitives.cpp
     src/shape.cpp
+    src/skeleton.cpp
     src/terrain_patch.cpp
 )
 add_library(plato::geometry ALIAS plato_geometry)

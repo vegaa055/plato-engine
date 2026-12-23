@@ -294,9 +294,15 @@ TEST_CASE("mesh.slang: vertex shaders for colour and shadows, a fragment shader 
         CHECK(reflection->find_entry_point(std::string("fs_") + std::string(to_string(model))) !=
               nullptr);
     }
-    // Everything arrives through pointers but two images, the shadow map and the sky's
-    // light: set 0 (LitSet), read by the lit fragment shaders.
-    REQUIRE(reflection->bindings.size() == 2);
+    // Everything arrives through pointers but images. The shadow map and the sky's light: set 0
+    // (LitSet), read by the lit fragment shaders. Materials' textures and how they are read:
+    // set 1 (rhi::TextureTable), read by all.
+    REQUIRE(reflection->bindings.size() == 4);
+    for (u32 i = 2; i < 4; ++i) {
+        CHECK(reflection->bindings[i].set == 1);
+        CHECK(reflection->bindings[i].binding == i - 2);
+        CHECK(reflection->bindings[i].stages == VK_SHADER_STAGE_FRAGMENT_BIT);
+    }
     for (u32 i = 0; i < 2; ++i) {
         CHECK(reflection->bindings[i].set == 0);
         CHECK(reflection->bindings[i].binding == i);

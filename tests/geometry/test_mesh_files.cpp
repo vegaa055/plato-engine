@@ -69,7 +69,7 @@ MeshData unwelded_and_shuffled(const MeshData& mesh, u32 seed) {
 }
 
 bool same_vertex(const Vertex& a, const Vertex& b) {
-    return a.position == b.position && a.normal == b.normal && a.color == b.color;
+    return a.position == b.position && a.normal == b.normal && a.color == b.color && a.uv == b.uv;
 }
 
 /// The same triangles by index, in the same order and winding, each possibly starting
@@ -235,6 +235,121 @@ TEST_CASE(".pmesh files round trip exactly") {
     broken = mesh;
     broken.indices[4] = static_cast<u32>(mesh.vertices.size());
     CHECK(!encode_mesh_file(broken, 1));
+}
+
+namespace {
+
+/// A ball in several levels, with texture coordinates, joints and a clip.
+struct Everything {
+    MeshData mesh = make_icosphere(vec3(2.0F), 4, vec3(1.0F), Shading::Smooth);
+    MeshDetail detail;
+    Rig rig;
+
+    Everything() {
+        for (Vertex& v : mesh.vertices) {
+            v.uv = vec2(v.position);
+            const auto share = static_cast<u8>(std::clamp(v.position.y, 0.0F, 1.0F) * 255.0F);
+            mesh.skin.push_back(
+                {.joints = {0, 1, 0, 0}, .weights = {static_cast<u8>(255 - share), share, 0, 0}});
+        }
+        optimize(mesh);
+        detail = build_detail(mesh);
+        rig.skeleton.root = glm::scale(mat4(1.0F), vec3(3.0F));
+        rig.skeleton.joints = {{.name = "base", .parent = no_joint, .rest = {}},
+                               {.name = "top", .parent = 0, .rest = {.translation = vec3(1.0F)}}};
+        rig.clips = {{.name = "nod",
+                      .duration = 1.5F,
+                      .tracks = {{.joint = 1,
+                                  .path = TrackPath::Scale,
+                                  .interpolation = Interpolation::Step,
+                                  .times = {0.0F, 1.5F},
+                                  .values = {vec4(1.0F), vec4(2.0F)}}}}};
+    }
+};
+
+} // namespace
+
+TEST_CASE(".pmesh files hold levels, meshlets, joints and clips") {
+    const Everything all;
+    REQUIRE(all.detail.levels.size() > 2);
+    const auto bytes = encode_mesh_file(all.mesh, 9, all.detail, all.rig);
+    REQUIRE(bytes);
+    const auto file = decode_mesh_file(*bytes);
+    REQUIRE_MESSAGE(file, (file ? "" : file.error().message));
+    CHECK(same_triangles(file->mesh, all.mesh));
+    REQUIRE(file->mesh.vertices.size() == all.mesh.vertices.size());
+    CHECK(std::ranges::equal(file->mesh.vertices, all.mesh.vertices, same_vertex));
+    REQUIRE(file->mesh.skin.size() == all.mesh.skin.size());
+    CHECK(std::memcmp(file->mesh.skin.data(), all.mesh.skin.data(),
+                      all.mesh.skin.size() * sizeof(SkinVertex)) == 0);
+    REQUIRE(file->detail.levels.size() == all.detail.levels.size());
+    CHECK(file->detail.levels.back().index_count == all.detail.levels.back().index_count);
+    CHECK(file->detail.levels.back().error == all.detail.levels.back().error);
+    REQUIRE(file->detail.meshlets.size() == all.detail.meshlets.size());
+    CHECK(file->detail.meshlets.back().centre == all.detail.meshlets.back().centre);
+    CHECK(file->full_mesh().indices.size() == all.detail.levels[0].index_count);
+
+    REQUIRE(file->rig.skeleton.joints.size() == 2);
+    CHECK(file->rig.skeleton.root == all.rig.skeleton.root);
+    CHECK(file->rig.skeleton.joints[1].name == "top");
+    CHECK(file->rig.skeleton.joints[1].parent == 0);
+    CHECK(file->rig.skeleton.joints[1].rest.translation == vec3(1.0F));
+    const AnimationClip* clip = file->rig.find_clip("nod");
+    REQUIRE(clip != nullptr);
+    CHECK(clip->duration == 1.5F);
+    REQUIRE(clip->tracks.size() == 1);
+    CHECK(clip->tracks[0].path == TrackPath::Scale);
+    CHECK(clip->tracks[0].interpolation == Interpolation::Step);
+    CHECK(clip->tracks[0].values == all.rig.clips[0].tracks[0].values);
+
+    // Joints that are not there, or a skin of another size, are not written.
+    Everything wrong;
+    wrong.mesh.skin[5].joints[1] = 7;
+    CHECK(!encode_mesh_file(wrong.mesh, 9, wrong.detail, wrong.rig));
+    wrong = Everything();
+    wrong.mesh.skin.pop_back();
+    CHECK(!encode_mesh_file(wrong.mesh, 9, wrong.detail, wrong.rig));
+}
+
+TEST_CASE("damaged .pmesh files with everything in them are refused, or whole") {
+    const Everything all;
+    const auto good = encode_mesh_file(all.mesh, 9, all.detail, all.rig);
+    REQUIRE(good);
+    for (usize size = 0; size < good->size(); size += 997) {
+        CHECK(!decode_mesh_file(std::span(*good).first(size)));
+    }
+    std::mt19937 random(11);
+    u32 whole = 0;
+    u32 wrong = 0;
+    // Most rounds near the end, where the levels, meshlets and rig are.
+    const usize tail = all.detail.meshlets.size() * sizeof(Meshlet) + 600;
+    for (int round = 0; round < 1500; ++round) {
+        std::vector<std::byte> bad = *good;
+        const usize at =
+            round % 4 == 0 ? 8 + random() % (bad.size() - 8) : bad.size() - 1 - random() % tail;
+        bad[at] = std::byte{static_cast<u8>(random() & 0xFFU)};
+        const auto file = decode_mesh_file(bad);
+        if (!file) {
+            continue;
+        }
+        ++whole;
+        const usize vertices = file->mesh.vertices.size();
+        const usize joints = file->rig.skeleton.joints.size();
+        wrong += std::ranges::any_of(file->mesh.indices, [&](u32 i) { return i >= vertices; });
+        wrong += std::ranges::any_of(file->mesh.skin, [&](const SkinVertex& s) {
+            return std::ranges::any_of(s.joints, [&](u8 j) { return j >= joints; });
+        });
+        wrong += std::ranges::any_of(file->detail.meshlets, [&](const Meshlet& m) {
+            return u64{m.first_index} + m.index_count > file->mesh.indices.size();
+        });
+        wrong += std::ranges::any_of(file->detail.levels, [&](const MeshLevel& l) {
+            return u64{l.first_meshlet} + l.meshlet_count > file->detail.meshlets.size() ||
+                   u64{l.first_index} + l.index_count > file->mesh.indices.size();
+        });
+        wrong += !check(file->rig);
+    }
+    CHECK(wrong == 0);
+    CHECK(whole > 0);
 }
 
 TEST_CASE("damaged .pmesh files are refused, never trusted") {

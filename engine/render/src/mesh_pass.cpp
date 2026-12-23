@@ -47,7 +47,8 @@ std::string pipeline_name(const MaterialKey& key) {
 
 } // namespace
 
-Result<GpuMaterialEntry> make_material(const MaterialDef& def, std::string_view name) {
+Result<GpuMaterialEntry> make_material(const MaterialDef& def, std::string_view name,
+                                       const MaterialTextures& textures) {
     if (auto valid = def.validate(); !valid) {
         return fail(valid.error().code, "material '{}': {}", name, valid.error().message);
     }
@@ -57,7 +58,9 @@ Result<GpuMaterialEntry> make_material(const MaterialDef& def, std::string_view 
                  .blend = *parse_blend(def.blend)};
     entry.gpu = {.base_color = vec4(def.base_color, 1.0F),
                  .emissive = vec4(def.emissive, 0.0F),
-                 .params = vec4(def.roughness, def.metallic, def.specular, def.shininess)};
+                 .params = vec4(def.roughness, def.metallic, def.specular, def.shininess),
+                 .mapping = vec4(def.uv_scale, def.normal_strength, 0.0F)};
+    entry.textures = textures;
     entry.name = std::string(name);
     return entry;
 }
@@ -87,7 +90,9 @@ GpuInstance make_instance(const MeshInstance& instance, const Camera& camera) no
 u64 packed_size(const MeshData& mesh, usize meshlets) noexcept {
     const u64 vertices = (mesh.vertices.size() * sizeof(Vertex) + PackedMesh::alignment - 1) /
                          PackedMesh::alignment * PackedMesh::alignment;
-    return vertices + meshlets * sizeof(GpuMeshlet) + mesh.indices.size() * sizeof(u32);
+    const u64 skin = (mesh.skin.size() * sizeof(geometry::SkinVertex) + PackedMesh::alignment - 1) /
+                     PackedMesh::alignment * PackedMesh::alignment;
+    return vertices + skin + meshlets * sizeof(GpuMeshlet) + mesh.indices.size() * sizeof(u32);
 }
 
 PackedMesh pack_mesh(const MeshData& mesh, std::span<const geometry::Meshlet> meshlets,
@@ -98,6 +103,12 @@ PackedMesh pack_mesh(const MeshData& mesh, std::span<const geometry::Meshlet> me
     const u64 index_bytes = mesh.indices.size() * sizeof(u32);
     const u64 indices = packed.bytes.size() - index_bytes;
     packed.meshlets = indices - meshlets.size() * sizeof(GpuMeshlet);
+    if (!mesh.skin.empty()) {
+        const u64 skin_bytes = mesh.skin.size() * sizeof(geometry::SkinVertex);
+        packed.skin = packed.meshlets - (skin_bytes + PackedMesh::alignment - 1) /
+                                            PackedMesh::alignment * PackedMesh::alignment;
+        std::memcpy(packed.bytes.data() + packed.skin, mesh.skin.data(), skin_bytes);
+    }
     const auto first_index = static_cast<u32>((offset + indices) / sizeof(u32));
     for (usize m = 0; m < meshlets.size(); ++m) {
         const geometry::Meshlet& meshlet = meshlets[m];
@@ -109,6 +120,36 @@ PackedMesh pack_mesh(const MeshData& mesh, std::span<const geometry::Meshlet> me
     }
     std::memcpy(packed.bytes.data() + indices, mesh.indices.data(), index_bytes);
     return packed;
+}
+
+GpuMesh describe_mesh(const MeshData& mesh, const geometry::MeshDetail& detail,
+                      const rhi::BufferRange& range, const PackedMesh& packed,
+                      std::string_view name) {
+    GpuMesh gpu{.range = range,
+                .record = {.vertices = range.address, .meshlets = range.address + packed.meshlets},
+                .levels = detail.levels,
+                .radius = geometry::bounds(mesh).radius,
+                .name = std::string(name)};
+    if (gpu.levels.empty()) {
+        gpu.levels.push_back({.meshlet_count = static_cast<u32>(detail.meshlets.size())});
+    }
+    if (!mesh.skin.empty()) {
+        gpu.skin = range.address + packed.skin;
+        gpu.indices = range.address - range.offset;
+        gpu.vertices = static_cast<u32>(mesh.vertices.size());
+        for (const geometry::SkinVertex& v : mesh.skin) {
+            gpu.joints = std::max(gpu.joints, u32{std::ranges::max(v.joints)} + 1);
+        }
+    }
+    return gpu;
+}
+
+u32 level_for(const GpuMesh& mesh, f32 distance, f32 scale, f32 focal, f32 pixels) noexcept {
+    const f32 nearest = distance - mesh.radius * scale;
+    if (!(pixels > 0.0F) || !(nearest > 0.0F) || !(scale > 0.0F) || !(focal > 0.0F)) {
+        return 0;
+    }
+    return geometry::choose_level(mesh.levels, pixels * nearest / (focal * scale));
 }
 
 GpuFrame make_frame(const Lighting& lighting, const CascadeSet& cascades, u32 map_size) noexcept {
@@ -149,7 +190,8 @@ void MeshletList::clear() {
     meshlets_ = 0;
 }
 
-void MeshletList::add(u32 pipeline, u32 page, u32 instance, u32 meshlets, bool both_sides) {
+void MeshletList::add(u32 pipeline, u32 page, u32 instance, u32 meshlets, bool both_sides,
+                      u32 first_meshlet) {
     constexpr u32 most = GpuCullBatch::most_groups * GpuCullGroup::slots;
     const auto in_batch = [this] {
         return slots_ - batches_.back().first_group * GpuCullGroup::slots;
@@ -167,7 +209,7 @@ void MeshletList::add(u32 pipeline, u32 page, u32 instance, u32 meshlets, bool b
         runs_.push_back({.instance = instance,
                          .first_slot = slots_,
                          .count = count | (both_sides ? GpuMeshletRun::both_sides : 0U),
-                         .first_meshlet = done});
+                         .first_meshlet = first_meshlet + done});
         slots_ += count;
         done += count;
         while (groups_.size() * GpuCullGroup::slots < slots_) {
@@ -226,17 +268,22 @@ Result<> MeshPass::ensure_pipeline(const MaterialKey& key, VkFormat color, VkFor
     return {};
 }
 
-Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshStore& meshes,
-                           const MaterialStore& materials, MaterialHandle default_material,
+Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshAssets& assets,
                            const CascadeSet& cascades, u32 shadow_map_size, const CullViews& views,
                            VkDeviceAddress space, rhi::Buffer& frame_buffer) {
+    const MeshStore& meshes = assets.meshes;
+    const MaterialStore& materials = assets.materials;
     items_.clear();
     records_.clear();
+    record_of_.clear();
+    joints_.clear();
+    moving_.clear();
+    coarser_ = 0;
     opaque_.clear();
     blended_.clear();
     casters_.clear();
     to_cull_ = {};
-    const GpuMaterialEntry* fallback = materials.get(default_material);
+    const GpuMaterialEntry* fallback = materials.get(assets.default_material);
     const auto material_of = [&](const MeshInstance& instance) {
         const GpuMaterialEntry* material = materials.get(instance.material);
         return material != nullptr ? material : fallback;
@@ -261,16 +308,57 @@ Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshS
     }
     sort_draws(items_);
 
-    // Their meshlets.
+    // Their meshlets, of the level of detail that is enough where they are. For an instance that
+    // joints move, room for its vertices and meshlets, offsets for now.
+    const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
+    const mat4 projection = view.camera.projection(aspect);
+    const f32 focal = std::abs(projection[1][1]) * 0.5F * static_cast<f32>(extent.height);
+    FrameLayout moved;
+    std::vector<usize> moving_records;
     u32 last_mesh = ~0U;
+    u32 shared_record = 0;
     for (usize d = 0; d < items_.size(); ++d) {
         const DrawItem& item = items_[d];
         const MeshInstance& instance = view.meshes[item.source];
         const GpuMesh& mesh = *meshes.get(instance.mesh);
         const MaterialKey& key = material_of(instance)->key;
-        if (item.mesh != last_mesh || records_.empty()) {
-            last_mesh = item.mesh;
-            records_.push_back(mesh.record);
+        const f32 scale = static_cast<f32>(std::max(
+            {std::abs(instance.scale.x), std::abs(instance.scale.y), std::abs(instance.scale.z)}));
+        const auto distance =
+            static_cast<f32>(glm::length(instance.position - view.camera.position));
+        const u32 chosen = level_for(mesh, distance, scale, focal, view.detail_pixels);
+        const geometry::MeshLevel& level = mesh.levels[chosen];
+        coarser_ += chosen > 0 ? 1U : 0U;
+        u32 first_meshlet = level.first_meshlet;
+        const bool moves =
+            mesh.skin != 0 && assets.skins != nullptr && instance.joints.size() >= mesh.joints;
+        if (moves) {
+            const u64 vertices_at = moved.add<Vertex>(mesh.vertices);
+            const u64 meshlets_at = moved.add<GpuMeshlet>(level.meshlet_count);
+            moving_.push_back(
+                {.vertices = mesh.record.vertices,
+                 .skin = mesh.skin,
+                 .joints = joints_.size() * sizeof(GpuJoint),
+                 .moved = vertices_at,
+                 .meshlets = mesh.record.meshlets + u64{first_meshlet} * sizeof(GpuMeshlet),
+                 .moved_meshlets = meshlets_at,
+                 .indices = mesh.indices,
+                 .vertex_count = mesh.vertices,
+                 .meshlet_count = level.meshlet_count});
+            for (const mat4& joint : instance.joints.first(mesh.joints)) {
+                joints_.push_back(make_joint(joint));
+            }
+            moving_records.push_back(records_.size());
+            record_of_.push_back(static_cast<u32>(records_.size()));
+            records_.push_back({});
+            first_meshlet = 0; // it has only those of this level
+        } else {
+            if (item.mesh != last_mesh) {
+                last_mesh = item.mesh;
+                shared_record = static_cast<u32>(records_.size());
+                records_.push_back(mesh.record);
+            }
+            record_of_.push_back(shared_record);
         }
         const auto index = static_cast<u32>(d);
         // Mirrored, its triangles wind the other way: the cones would have it the wrong way
@@ -278,9 +366,22 @@ Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshS
         const bool mirrored = instance.scale.x * instance.scale.y * instance.scale.z <= 0.0;
         const bool blended = item.pipeline >= static_cast<u32>(MaterialBlend::Additive) << 8U;
         (blended ? blended_ : opaque_)
-            .add(item.pipeline, item.page, index, mesh.meshlets, key.double_sided || mirrored);
+            .add(item.pipeline, item.page, index, level.meshlet_count,
+                 key.double_sided || mirrored || moves, first_meshlet);
         if (instance.cast_shadows && key.blend == MaterialBlend::Opaque && cascades.count > 0) {
-            casters_.add(0, item.page, index, mesh.meshlets, true);
+            casters_.add(0, item.page, index, level.meshlet_count, true, first_meshlet);
+        }
+    }
+    if (!moving_.empty()) {
+        const auto base = assets.skins->reserve(moved.size);
+        if (!base) {
+            return std::unexpected(base.error());
+        }
+        for (usize m = 0; m < moving_.size(); ++m) {
+            moving_[m].moved += *base;
+            moving_[m].moved_meshlets += *base;
+            records_[moving_records[m]] = {.vertices = moving_[m].moved,
+                                           .meshlets = moving_[m].moved_meshlets};
         }
     }
 
@@ -292,6 +393,7 @@ Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshS
     const u64 materials_at = layout.add<GpuMaterial>(materials.size());
     const u64 instances_at = layout.add<GpuInstance>(items_.size());
     const u64 records_at = layout.add<GpuMeshRecord>(records_.size());
+    const u64 joints_at = layout.add<GpuJoint>(joints_.size());
     struct ListAt {
         u64 runs = 0;
         u64 groups = 0;
@@ -323,31 +425,40 @@ Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshS
             std::memcpy(bytes + at, from.data(), from.size() * sizeof(T));
         }
     };
-    const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
     GpuFrame frame = make_frame(view.lighting, cascades, shadow_map_size);
     set_sky_light(frame, view);
-    frame.clip_from_world = view.camera.projection(aspect) * view.camera.view_rotation();
+    frame.clip_from_world = projection * view.camera.view_rotation();
     frame.space = space;
     frame.in_space = space != 0 ? 1 : 0;
     std::memcpy(bytes + frame_at, &frame, sizeof(frame));
     std::memcpy(bytes + views_at, &views, sizeof(views));
     const auto table = materials.values();
+    const auto number_of = [&assets](TextureHandle handle) {
+        const GpuTexture* texture = assets.textures.get(handle);
+        return texture != nullptr ? texture->number : no_texture;
+    };
     for (usize m = 0; m < table.size(); ++m) {
-        std::memcpy(bytes + materials_at + m * sizeof(GpuMaterial), &table[m].gpu,
-                    sizeof(GpuMaterial));
+        GpuMaterial gpu = table[m].gpu;
+        const MaterialTextures& textures = table[m].textures;
+        gpu.textures = {number_of(textures.base_color), number_of(textures.normal),
+                        number_of(textures.surface), number_of(textures.emissive)};
+        std::memcpy(bytes + materials_at + m * sizeof(gpu), &gpu, sizeof(gpu));
     }
-    u32 record = 0;
     for (usize d = 0; d < items_.size(); ++d) {
         const MeshInstance& instance = view.meshes[items_[d].source];
-        record += d > 0 && items_[d].mesh != items_[d - 1].mesh ? 1U : 0U;
         GpuInstance gpu = make_instance(instance, view.camera);
         gpu.material = static_cast<u32>(material_of(instance) - table.data());
-        gpu.mesh = record;
+        gpu.mesh = record_of_[d];
         std::memcpy(bytes + instances_at + d * sizeof(GpuInstance), &gpu, sizeof(gpu));
     }
     copy(records_at, records_);
+    copy(joints_at, joints_);
 
     const VkDeviceAddress base = frame_buffer.device_address();
+    for (SkinConstants& job : moving_) {
+        job.joints += base + joints_at;
+        assets.skins->add(job);
+    }
     const auto put = [&](const MeshletList& list, const ListAt& at) -> CullList {
         copy(at.runs, list.runs());
         copy(at.groups, list.groups());
@@ -379,7 +490,7 @@ Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshS
 
 u32 MeshPass::record(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
                      const IndirectDraws& written, const rhi::BufferHeap& heap,
-                     VkDescriptorSet lit) const {
+                     const MeshSets& sets) const {
     u32 bound = 0;
     u32 last_page = ~0U;
     const rhi::GraphicsPipeline* last_pipeline = nullptr;
@@ -390,8 +501,11 @@ u32 MeshPass::record(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
             last_pipeline = &pipeline;
             ++bound;
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
-            if (lit != VK_NULL_HANDLE) {
-                pipeline.bind_set(cmd, 0, lit); // unlit ones do not read it
+            if (sets.lit != VK_NULL_HANDLE) {
+                pipeline.bind_set(cmd, 0, sets.lit); // unlit ones do not read it
+            }
+            if (sets.textures != VK_NULL_HANDLE) {
+                pipeline.bind_set(cmd, 1, sets.textures);
             }
             pipeline.push(cmd, &constants_, sizeof(constants_));
         }

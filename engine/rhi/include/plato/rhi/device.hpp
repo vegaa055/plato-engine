@@ -96,6 +96,8 @@ public:
     /// Every GPU found, in driver order, with whether it was suitable.
     [[nodiscard]] std::span<const GpuInfo> gpus() const noexcept;
     [[nodiscard]] const GpuInfo& gpu() const noexcept;
+    /// Whether images may have BC formats (BC5 and BC7 among them).
+    [[nodiscard]] bool block_compression() const noexcept;
 
     [[nodiscard]] bool validation_enabled() const noexcept;
     [[nodiscard]] bool debug_utils_enabled() const noexcept;

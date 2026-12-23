@@ -41,7 +41,8 @@ Executables are written to `build/<preset>/bin/`, compiled shaders to `build/<pr
 Models made in other tools come in as glTF 2.0 (`.gltf` or `.glb`). Each has a
 `plato.ImportedMesh` definition beside it (`assets/sandbox/models/station.mesh.json`)
 that names the file and how to bring it in: `scale`, `up` (`"y"` or `"z"`), `center`,
-`flat`, `color`, `simplify`. The build runs `plato-cook`, which imports, welds, optimises
+`flat`, `color`, `simplify`, `levels` (of detail, at most) and `animated` (keep its joints and
+clips). The build runs `plato-cook`, which imports, welds, optimises
 and compresses each into `build/<preset>/bin/cooked/<asset>.pmesh`, skipping those whose
 settings and source bytes have not changed (ADR 0018). Run it yourself with
 `plato-cook [--root DIR] [--out DIR] [--force] [--check]`; `--check` writes nothing and
@@ -50,6 +51,13 @@ exits 1 if anything is stale.
 The sandbox cooks a missing or stale mesh before loading it, and with hot reload
 re-exporting the `.glb` (or editing its definition) cooks it and swaps it in while it
 runs. `--cooked-only` loads the cooked files as they are, as a shipped program would.
+
+Textures are cooked too (ADR 0044). A `plato.Texture` definition names a `.png` or `.jpg` and says
+what is in it: `"color"`, `"normal"` or `"data"` (occlusion, roughness and metallic in red, green
+and blue). It becomes `bin/cooked/<asset>.ktx2`, and materials name it: `base_color_texture`,
+`normal_texture`, `surface_texture`, `emissive_texture`. The first configure downloads the library
+that does this, [Basis Universal](https://github.com/BinomialLLC/basis_universal) (13 MB, once for
+all presets).
 
 ### Scenarios and `simrun`
 
@@ -114,6 +122,16 @@ build\release\bin\sandbox.exe --scenario assets\scenarios\ringed_planet.scenario
 ```powershell
 build\release\bin\sandbox.exe --scenario assets\scenarios\nebula.scenario.json --camera-frame "deep space" --eye 0,3e16,2.2e17,0,0,0 --no-debug-draw
 ```
+
+`ship_in_orbit.scenario.json` is a high-resolution ship over that planet, with textures, levels of
+detail and a boom that moves (ADR 0044). This flies round it, in 50 seconds:
+
+```powershell
+build\release\bin\sandbox.exe --tour sandbox.tours.ship_in_orbit
+```
+
+`python tools/models/make_explorer.py assets/sandbox/models/explorer` makes the ship and its
+textures (it needs numpy and Pillow, and takes about 40 seconds).
 
 `depth_range.scenario.json` tests drawing from 1 mm to 1 AU in one picture (ADR 0036): a red
 plate behind every green one, and no red may show.
@@ -206,6 +224,9 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 - **Culling:** the GPU leaves out the parts of meshes that are outside the view, facing away or
   hidden (ADR 0042). The stats panel counts them, and has a switch for each; the picture is the
   same without.
+- **Levels of detail:** far meshes are drawn with fewer triangles, off by no more than a pixel
+  (ADR 0044). The stats panel has a slider for how many pixels, and counts the instances that are
+  drawn coarser; `--no-lods` draws everything in full.
 - **Space effects:** air, rings, nebulae and plumes are definitions (`assets/atmospheres/`,
   `assets/rings/`, `assets/nebulae/`, `assets/sandbox/craft/*.plume.json`; ADR 0043): edit one
   while the sandbox runs. The stats panel has a switch for all of them.
@@ -340,10 +361,13 @@ engine/ecs/       entities and components (EnTT): transforms with parent-child h
                   world files and prefabs (spawn, save, load)
 engine/geometry/  meshes as CPU data: box, UV sphere, icosphere, cylinder, noise-displaced
                   asteroids, flat or smooth shading; plato.Shape definitions generate them;
-                  optimising, simplifying and splitting into meshlets (meshoptimizer); the
-                  cooked .pmesh file
+                  optimising, simplifying, levels of detail and meshlets (meshoptimizer);
+                  joints and animation clips; the cooked .pmesh file
+engine/texture/   textures: plato.Texture definitions, and cooked .ktx2 files made ready for the
+                  GPU (Basis Universal)
 engine/cook/      asset import and cooking: glTF files (fastgltf) into meshes, cook keys,
-                  plato.ImportedMesh definitions cooked into .pmesh files
+                  plato.ImportedMesh definitions cooked into .pmesh files, and plato.Texture
+                  ones into .ktx2 files
 engine/voxel/     voxel bodies: palette-compressed 32^3 chunks in a hash map, edits and ray
                   casts, greedy meshing on worker threads, FastNoise2 generation from
                   plato.VoxelBody definitions
@@ -354,10 +378,12 @@ engine/terrain/   planets' ground: plato.Terrain definitions (noise, ridges, cra
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
                   GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
                   graphics and compute pipelines whose layouts come from reflection, buffers
-                  and images (VMA), many pieces in a few buffers, staging uploads
+                  and images (VMA), many pieces in a few buffers, a table of all textures,
+                  staging uploads
 engine/render/    renderer: frames in flight, swapchain rebuilds, shader library (hot reload),
                   meshes, materials (unlit, lambert, Blinn-Phong, PBR; a pipeline per
-                  kind), of which the GPU draws only what is seen (ADR 0042), reverse-Z depth,
+                  kind) with textures, levels of detail and joints (ADR 0044), of which the GPU
+                  draws only what is seen (ADR 0042), reverse-Z depth,
                   camera and free-fly controller, procedural sky that lights the scene, HDR with
                   exposure, tone curves and bloom (ADR 0041), planet terrain, air, rings,
                   eclipses, nebulae and plumes (ADR 0043), debug drawing (lines, arrows,
@@ -386,6 +412,7 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--tour-record DIR,COUNT,STEP[,TICKS]` (save frames a step apart),
                `--near M` (nothing nearer is drawn), `--no-debug-draw`,
                `--no-bloom` (for comparing pictures by the pixel), `--no-culling`,
+               `--no-lods` (every mesh in full detail),
                `--no-effects` (without air, rings, nebulae, plumes and eclipses),
                `--show-levels` (tint each level of its detail),
                `--pilot NAME` (fly a craft, followed);
@@ -398,13 +425,14 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
                sandbox/voxels/*.voxels.json the voxel asteroid,
                sandbox/tours/*.tour.json the camera's tours,
                sandbox/models/ the station (station.glb, from tools/models/make_station.py,
-               and its station.mesh.json); the scene's reference frames are the far moon,
+               and its station.mesh.json) and explorer/, the high-resolution ship with its
+               textures (tools/models/make_explorer.py); the scene's reference frames are the far moon,
                its turning surface with an outpost, a station a light-year out, and the
                orbit lab (its integrators in sandbox/integrators/*.integrator.json) and
                a star cluster,
                sandbox/environment.env.json the sun, shadows, sky and film; edit any of them while
                the sandbox runs
-apps/cook/      plato-cook: cooks every imported mesh that needs it (run by the build)
+apps/cook/      plato-cook: cooks every imported mesh and texture that needs it (run by the build)
 apps/simrun/   simrun: runs a scenario without a window and writes what it records as CSV
                (scenarios in assets/scenarios/, the bodies they use in assets/bodies/)
 tools/         scripts that make source assets and test scenes, and check their pictures

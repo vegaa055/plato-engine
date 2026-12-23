@@ -1,6 +1,7 @@
 #include <plato/core/assert.hpp>
 #include <plato/rhi/device.hpp>
 #include <plato/rhi/pipeline.hpp>
+#include <plato/rhi/texture_table.hpp>
 
 #include <algorithm>
 #include <format>
@@ -159,6 +160,31 @@ Result<void> create_layouts(const Device& device, std::string_view name,
     const u32 set_count = sets.empty() ? 0 : sets.rbegin()->first + 1;
     for (u32 set = 0; set < set_count; ++set) {
         const std::vector<VkDescriptorSetLayoutBinding>& bindings = sets[set];
+        if (std::ranges::any_of(bindings, [](const VkDescriptorSetLayoutBinding& binding) {
+                return binding.descriptorCount == 0;
+            })) {
+            // An array without a size: the texture table.
+            for (const VkDescriptorSetLayoutBinding& binding : bindings) {
+                const bool fits =
+                    binding.binding == 0
+                        ? binding.descriptorCount == 0 &&
+                              binding.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE
+                        : binding.binding == 1 &&
+                              binding.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER;
+                if (!fits) {
+                    return fail(ErrorCode::InvalidData,
+                                "set {} has an array without a size, but is not the texture table "
+                                "(textures at binding 0, a sampler at 1)",
+                                set);
+                }
+            }
+            auto table = TextureTable::create_layout(device);
+            if (!table) {
+                return std::unexpected(table.error());
+            }
+            set_layouts.push_back(table->release());
+            continue;
+        }
         VkDescriptorSetLayoutCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         info.bindingCount = static_cast<u32>(bindings.size());

@@ -84,7 +84,7 @@ struct SystemContext {
     f64 dt = 0.0;
     /// Sim and PostSim: the normal tick length. At high time warp `dt` is a whole multiple
     /// of it; a system whose error grows with its step splits `dt` into these. 0: `dt` is
-    /// normal.
+    /// normal. Other phases: the normal tick length (0: not given).
     f64 normal_dt = 0.0;
     /// Simulated time: at the start of this tick (Sim, PostSim), or of the latest tick.
     f64 time = 0.0;

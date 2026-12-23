@@ -2,7 +2,7 @@
 add_executable(plato_cook_tool main.cpp)
 set_target_properties(plato_cook_tool PROPERTIES OUTPUT_NAME plato-cook)
 target_link_libraries(plato_cook_tool PRIVATE plato::core plato::platform plato::assets
-                                              plato::geometry plato::cook plato::reflect)
+                                              plato::geometry plato::texture plato::cook plato::reflect)
 plato_set_compile_options(plato_cook_tool)
 if(MINGW)
     # It runs during the build, from whatever shell started it: with the C++ runtime

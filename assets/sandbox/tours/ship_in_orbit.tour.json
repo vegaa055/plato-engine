@@ -1,0 +1,95 @@
+{
+  "$type": "sandbox.Tour@1",
+  "$id": "sandbox.tours.ship_in_orbit",
+  "stages": [
+    {
+      "scenario": "scenarios.ship_in_orbit",
+      "fade_in": 1,
+      "fade_out": 2,
+      "stops": [
+        {
+          "at": 0,
+          "frame": "explorer",
+          "distance": 44,
+          "heading": 316,
+          "pitch": -13,
+          "time_scale": 1,
+          "look_at": [
+            0,
+            0,
+            -2
+          ],
+          "caption": "The explorer, 600 km over Terra"
+        },
+        {
+          "at": 8,
+          "frame": "explorer",
+          "distance": 40,
+          "heading": 304,
+          "pitch": -11,
+          "time_scale": 1,
+          "look_at": [
+            0,
+            0,
+            -2
+          ],
+          "caption": "The explorer, 600 km over Terra"
+        },
+        {
+          "at": 18,
+          "frame": "explorer",
+          "distance": 11,
+          "heading": 288,
+          "pitch": -9,
+          "time_scale": 1,
+          "look_at": [
+            0,
+            1.5,
+            -13
+          ],
+          "caption": "Its habitat, and a boom that looks round"
+        },
+        {
+          "at": 26,
+          "frame": "explorer",
+          "distance": 12,
+          "heading": 322,
+          "pitch": -16,
+          "time_scale": 1,
+          "look_at": [
+            0,
+            0,
+            16.5
+          ],
+          "caption": "Its engines"
+        },
+        {
+          "at": 38,
+          "frame": "explorer",
+          "distance": 44,
+          "heading": 316,
+          "pitch": -13,
+          "time_scale": 1,
+          "look_at": [
+            0,
+            0,
+            -2
+          ]
+        },
+        {
+          "at": 50,
+          "frame": "explorer",
+          "distance": 2500,
+          "heading": 316,
+          "pitch": -13,
+          "time_scale": 1,
+          "look_at": [
+            0,
+            0,
+            -2
+          ]
+        }
+      ]
+    }
+  ]
+}

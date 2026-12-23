@@ -1,0 +1,6 @@
+{
+  "$type": "plato.Texture@1",
+  "$id": "sandbox.textures.explorer_hab_normal",
+  "source": "explorer_hab_normal.jpg",
+  "content": "normal"
+}

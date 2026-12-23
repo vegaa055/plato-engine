@@ -1,0 +1,5 @@
+{
+  "$type": "plato.ImportedMesh@1",
+  "$id": "sandbox.meshes.explorer_foil",
+  "source": "explorer_foil.glb"
+}

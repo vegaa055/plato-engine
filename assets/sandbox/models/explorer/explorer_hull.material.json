@@ -1,0 +1,15 @@
+{
+  "$type": "plato.Material@1",
+  "$id": "sandbox.materials.explorer_hull",
+  "shading": "pbr",
+  "base_color": [
+    1,
+    1,
+    1
+  ],
+  "metallic": 1,
+  "roughness": 1,
+  "base_color_texture": "sandbox.textures.explorer_hull_color",
+  "normal_texture": "sandbox.textures.explorer_hull_normal",
+  "surface_texture": "sandbox.textures.explorer_hull_surface"
+}

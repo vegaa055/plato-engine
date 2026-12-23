@@ -88,6 +88,7 @@ add_executable(plato_geometry_tests
     geometry/test_geometry.cpp
     geometry/test_mesh_files.cpp
     geometry/test_meshlets.cpp
+    geometry/test_skeleton.cpp
 )
 target_link_libraries(plato_geometry_tests PRIVATE plato::geometry doctest::doctest)
 plato_set_compile_options(plato_geometry_tests)
@@ -97,6 +98,7 @@ add_test(NAME plato_geometry_tests COMMAND plato_geometry_tests)
 add_executable(plato_cook_tests
     main.cpp
     cook/test_cook.cpp
+    cook/test_textures.cpp
 )
 target_link_libraries(plato_cook_tests PRIVATE plato::cook doctest::doctest)
 target_compile_definitions(plato_cook_tests PRIVATE PLATO_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets")
@@ -282,6 +284,9 @@ add_test(NAME simrun_real_solar_system
 add_test(NAME simrun_ringed_planet
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/ringed_planet.scenario.json
                  --duration 86400 --quiet)
+add_test(NAME simrun_ship_in_orbit
+         COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/ship_in_orbit.scenario.json
+                 --duration 60 --quiet)
 add_test(NAME simrun_sun_earth_moon
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/sun_earth_moon.scenario.json
                  --duration 2592000 --quiet --assets ${PROJECT_SOURCE_DIR}/assets)

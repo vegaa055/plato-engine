@@ -13,6 +13,7 @@ add_library(plato_rhi
     src/pipeline.cpp
     src/shader.cpp
     src/swapchain.cpp
+    src/texture_table.cpp
     src/timeline.cpp
     src/upload.cpp
     src/vma.cpp

@@ -16,22 +16,45 @@ const f32* positions(const MeshData& mesh) {
     return &mesh.vertices.front().position.x;
 }
 
-/// Merge vertices whose bytes are identical; indices follow.
-void weld(MeshData& mesh) {
-    std::vector<u32> remap(mesh.vertices.size());
-    const usize unique =
-        meshopt_generateVertexRemap(remap.data(), mesh.indices.data(), mesh.indices.size(),
-                                    mesh.vertices.data(), mesh.vertices.size(), sizeof(Vertex));
-    std::vector<Vertex> vertices(unique);
+/// Moves each vertex to `remap` of it, of which there are `count`; indices follow.
+void apply(MeshData& mesh, const std::vector<u32>& remap, usize count) {
+    std::vector<Vertex> vertices(count);
     meshopt_remapVertexBuffer(vertices.data(), mesh.vertices.data(), mesh.vertices.size(),
                               sizeof(Vertex), remap.data());
+    if (!mesh.skin.empty()) {
+        std::vector<SkinVertex> skin(count);
+        meshopt_remapVertexBuffer(skin.data(), mesh.skin.data(), mesh.skin.size(),
+                                  sizeof(SkinVertex), remap.data());
+        mesh.skin = std::move(skin);
+    }
     meshopt_remapIndexBuffer(mesh.indices.data(), mesh.indices.data(), mesh.indices.size(),
                              remap.data());
     mesh.vertices = std::move(vertices);
 }
 
+/// Merge vertices whose bytes are identical; indices follow.
+void weld(MeshData& mesh) {
+    const meshopt_Stream streams[]{{mesh.vertices.data(), sizeof(Vertex), sizeof(Vertex)},
+                                   {mesh.skin.data(), sizeof(SkinVertex), sizeof(SkinVertex)}};
+    std::vector<u32> remap(mesh.vertices.size());
+    const usize unique =
+        meshopt_generateVertexRemapMulti(remap.data(), mesh.indices.data(), mesh.indices.size(),
+                                         mesh.vertices.size(), streams, mesh.skin.empty() ? 1 : 2);
+    apply(mesh, remap, unique);
+}
+
+/// Vertices in the order in which the triangles use them; those that none does are dropped.
+void order_for_fetch(MeshData& mesh) {
+    std::vector<u32> remap(mesh.vertices.size());
+    const usize used = meshopt_optimizeVertexFetchRemap(remap.data(), mesh.indices.data(),
+                                                        mesh.indices.size(), mesh.vertices.size());
+    apply(mesh, remap, used);
+}
+
 bool usable(const MeshData& mesh) {
-    return !mesh.vertices.empty() && mesh.indices.size() >= 3 && mesh.indices.size() % 3 == 0 &&
+    return !mesh.vertices.empty() &&
+           (mesh.skin.empty() || mesh.skin.size() == mesh.vertices.size()) &&
+           mesh.indices.size() >= 3 && mesh.indices.size() % 3 == 0 &&
            std::ranges::all_of(mesh.indices, [&](u32 i) { return i < mesh.vertices.size(); });
 }
 
@@ -61,10 +84,7 @@ OptimizeStats optimize(MeshData& mesh) {
     // Up to 5% more cache misses for less overdraw: meshoptimizer's suggested balance.
     meshopt_optimizeOverdraw(mesh.indices.data(), mesh.indices.data(), mesh.indices.size(),
                              positions(mesh), mesh.vertices.size(), sizeof(Vertex), 1.05F);
-    const usize used =
-        meshopt_optimizeVertexFetch(mesh.vertices.data(), mesh.indices.data(), mesh.indices.size(),
-                                    mesh.vertices.data(), mesh.vertices.size(), sizeof(Vertex));
-    mesh.vertices.resize(used); // vertices no triangle uses are dropped
+    order_for_fetch(mesh);
     stats.vertices_after = mesh.vertices.size();
     stats.acmr_after = average_cache_miss_ratio(mesh);
     return stats;
@@ -90,10 +110,7 @@ SimplifyStats simplify(MeshData& mesh, f32 ratio, f32 max_error) {
                          meshopt_SimplifyLockBorder, &error);
     indices.resize(count);
     mesh.indices = std::move(indices);
-    const usize used =
-        meshopt_optimizeVertexFetch(mesh.vertices.data(), mesh.indices.data(), mesh.indices.size(),
-                                    mesh.vertices.data(), mesh.vertices.size(), sizeof(Vertex));
-    mesh.vertices.resize(used);
+    order_for_fetch(mesh);
     stats.triangles_after = mesh.triangle_count();
     stats.error = error;
     return stats;

@@ -9,7 +9,8 @@
 //   --check      cook nothing; exit with 1 if anything is stale (for CI)
 //   --quiet      print only what was cooked, and failures
 //
-// Every plato.ImportedMesh definition under the root becomes <out>/<asset name>.pmesh.
+// Every plato.ImportedMesh definition under the root becomes <out>/<asset name>.pmesh, every
+// plato.Texture <out>/<asset name>.ktx2.
 // A file whose key (a hash of its settings and sources) still matches is left alone, so
 // the build runs this every time (the plato_cook_assets target). Exits with 1 if any
 // asset failed.
@@ -74,15 +75,36 @@ void print_report(const cook::CookReport& report, bool quiet) {
         }
         return;
     }
+    if (report.cooked_texture) {
+        const cook::CookedTexture& cooked = *report.cooked_texture;
+        println("  {:<28} cooked: {} x {} in {} sizes, {}, {:.1f} ms", report.name, cooked.width,
+                cooked.height, cooked.levels, size_text(report.file_bytes),
+                report.seconds * 1000.0);
+        return;
+    }
     const cook::CookedMesh& cooked = *report.cooked;
+    const std::vector<geometry::MeshLevel>& levels = cooked.detail.levels;
     const usize raw = cooked.mesh.vertices.size() * sizeof(geometry::Vertex) +
                       cooked.mesh.indices.size() * sizeof(u32);
     println("  {:<28} cooked: {} triangles, {} vertices ({} welded), ACMR {:.2f} -> {:.2f}, "
             "{} ({} raw), {:.1f} ms",
-            report.name, cooked.mesh.triangle_count(), cooked.mesh.vertices.size(),
+            report.name, levels.empty() ? 0 : levels.front().index_count / 3,
+            cooked.mesh.vertices.size(),
             cooked.optimize.vertices_before - cooked.optimize.vertices_after,
             cooked.optimize.acmr_before, cooked.optimize.acmr_after, size_text(report.file_bytes),
             size_text(raw), report.seconds * 1000.0);
+    if (levels.size() > 1) {
+        std::string text;
+        for (const geometry::MeshLevel& level : std::span(levels).subspan(1)) {
+            text += std::format("{}{} ({:.3g} m)", text.empty() ? "" : ", ", level.index_count / 3,
+                                level.error);
+        }
+        println("  {:<28}   coarser: {}", "", text);
+    }
+    if (!cooked.rig.empty()) {
+        println("  {:<28}   {} joints, {} animations", "", cooked.rig.skeleton.joints.size(),
+                cooked.rig.clips.size());
+    }
     if (cooked.simplify.triangles_after != cooked.simplify.triangles_before) {
         println("  {:<28}   simplified {} -> {} triangles (error {:.4f})", "",
                 cooked.simplify.triangles_before, cooked.simplify.triangles_after,
@@ -126,9 +148,12 @@ int main(int argc, char** argv) {
     }
 
     reflect::TypeRegistry types;
-    if (auto registered = geometry::register_types(types); !registered) {
-        eprintln("plato-cook: {}", registered.error().message);
-        return EXIT_FAILURE;
+    for (const auto& registered :
+         {geometry::register_types(types), texture::register_types(types)}) {
+        if (!registered) {
+            eprintln("plato-cook: {}", registered.error().message);
+            return EXIT_FAILURE;
+        }
     }
     JobSystem jobs({.worker_threads = 1});
     auto registry = assets::AssetRegistry::create(
@@ -157,7 +182,7 @@ int main(int argc, char** argv) {
         }
     }
     if (!options.quiet || cooked + failed + stale > 0) {
-        println("{} meshes: {} cooked, {} up to date{}{}", reports.size(), cooked, current,
+        println("{} assets: {} cooked, {} up to date{}{}", reports.size(), cooked, current,
                 stale > 0 ? std::format(", {} stale", stale) : "",
                 failed > 0 ? std::format(", {} failed", failed) : "");
     }

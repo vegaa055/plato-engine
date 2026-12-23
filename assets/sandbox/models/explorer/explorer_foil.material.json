@@ -1,0 +1,13 @@
+{
+  "$type": "plato.Material@1",
+  "$id": "sandbox.materials.explorer_foil",
+  "shading": "pbr",
+  "base_color": [
+    0.95,
+    0.66,
+    0.26
+  ],
+  "metallic": 1,
+  "roughness": 0.32,
+  "normal_texture": "sandbox.textures.explorer_foil_normal"
+}

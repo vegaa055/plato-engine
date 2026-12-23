@@ -11,12 +11,13 @@
 #include <plato/geometry/mesh_data.hpp>
 #include <plato/render/material.hpp>
 
+#include <span>
 #include <vector>
 
 namespace plato::render {
 
-/// Vertices and triangles: geometry's types (mesh.slang's VertexInput must match Vertex;
-/// the pipeline checks). Generators are in plato/geometry/.
+/// Vertices and triangles: geometry's types (lib/geometry.slang's Vertex must match). Generators
+/// are in plato/geometry/.
 using Vertex = geometry::Vertex;
 using MeshData = geometry::MeshData;
 
@@ -34,6 +35,9 @@ struct MeshInstance {
     vec3 tint{1.0F};
     /// Casts shadows from the sun (opaque materials only).
     bool cast_shadows = true;
+    /// For a mesh with joints: what moves its vertices, one for each joint (geometry::sample).
+    /// Without them it is as it was modelled. They must last until the frame is drawn.
+    std::span<const mat4> joints{};
 };
 
 } // namespace plato::render

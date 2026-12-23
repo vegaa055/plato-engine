@@ -34,6 +34,7 @@ TEST_CASE("the shader manifest lists the compiler, its arguments and the shaders
     REQUIRE(manifest->shaders.size() == 1);
     CHECK(manifest->shaders[0].name == "background");
     CHECK(manifest->shaders[0].source == fs::path("C:/src/shaders/background.slang"));
+    CHECK(manifest->shaders[0].arguments == manifest->arguments);
 
     CHECK_FALSE(parse_shader_manifest("arg\t-O2\n").has_value()); // no compiler
     CHECK_FALSE(parse_shader_manifest("compiler\tslangc\nbogus line\n").has_value());
@@ -160,6 +161,17 @@ TEST_CASE("hot reload: an edit replaces the module; a broken edit keeps the old 
                                   "arg\t-fvk-use-entrypoint-name\nshader\tprobe\t" +
                                   source.generic_string() + "\n")
                 .has_value());
+    // Other targets' shaders, with arguments that this one would not compile with.
+    for (const char* other : {"another", "yet_another"}) {
+        REQUIRE(files::write_text(dir / (std::string(other) + ".slang"), shader_v1).has_value());
+        REQUIRE(files::write_text(dir / (std::string(other) + ".spv"), "built").has_value());
+        REQUIRE(files::write_text(dir / (std::string(other) + ".manifest"),
+                                  "compiler\t" + compiler.generic_string() +
+                                      "\narg\t-no-such-argument\nshader\t" + other + "\t" +
+                                      (dir / (std::string(other) + ".slang")).generic_string() +
+                                      "\n")
+                    .has_value());
+    }
 
     {
         auto library = ShaderLibrary::create(*device, {.directory = dir, .hot_reload = true});

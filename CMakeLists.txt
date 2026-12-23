@@ -36,6 +36,7 @@ list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)
 include(PlatoCompilerOptions)
 include(PlatoDependencies)
 include(PlatoAstronomy)
+include(PlatoTextures)
 include(PlatoShaders)
 
 # Source assets (assets/), copied to <build>/bin/assets, where apps look for them.

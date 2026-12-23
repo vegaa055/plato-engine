@@ -96,6 +96,7 @@
 //                                            comparing pictures by the pixel
 //   --no-culling                             the GPU draws all of every mesh, seen or not: the
 //                                            picture is to be the same
+//   --no-lods                                every mesh in full detail, however far off
 //   --no-effects                             without air, rings, nebulae, plumes and eclipses
 //   --show-levels                            tint each level of a planet's terrain
 //   --pilot NAME                             fly the craft named NAME (as Tab does) with
@@ -238,6 +239,7 @@ struct Options {
     bool debug_draw = true;
     bool bloom = true;
     bool culling = true;
+    bool lods = true;
     bool effects = true;
     bool show_levels = false; ///< tint each level of terrain
     std::string gpu;
@@ -395,6 +397,8 @@ Options parse_options(std::span<char*> args) {
             options.bloom = false;
         } else if (arg == "--no-culling") {
             options.culling = false;
+        } else if (arg == "--no-lods") {
+            options.lods = false;
         } else if (arg == "--no-effects") {
             options.effects = false;
         } else if (arg == "--no-debug-draw") {
@@ -990,6 +994,7 @@ public:
         world_.resources().get<DebugView>().culling = {
             .outside = false, .facing_away = false, .hidden = false};
     }
+    void turn_off_lods() { world_.resources().get<DebugView>().detail_pixels = 0.0F; }
     void turn_off_effects() { world_.resources().get<DebugView>().effects = false; }
     void show_terrain_levels() { world_.resources().get<DebugView>().terrain_levels = true; }
 
@@ -1182,6 +1187,7 @@ private:
     static ecs::SystemContext context(const Frame& frame) {
         const FixedStepClock& clock = frame.loop.clock();
         return {.dt = frame.real_dt,
+                .normal_dt = clock.tick_seconds(),
                 .time = clock.sim_time(),
                 .tick = clock.tick_count(),
                 .alpha = frame.alpha};
@@ -1330,6 +1336,10 @@ private:
             ImGui::SameLine();
             ImGui::Checkbox("hidden", &view.culling.hidden);
             ImGui::SetItemTooltip("What the GPU leaves out; the picture stays the same without");
+            ImGui::SliderFloat("detail", &view.detail_pixels, 0.0F, 20.0F, "%.1f px");
+            ImGui::SetItemTooltip("How far off a mesh's coarser levels may be; 0: none is drawn");
+            ImGui::Text("%u in less than full detail, %u moved by joints", stats.coarser_instances,
+                        stats.moved_instances);
             ImGui::Checkbox("space effects", &view.effects);
             ImGui::SetItemTooltip("Air, rings, nebulae, plumes, and what comes before the sun");
             ImGui::Text("%u stars; sky baked %u times", stats.stars, stats.sky_bakes);
@@ -2062,6 +2072,7 @@ int main(int argc, char** argv) {
     reflect::TypeRegistry types;
     if (auto registered = ecs::register_types(types)
                               .and_then([&] { return geometry::register_types(types); })
+                              .and_then([&] { return texture::register_types(types); })
                               .and_then([&] { return render::register_types(types); })
                               .and_then([&] { return register_types(types); });
         !registered) {
@@ -2193,7 +2204,8 @@ int main(int argc, char** argv) {
             create_render_library(*renderer, *asset_registry,
                                   {.cooked_dir = executable_directory() / "cooked",
                                    .cook = !options.cooked_only,
-                                   .watch = options.hot_reload && !options.cooked_only});
+                                   .watch = options.hot_reload && !options.cooked_only},
+                                  jobs);
     }
 
     ecs::World world;
@@ -2286,6 +2298,9 @@ int main(int argc, char** argv) {
     if (!options.culling) {
         app.turn_off_culling();
     }
+    if (!options.lods) {
+        app.turn_off_lods();
+    }
     if (!options.effects) {
         app.turn_off_effects();
     }
@@ -2337,6 +2352,10 @@ int main(int argc, char** argv) {
                        stats.hidden);
         PLATO_LOG_INFO("Materials: {}, {} pipelines, {} pipeline binds in the last frame",
                        stats.materials, stats.material_pipelines, stats.pipeline_binds);
+        PLATO_LOG_INFO("Detail: {} instances in less than full, {} moved by joints; {} textures in "
+                       "{} bytes",
+                       stats.coarser_instances, stats.moved_instances, stats.textures,
+                       stats.texture_bytes);
         PLATO_LOG_INFO("Debug lines: {} in the last frame", stats.debug_lines);
         PLATO_LOG_INFO("Shadows: {} cascades, {} meshlets drawn into them; {} stars, "
                        "sky baked {} times",

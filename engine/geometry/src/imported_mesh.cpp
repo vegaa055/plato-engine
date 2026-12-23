@@ -1,4 +1,5 @@
 #include <plato/geometry/imported_mesh.hpp>
+#include <plato/geometry/meshlets.hpp>
 
 #include <cmath>
 #include <filesystem>
@@ -34,6 +35,10 @@ Result<> ImportedMeshDef::validate() const {
     if (!(simplify > 0.0F && simplify <= 1.0F)) {
         return fail(ErrorCode::InvalidData,
                     "simplify keeps a share of the triangles: (0, 1], not {}", simplify);
+    }
+    if (levels < 1 || levels > most_mesh_levels) {
+        return fail(ErrorCode::InvalidData, "levels must be 1-{}, not {}", most_mesh_levels,
+                    levels);
     }
     if (!(simplify_error >= 0.0F && simplify_error <= 1.0F)) {
         return fail(ErrorCode::InvalidData, "simplify_error must be 0-1, not {}", simplify_error);
