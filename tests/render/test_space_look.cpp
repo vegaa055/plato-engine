@@ -304,7 +304,8 @@ TEST_CASE("environments are data: plato.Environment reads from JSON and is check
     const auto def = reflect::from_json<EnvironmentDef>(types, R"({
         "$type": "plato.Environment@1",
         "lighting": {"sun_direction": [0, 0, 2], "shadows": {"cascades": 2, "distance": 80}},
-        "sky": {"star_count": 500, "sun_diameter": 2}
+        "sky": {"star_count": 500, "sun_diameter": 2},
+        "film": {"exposure": {"stops": -1.5, "automatic": true}, "tone": "agx"}
     })");
     REQUIRE(def);
     CHECK(def->lighting.sun_direction == vec3(0.0F, 0.0F, 2.0F));
@@ -312,6 +313,11 @@ TEST_CASE("environments are data: plato.Environment reads from JSON and is check
     CHECK(def->lighting.shadows.distance == 80.0F);
     CHECK(def->lighting.shadows.softness == Shadows{}.softness); // defaults kept
     CHECK(def->sky.star_count == 500);
+    CHECK(def->film.exposure.stops == -1.5F);
+    CHECK(def->film.exposure.automatic);
+    CHECK(def->film.exposure.max_stops == Exposure{}.max_stops);
+    CHECK(def->film.tone == "agx");
+    CHECK(def->film.bloom.strength == Bloom{}.strength);
     CHECK(def->validate());
 
     CHECK(EnvironmentDef{}.validate());
@@ -326,6 +332,18 @@ TEST_CASE("environments are data: plato.Environment reads from JSON and is check
     CHECK_FALSE(bad.validate());
     bad = {};
     bad.sky.galactic_pole = vec3(0.0F);
+    CHECK_FALSE(bad.validate());
+    bad = {};
+    bad.film.tone = "sepia";
+    CHECK_FALSE(bad.validate());
+    bad = {};
+    bad.film.bloom.strength = 1.5F;
+    CHECK_FALSE(bad.validate());
+    bad = {};
+    bad.film.exposure.min_stops = 3.0F; // above max_stops
+    CHECK_FALSE(bad.validate());
+    bad = {};
+    bad.lighting.sky_light = -1.0F;
     CHECK_FALSE(bad.validate());
 }
 

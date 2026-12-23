@@ -19,6 +19,10 @@ public struct GpuFrame {
                            // z: bias scale, w: shadow distance (metres)
     public float4 shadow2; // x: 1 / map size, y: show cascades (1), zw: unused
     public float4x4 clip_from_world; // projection * view rotation (camera-relative world)
+    public float4 sky_x;     // xyz: rows of the sky's axes from the world's (a rotation)
+    public float4 sky_y;
+    public float4 sky_z;
+    public float4 sky_light; // rgb: the deep-space colour's light, a: the scale of the baked sky's
 };
 
 /// Tints for show_cascades: red, green, blue, yellow.
@@ -80,12 +84,35 @@ public float sun_visibility(GpuFrame* frame, Sampler2DArrayShadow shadow_map, fl
     return 1.0;
 }
 
-/// The frame's lights, none of the sun shadowed.
-public Lights frame_lights(GpuFrame* frame) {
+/// The mips of the sky's light (sky_light.slang): these many of ever rougher reflections, then
+/// the matte one. Must match SkyPass.
+static const float rough_mips = 5.0;
+
+float3 sky_at(GpuFrame* frame, SamplerCube sky_light, float3 direction, float mip) {
+    const float3 d = float3(dot(frame->sky_x.xyz, direction), dot(frame->sky_y.xyz, direction),
+                            dot(frame->sky_z.xyz, direction));
+    return frame->sky_light.rgb + frame->sky_light.a * sky_light.SampleLevel(d, mip).rgb;
+}
+
+/// What a surface facing `normal` gathers of the sky: what a white matte one shows.
+public float3 sky_gathered(GpuFrame* frame, SamplerCube sky_light, float3 normal) {
+    return sky_at(frame, sky_light, normal, rough_mips);
+}
+
+/// The sky as a surface reflects it that a viewer in the direction `view` looks at.
+public float3 sky_reflected(GpuFrame* frame, SamplerCube sky_light, float3 normal, float3 view,
+                            float roughness) {
+    return sky_at(frame, sky_light, reflect(-view, normal),
+                  saturate(roughness) * (rough_mips - 1.0));
+}
+
+/// The frame's lights for a surface that faces `normal`, none of the sun shadowed.
+public Lights frame_lights(GpuFrame* frame, SamplerCube sky_light, float3 normal) {
     Lights lights;
     lights.sun_direction = frame->sun_direction.xyz;
     lights.sun_color = frame->sun_color.rgb;
     lights.fill_color = frame->fill_color.rgb;
     lights.ambient = frame->ambient.rgb;
+    lights.sky = sky_gathered(frame, sky_light, normal);
     return lights;
 }

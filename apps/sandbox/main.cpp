@@ -92,6 +92,8 @@
 //                                            (--camera-frame), looking at another; metres
 //   --no-debug-draw                          start with debug drawing off (F3)
 //   --near M                                 nothing nearer than this is drawn, metres
+//   --no-bloom                               no light spreads around what is bright: for
+//                                            comparing pictures by the pixel
 //   --show-levels                            tint each level of a planet's terrain
 //   --pilot NAME                             fly the craft named NAME (as Tab does) with
 //                                            the camera following it
@@ -231,6 +233,7 @@ struct Options {
     std::optional<EyeAt> eye;      ///< start the camera there, in its frame
     std::optional<f64> near_plane; ///< metres
     bool debug_draw = true;
+    bool bloom = true;
     bool show_levels = false; ///< tint each level of terrain
     std::string gpu;
     std::string world;      ///< a world file to start from, instead of sandbox.scene
@@ -383,6 +386,8 @@ Options parse_options(std::span<char*> args) {
             options.diagnostics = true;
         } else if (arg == "--show-levels") {
             options.show_levels = true;
+        } else if (arg == "--no-bloom") {
+            options.bloom = false;
         } else if (arg == "--no-debug-draw") {
             options.debug_draw = false;
         } else if (arg == "--date" && has_value) {
@@ -792,6 +797,7 @@ public:
             request.renderer = renderer_;
             request.camera = view_camera;
             request.fade = tour_ ? tour_->fade() : 0.0F;
+            request.seconds = static_cast<f32>(frame.real_dt);
             if (window_ != nullptr) {
                 const ivec2 pixels = window_->size_in_pixels();
                 if (pixels.x > 0 && pixels.y > 0) {
@@ -821,6 +827,9 @@ public:
                                                   dvec3(request.lighting.sun_direction));
             // The Environment system set the sky this frame; tint it by the ship's speed.
             request.sky.background_color = space_color(request.sky.background_color, ship.velocity);
+            if (!bloom_) {
+                request.film.bloom.strength = 0.0F;
+            }
             schedule_.run(ecs::Phase::Render, world_, frame_context);
             save_capture(); // a screenshot asked for a frame or two ago
 
@@ -1029,6 +1038,7 @@ public:
         PLATO_LOG_INFO("Tour {}: the right mouse button takes the camera over", name);
         return true;
     }
+    void turn_off_bloom() { bloom_ = false; }
     void record_tour(TourRecord record) { tour_record_ = std::move(record); }
 
     void open_inspector() {
@@ -1299,6 +1309,7 @@ private:
             ImGui::Text("%u cascades, %u casters drawn into them", stats.shadow_cascades,
                         stats.shadow_draws);
             ImGui::Text("%u stars; sky baked %u times", stats.stars, stats.sky_bakes);
+            ImGui::Text("exposure %+.2f stops", static_cast<f64>(stats.exposure_stops));
             ImGui::TextDisabled("Edit assets/sandbox/environment.env.json to change them");
         }
         voxel_stats_ui(world_);
@@ -1992,6 +2003,7 @@ private:
     std::string tour_name_{default_tour};
     f64 tour_distance_ = 0.0; ///< from what it looks at, m
     std::optional<TourRecord> tour_record_;
+    bool bloom_ = true; ///< --no-bloom: none, whatever the environment says
     u64 tour_pictures_ = 0;
     u64 tour_ticks_ = 0;      ///< still to go before the next picture
     bool tour_moves_ = false; ///< a picture was taken: on to where the next one is
@@ -2237,6 +2249,9 @@ int main(int argc, char** argv) {
                 app.record_tour(*options.tour_record);
             }
         }
+    }
+    if (!options.bloom) {
+        app.turn_off_bloom();
     }
     if (!options.debug_draw) {
         app.hide_debug_drawing();

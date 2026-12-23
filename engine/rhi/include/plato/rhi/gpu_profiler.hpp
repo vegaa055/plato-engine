@@ -60,7 +60,8 @@ public:
     /// Returns false if the slot holds no finished frame (never used, or skipped).
     bool collect(u32 slot);
 
-    /// The last collected frame: total GPU time, and each zone in recording order.
+    /// The last collected frame: total GPU time, and each zone's in recording order. Zones of
+    /// one name are one, at the first's place, with their time together.
     [[nodiscard]] f64 frame_ms() const noexcept { return frame_ms_; }
     [[nodiscard]] std::span<const GpuTiming> zones() const noexcept { return results_; }
 

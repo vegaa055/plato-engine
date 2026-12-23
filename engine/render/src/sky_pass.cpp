@@ -47,7 +47,7 @@ BackgroundConstants make_background_constants(const FrameView& view, vec2 resolu
     const f32 aspect = resolution.y > 0.0F ? resolution.x / resolution.y : 1.0F;
     const auto tan_half = static_cast<f32>(std::tan(camera.vertical_fov * 0.5));
     // Directions only: unit vectors are as exact in float as in double.
-    return {.base_color = vec4(sky.background_color, 1.0F),
+    return {.base_color = vec4(sky.background_color, sky.sun_brightness),
             .camera_right = vec4(vec3(camera.right()) * (tan_half * aspect), 0.0F),
             .camera_up = vec4(vec3(camera.up()) * tan_half, 0.0F),
             .camera_forward = vec4(vec3(camera.forward()), 0.0F),
@@ -97,11 +97,12 @@ u32 cube_face(vec3 d, vec2& st) noexcept {
 }
 
 SkyPass::SkyPass(const rhi::Device& device, ShaderPipeline background, ShaderPipeline stars,
-                 ShaderPipeline bake) noexcept
+                 ShaderPipeline bake, ShaderPipeline blur) noexcept
     : device_(&device)
     , background_(std::move(background))
     , stars_(std::move(stars))
-    , bake_(std::move(bake)) {}
+    , bake_(std::move(bake))
+    , blur_(std::move(blur)) {}
 
 Result<SkyPass> SkyPass::create(const rhi::Device& device, ShaderLibrary& shaders, VkFormat color,
                                 VkFormat depth, u32 cube_size) {
@@ -133,7 +134,16 @@ Result<SkyPass> SkyPass::create(const rhi::Device& device, ShaderLibrary& shader
     if (!bake) {
         return std::unexpected(bake.error());
     }
-    SkyPass pass(device, std::move(*background), std::move(*stars), std::move(*bake));
+    auto blur = ShaderPipeline::create(device, shaders,
+                                       {.shader = "sky_light",
+                                        .name = "Sky light",
+                                        .push_constant_size = sizeof(SkyLightConstants)},
+                                       cube_format, VK_FORMAT_UNDEFINED);
+    if (!blur) {
+        return std::unexpected(blur.error());
+    }
+    SkyPass pass(device, std::move(*background), std::move(*stars), std::move(*bake),
+                 std::move(*blur));
 
     auto cube = rhi::Image::create(
         device, {.name = "Sky",
@@ -150,8 +160,25 @@ Result<SkyPass> SkyPass::create(const rhi::Device& device, ShaderLibrary& shader
         return std::unexpected(sampler.error());
     }
     pass.sampler_ = std::move(*sampler);
+    auto light = rhi::Image::create(
+        device, {.name = "Sky light",
+                 .extent = {.width = light_size, .height = light_size},
+                 .format = cube_format,
+                 .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                 .cube = true,
+                 .mips = light_mips});
+    if (!light) {
+        return std::unexpected(light.error());
+    }
+    pass.light_ = std::move(*light);
+    auto light_sampler = rhi::Sampler::create(device, {.name = "Sky light", .mips = true});
+    if (!light_sampler) {
+        return std::unexpected(light_sampler.error());
+    }
+    pass.light_sampler_ = std::move(*light_sampler);
 
-    // background.slang: binding 0 of set 0, a cube map read by the fragment shader.
+    // background.slang and sky_light.slang: binding 0 of set 0, a cube map read by the
+    // fragment shader.
     const VkDescriptorSetLayoutBinding binding{.binding = 0,
                                                .descriptorType =
                                                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
@@ -222,33 +249,65 @@ Result<> SkyPass::update_stars(const FrameView& view, rhi::StagingUploader& uplo
     return {};
 }
 
-GraphImage SkyPass::add_to(RenderGraph& graph, const Sky& sky) {
-    const GraphImage cube = graph.import_image("Sky", cube_, cube_state_);
+SkyPass::Maps SkyPass::add_to(RenderGraph& graph, const Sky& sky) {
+    const Maps maps{.sky = graph.import_image("Sky", cube_, cube_state_),
+                    .light = graph.import_image("Sky light", light_, light_state_)};
     const u32 size = cube_.extent().width;
     const SkyBakeConstants wanted = make_bake_constants(sky, 0, size);
-    const VkPipeline pipeline = bake_.pipeline().handle();
-    if (baked_ && same_bake(*baked_, wanted) && baked_with_ == pipeline) {
-        return cube;
+    const VkPipeline bake = bake_.pipeline().handle();
+    const VkPipeline blur = blur_.pipeline().handle();
+    const bool baked = baked_ && same_bake(*baked_, wanted) && baked_with_ == bake;
+    if (!baked) {
+        graph.add_pass("Sky bake")
+            .uses(maps.sky, Use::ColorAttachment, Before::Discard)
+            .record([this, &sky, size](const PassContext& pass) {
+                PLATO_PROFILE_ZONE("SkyPass bake");
+                const rhi::GraphicsPipeline& pipeline = bake_.pipeline();
+                for (u32 face = 0; face < 6; ++face) {
+                    begin_rendering(pass.cmd, cube_.extent(), cube_.layer_view(face),
+                                    VK_NULL_HANDLE, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+                    vkCmdBindPipeline(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
+                    const SkyBakeConstants constants = make_bake_constants(sky, face, size);
+                    pipeline.push(pass.cmd, &constants, sizeof(constants));
+                    vkCmdDraw(pass.cmd, 3, 1, 0, 0);
+                    vkCmdEndRendering(pass.cmd);
+                }
+            });
+        baked_ = wanted;
+        baked_with_ = bake;
+        ++bakes_;
     }
-    graph.add_pass("Sky bake")
-        .uses(cube, Use::ColorAttachment, Before::Discard)
-        .record([this, &sky, size](const PassContext& pass) {
-            PLATO_PROFILE_ZONE("SkyPass bake");
-            const rhi::GraphicsPipeline& bake = bake_.pipeline();
-            for (u32 face = 0; face < 6; ++face) {
-                begin_rendering(pass.cmd, cube_.extent(), cube_.layer_view(face), VK_NULL_HANDLE,
-                                VK_ATTACHMENT_LOAD_OP_DONT_CARE);
-                vkCmdBindPipeline(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bake.handle());
-                const SkyBakeConstants constants = make_bake_constants(sky, face, size);
-                bake.push(pass.cmd, &constants, sizeof(constants));
-                vkCmdDraw(pass.cmd, 3, 1, 0, 0);
-                vkCmdEndRendering(pass.cmd);
-            }
-        });
-    baked_ = wanted;
-    baked_with_ = pipeline;
-    ++bakes_;
-    return cube;
+    if (!baked || blurred_with_ != blur) {
+        graph.add_pass("Sky light")
+            .uses(maps.sky, Use::FragmentSampled)
+            .uses(maps.light, Use::ColorAttachment, Before::Discard)
+            .record([this](const PassContext& pass) {
+                PLATO_PROFILE_ZONE("SkyPass light");
+                const rhi::GraphicsPipeline& pipeline = blur_.pipeline();
+                for (u32 mip = 0; mip < light_mips; ++mip) {
+                    const VkExtent2D extent{.width = light_size >> mip,
+                                            .height = light_size >> mip};
+                    for (u32 face = 0; face < 6; ++face) {
+                        begin_rendering(pass.cmd, extent, light_.layer_view(face, mip),
+                                        VK_NULL_HANDLE, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+                        vkCmdBindPipeline(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                          pipeline.handle());
+                        pipeline.bind_set(pass.cmd, 0, set_);
+                        const SkyLightConstants constants{
+                            .face = static_cast<f32>(face),
+                            .size = static_cast<f32>(extent.width),
+                            .roughness = mip < rough_mips ? static_cast<f32>(mip) /
+                                                                static_cast<f32>(rough_mips - 1)
+                                                          : -1.0F};
+                        pipeline.push(pass.cmd, &constants, sizeof(constants));
+                        vkCmdDraw(pass.cmd, 3, 1, 0, 0);
+                        vkCmdEndRendering(pass.cmd);
+                    }
+                }
+            });
+        blurred_with_ = blur;
+    }
+    return maps;
 }
 
 void SkyPass::record_background(VkCommandBuffer cmd, VkExtent2D extent,

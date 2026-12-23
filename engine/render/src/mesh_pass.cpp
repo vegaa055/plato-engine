@@ -105,6 +105,14 @@ GpuFrame make_frame(const Lighting& lighting, const CascadeSet& cascades, u32 ma
     return frame;
 }
 
+void set_sky_light(GpuFrame& frame, const FrameView& view) noexcept {
+    const mat3 rows = glm::transpose(mat3(glm::mat3_cast(view.sky_orientation)));
+    frame.sky_x = vec4(rows[0], 0.0F);
+    frame.sky_y = vec4(rows[1], 0.0F);
+    frame.sky_z = vec4(rows[2], 0.0F);
+    frame.sky_light = vec4(view.sky.background_color, 1.0F) * view.lighting.sky_light;
+}
+
 void sort_draws(std::vector<DrawItem>& draws) {
     std::ranges::sort(draws, [](const DrawItem& a, const DrawItem& b) {
         if (a.pipeline != b.pipeline) {
@@ -209,6 +217,7 @@ Result<MeshPassStats> MeshPass::prepare(VkExtent2D extent, const FrameView& view
     std::byte* bytes = frame_buffer.mapped().data();
     const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
     GpuFrame frame = make_frame(view.lighting, cascades, shadow_map_size);
+    set_sky_light(frame, view);
     frame.clip_from_world = view.camera.projection(aspect) * view.camera.view_rotation();
     std::memcpy(bytes + layout.frame, &frame, sizeof(frame));
     const auto table = materials.values();
@@ -247,8 +256,7 @@ Result<MeshPassStats> MeshPass::prepare(VkExtent2D extent, const FrameView& view
     return stats;
 }
 
-void MeshPass::record(VkCommandBuffer cmd, const MeshStore& meshes,
-                      VkDescriptorSet shadow_map) const {
+void MeshPass::record(VkCommandBuffer cmd, const MeshStore& meshes, VkDescriptorSet lit) const {
     // Bind each pipeline and mesh once.
     DrawConstants constants = constants_;
     const rhi::GraphicsPipeline* bound_pipeline = nullptr;
@@ -257,7 +265,7 @@ void MeshPass::record(VkCommandBuffer cmd, const MeshStore& meshes,
         const rhi::GraphicsPipeline& pipeline = pipelines_.at(draws_[d].pipeline).pipeline();
         if (&pipeline != bound_pipeline) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
-            pipeline.bind_set(cmd, 0, shadow_map); // unlit pipelines have no set
+            pipeline.bind_set(cmd, 0, lit); // unlit pipelines have no set
             bound_pipeline = &pipeline;
         }
         const GpuMesh* mesh = meshes.get(draw_meshes_[d]);

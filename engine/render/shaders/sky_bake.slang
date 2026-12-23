@@ -3,9 +3,9 @@
 // which costs far less than this noise for every pixel.
 //
 // Faces follow Vulkan's cube-map layout (+x, -x, +y, -y, +z, -z); within a face, s
-// runs along the image's rows and t down its columns (render::cube_direction mirrors
-// cube_direction below).
+// runs along the image's rows and t down its columns (lib/cube.slang).
 
+import cube;
 import noise;
 
 /// Must match render::SkyBakeConstants in sky_pass.hpp.
@@ -28,18 +28,6 @@ VertexOutput vs_main(uint vertex_id: SV_VertexID) {
     VertexOutput output;
     output.position = float4(uv * 2.0 - 1.0, 0.0, 1.0);
     return output;
-}
-
-/// The direction through `st` (each in [-1, 1], t down) on cube face `face`.
-float3 cube_direction(uint face, float2 st) {
-    switch (face) {
-    case 0: return float3(1.0, -st.y, -st.x);
-    case 1: return float3(-1.0, -st.y, st.x);
-    case 2: return float3(st.x, 1.0, st.y);
-    case 3: return float3(st.x, -1.0, -st.y);
-    case 4: return float3(st.x, -st.y, 1.0);
-    default: return float3(-st.x, -st.y, -1.0);
-    }
 }
 
 [shader("fragment")]

@@ -107,11 +107,11 @@ public:
 
     /// Inside dynamic rendering with a depth attachment. Writes the frame's data into
     /// `frame_buffer` (grown if needed: the GPU must be done with it). The shader reads
-    /// `shadow_map` as descriptor set 0.
+    /// `lit` as descriptor set 0.
     [[nodiscard]] Result<TerrainPassStats> record(VkCommandBuffer cmd, VkExtent2D extent,
                                                   const FrameView& view, const TerrainStore& store,
                                                   const CascadeSet& cascades, u32 shadow_map_size,
-                                                  VkDescriptorSet shadow_map,
+                                                  VkDescriptorSet lit,
                                                   rhi::Buffer& frame_buffer) const;
 
     [[nodiscard]] ShaderPipeline& pipeline() noexcept { return pipeline_; }

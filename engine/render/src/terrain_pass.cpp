@@ -133,8 +133,7 @@ Result<TerrainPass> TerrainPass::create(const rhi::Device& device, ShaderLibrary
 Result<TerrainPassStats> TerrainPass::record(VkCommandBuffer cmd, VkExtent2D extent,
                                              const FrameView& view, const TerrainStore& store,
                                              const CascadeSet& cascades, u32 shadow_map_size,
-                                             VkDescriptorSet shadow_map,
-                                             rhi::Buffer& frame_buffer) const {
+                                             VkDescriptorSet lit, rhi::Buffer& frame_buffer) const {
     TerrainPassStats stats;
     usize most = 0;
     for (const TerrainView& terrain : view.terrain) {
@@ -161,12 +160,13 @@ Result<TerrainPassStats> TerrainPass::record(VkCommandBuffer cmd, VkExtent2D ext
     }
     std::byte* bytes = frame_buffer.mapped().data();
     const VkDeviceAddress base = frame_buffer.device_address();
-    const GpuFrame frame = make_frame(view.lighting, cascades, shadow_map_size);
+    GpuFrame frame = make_frame(view.lighting, cascades, shadow_map_size);
+    set_sky_light(frame, view);
     std::memcpy(bytes, &frame, sizeof(frame));
 
     const rhi::GraphicsPipeline& pipeline = pipeline_.pipeline();
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
-    pipeline.bind_set(cmd, 0, shadow_map);
+    pipeline.bind_set(cmd, 0, lit);
     vkCmdBindIndexBuffer(cmd, indices_.handle(), 0, VK_INDEX_TYPE_UINT16);
     const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
     const mat4 projection = view.camera.projection(aspect);

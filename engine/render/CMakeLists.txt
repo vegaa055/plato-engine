@@ -1,8 +1,8 @@
 # plato::render: draws frames on top of plato::rhi: frame architecture, shader library
 # (hot reload), meshes with a reverse-Z depth buffer, camera, materials, debug lines,
 # sun shadows (cascaded shadow maps), a baked sky, point-sprite stars and
-# particle clouds from GPU buffers, planet terrain in patches, and the render graph that
-# orders and synchronises a frame's passes.
+# particle clouds from GPU buffers, planet terrain in patches, the film (bloom, exposure,
+# tone curves), and the render graph that orders and synchronises a frame's passes.
 
 add_library(plato_render
     src/camera.cpp
@@ -10,7 +10,10 @@ add_library(plato_render
     src/debug_draw.cpp
     src/debug_pass.cpp
     src/environment.cpp
+    src/exposure.cpp
+    src/film_pass.cpp
     src/graph_plan.cpp
+    src/lit_set.cpp
     src/material.cpp
     src/mesh_pass.cpp
     src/particle_pass.cpp
@@ -34,8 +37,9 @@ plato_set_compile_options(plato_render)
 # Engine shaders, compiled to <build>/bin/shaders/*.spv. Apps that render depend on
 # this target so the shaders are always up to date.
 plato_add_shaders(plato_render_shaders
-    SOURCES      shaders/background.slang shaders/debug.slang shaders/fade.slang
-                 shaders/particles.slang shaders/sky_bake.slang shaders/stars.slang
+    SOURCES      shaders/background.slang shaders/bloom.slang shaders/debug.slang
+                 shaders/film.slang shaders/particles.slang shaders/sky_bake.slang
+                 shaders/sky_light.slang shaders/stars.slang
     INCLUDE_DIRS shaders/lib
 )
 # These add large numbers that cancel, in an order that matters: vertices would jitter, and

@@ -64,7 +64,7 @@ TEST_CASE("a patch that never blends has no range") {
     CHECK(patch.coarser == 5);
 }
 
-TEST_CASE("terrain.slang takes a pointer, and the shadow map as set 0") {
+TEST_CASE("terrain.slang takes a pointer, and the shadow map and the sky's light as set 0") {
     const auto path = executable_directory() / "shaders" / "terrain.spv";
     if (!std::filesystem::exists(path)) {
         MESSAGE("no compiled shaders (no Vulkan SDK): skipped");
@@ -76,8 +76,9 @@ TEST_CASE("terrain.slang takes a pointer, and the shadow map as set 0") {
     REQUIRE(reflection);
     CHECK(reflection->push_constants.size == sizeof(TerrainConstants));
     CHECK(reflection->vertex_inputs.empty());
-    REQUIRE(reflection->bindings.size() == 1);
+    REQUIRE(reflection->bindings.size() == 2); // LitSet's
     CHECK(reflection->bindings[0].type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+    CHECK(reflection->bindings[1].type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
     // The same sums must give the same bits in every patch: nothing may be contracted into
     // a multiply-add in one place and not in another. (OpDecorate %x NoContraction: 71, 42.)
     u32 exact = 0;

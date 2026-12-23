@@ -51,8 +51,10 @@ struct DrawConstants {
 [[vk::push_constant]] DrawConstants constants;
 
 /// The cascades, one per layer; reverse-Z depth, compared GREATER_OR_EQUAL (lit when
-/// the point is at least as near the sun as what the map saw). Must match ShadowPass.
+/// the point is at least as near the sun as what the map saw). Must match LitSet.
 [[vk::binding(0, 0)]] Sampler2DArrayShadow shadow_map;
+/// The sky's light, by roughness (sky_light.slang). Must match LitSet.
+[[vk::binding(1, 0)]] SamplerCube sky_light;
 
 struct VertexInput {
     float3 position : POSITION;
@@ -107,7 +109,7 @@ float4 vs_shadow(ShadowInput input) : SV_Position {
 
 /// The frame's lights, the sun dimmed by shadow at `s`.
 Lights shadowed_lights(VertexOutput input, Surface s, inout float3 tint) {
-    Lights lights = frame_lights(constants.frame);
+    Lights lights = frame_lights(constants.frame, sky_light, s.normal);
     lights.sun_color *=
         sun_visibility(constants.frame, shadow_map, input.world_position, s.normal, tint);
     return lights;
@@ -155,7 +157,9 @@ float4 fs_pbr(VertexOutput input, bool front_face : SV_IsFrontFace) : SV_Target 
     const GpuMaterial material = constants.materials[input.material];
     const Surface s = surface(input, material, front_face);
     float3 tint = 1.0;
-    const float3 color = shade_pbr(s, shadowed_lights(input, s, tint), material.params.x,
-                                   material.params.y, material.params.z);
+    const float3 reflected = sky_reflected(constants.frame, sky_light, s.normal, s.view,
+                                           material.params.x);
+    const float3 color = shade_pbr(s, shadowed_lights(input, s, tint), reflected,
+                                   material.params.x, material.params.y, material.params.z);
     return float4(color * tint + material.emissive.rgb, 1.0);
 }

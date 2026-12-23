@@ -49,14 +49,18 @@ struct GpuFrame {
     vec4 sun_color;
     vec4 fill_color;
     vec4 ambient;
-    mat4 cascades[max_cascades]{};  ///< camera-relative world -> cascade clip space
-    vec4 cascade_texels{0.0F};      ///< metres per texel, per cascade
-    vec4 cascade_depth_scale{0.0F}; ///< depth units per metre, per cascade
-    vec4 shadow{0.0F};              ///< cascade count (0: none), filter radius, bias, distance
-    vec4 shadow2{0.0F};             ///< 1 / map size, show cascades (1)
-    mat4 clip_from_world{1.0F};     ///< projection * view rotation (camera-relative world)
+    mat4 cascades[max_cascades]{};      ///< camera-relative world -> cascade clip space
+    vec4 cascade_texels{0.0F};          ///< metres per texel, per cascade
+    vec4 cascade_depth_scale{0.0F};     ///< depth units per metre, per cascade
+    vec4 shadow{0.0F};                  ///< cascade count (0: none), filter radius, bias, distance
+    vec4 shadow2{0.0F};                 ///< 1 / map size, show cascades (1)
+    mat4 clip_from_world{1.0F};         ///< projection * view rotation (camera-relative world)
+    vec4 sky_x{1.0F, 0.0F, 0.0F, 0.0F}; ///< xyz: rows of the sky's axes from the world's
+    vec4 sky_y{0.0F, 1.0F, 0.0F, 0.0F};
+    vec4 sky_z{0.0F, 0.0F, 1.0F, 0.0F};
+    vec4 sky_light{0.0F}; ///< rgb: the deep-space colour's light, a: scale of the baked sky's
 };
-static_assert(sizeof(GpuFrame) == 448);
+static_assert(sizeof(GpuFrame) == 512);
 
 struct GpuMaterial {
     vec4 base_color;
@@ -126,6 +130,8 @@ using MaterialStore = SlotMap<GpuMaterialEntry, MaterialTag>;
 /// points up). `map_size`: the shadow map's, in texels.
 [[nodiscard]] GpuFrame make_frame(const Lighting& lighting, const CascadeSet& cascades = {},
                                   u32 map_size = 0) noexcept;
+/// Adds the light of the view's sky, turned as the view has it.
+void set_sky_light(GpuFrame& frame, const FrameView& view) noexcept;
 
 struct MeshPassStats {
     u32 draws = 0;
@@ -160,9 +166,8 @@ public:
     prepare(VkExtent2D extent, const FrameView& view, const MeshStore& meshes,
             const MaterialStore& materials, MaterialHandle default_material,
             const CascadeSet& cascades, u32 shadow_map_size, rhi::Buffer& frame_buffer);
-    /// Inside dynamic rendering with a depth attachment: the prepared draws. The shaders
-    /// read `shadow_map` as descriptor set 0.
-    void record(VkCommandBuffer cmd, const MeshStore& meshes, VkDescriptorSet shadow_map) const;
+    /// Inside dynamic rendering with a depth attachment: the prepared draws. `lit`: LitSet's.
+    void record(VkCommandBuffer cmd, const MeshStore& meshes, VkDescriptorSet lit) const;
     /// Inside dynamic rendering into cascade `index`'s layer of the shadow map: the
     /// prepared shadow casters (opaque, casting) that reach it, with `depth_only`
     /// (mesh.slang's vs_shadow). Returns the draws made.

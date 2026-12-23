@@ -10,7 +10,8 @@ places on the screen to 1/256 pixel, so it is never quite 0. The same frames in 
 order are the control: they shake, and it must show.
 
 In the cockpit the camera also stands still while the ship flies on, 128 m a tick: there not
-one pixel of the ship may change at all.
+one pixel of the ship may change at all. (Without bloom: with it, the light of the ground that
+rushes by falls on the panel too.)
 
 Needs a GPU and Pillow. Exit code 0: no jitter found.
 """
@@ -38,10 +39,10 @@ CHANGE = 10  # of 255: smaller ones are shading, not edges
 ALLOWED = 1 / 100  # px
 
 
-def record(sandbox, folder, at, frames, step, ticks=0):
+def record(sandbox, folder, at, frames, step, ticks=0, *more):
     command = [str(sandbox / "sandbox.exe"), "--tour", "--tour-from", str(at), "--tour-record",
                f"{folder},{frames},{step},{ticks}", "--date", "2026-12-22", "--no-ui",
-               "--no-vsync", "--no-hot-reload"]
+               "--no-vsync", "--no-hot-reload", *more]
     done = subprocess.run(command, cwd=sandbox, capture_output=True, text=True, timeout=100)
     names = sorted(folder.glob("frame_*.png"))
     if done.returncode or len(names) != frames:
@@ -97,7 +98,7 @@ def main():
                     flips(shuffled))
 
         with ThreadPoolExecutor(3) as pool:  # sandboxes at once
-            flying = pool.submit(record, sandbox, Path(temporary), 1, 8, 0, 1)
+            flying = pool.submit(record, sandbox, Path(temporary), 1, 8, 0, 1, "--no-bloom")
             results = list(pool.map(look, MOMENTS))
             standing = flying.result()
     print("   s  seen               edges  moved  shook  shuffled  wobble, px")

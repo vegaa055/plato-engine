@@ -2,6 +2,8 @@
 //
 //   - Bake (sky_bake.slang): the nebula and the milky way into a cube map, in a pass of
 //     its own, whenever the bake settings or the bake shader change.
+//   - Light (sky_light.slang): that cube map blurred, by roughness, for what the sky lights
+//     and is reflected in; after each bake.
 //   - Background (background.slang): one fullscreen triangle sampling the cube map, plus
 //     the deep-space colour and the sun's disc. Drawn first, without depth.
 //   - Stars (stars.slang): the starfield as point sprites, additive, at the far plane.
@@ -20,6 +22,7 @@
 
 #include <optional>
 
+#include "lit_set.hpp"
 #include "render_graph.hpp"
 #include "shader_pipeline.hpp"
 
@@ -33,7 +36,7 @@ namespace plato::render {
 /// Mirrors BackgroundConstants in background.slang; the pipeline checks the size
 /// against the shader's reflected block, so a mismatch fails at load or reload time.
 struct BackgroundConstants {
-    vec4 base_color;     ///< rgb: deep-space colour (linear)
+    vec4 base_color;     ///< rgb: deep-space colour (linear), a: the sun's disc's brightness
     vec4 camera_right;   ///< xyz: camera right * tan(fov/2) * aspect
     vec4 camera_up;      ///< xyz: camera up * tan(fov/2)
     vec4 camera_forward; ///< xyz: camera forward
@@ -52,6 +55,15 @@ struct SkyBakeConstants {
     vec4 params; ///< x: nebula scale, y: milky way strength, z: face, w: face size
 };
 static_assert(sizeof(SkyBakeConstants) == 48);
+
+/// Mirrors SkyLightConstants in sky_light.slang.
+struct SkyLightConstants {
+    f32 face = 0.0F;
+    f32 size = 0.0F;
+    f32 roughness = 0.0F; ///< below 0: matte
+    f32 reserved = 0.0F;
+};
+static_assert(sizeof(SkyLightConstants) == 16);
 
 /// Mirrors StarConstants in stars.slang.
 struct StarConstants {
@@ -81,6 +93,11 @@ static_assert(sizeof(StarConstants) == 88);
 class SkyPass {
 public:
     static constexpr VkFormat cube_format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    /// The light's mips: reflections from smooth to rough, then the matte one. frame.slang
+    /// counts on them.
+    static constexpr u32 rough_mips = 5;
+    static constexpr u32 light_mips = rough_mips + 1;
+    static constexpr u32 light_size = 256;
 
     [[nodiscard]] static Result<SkyPass> create(const rhi::Device& device, ShaderLibrary& shaders,
                                                 VkFormat color, VkFormat depth,
@@ -90,10 +107,14 @@ public:
     /// they are generated from, changed (the old buffer is retired after `in_use_until`).
     [[nodiscard]] Result<> update_stars(const FrameView& view, rhi::StagingUploader& uploader,
                                         rhi::DeletionQueue& deletions, u64 in_use_until);
-    /// The cube map, for the pass that draws the background to use (FragmentSampled); with a
-    /// pass that bakes it first, if the sky or the bake shader changed. `sky` must last until
-    /// the graph has executed, which it must be.
-    [[nodiscard]] GraphImage add_to(RenderGraph& graph, const Sky& sky);
+    /// The cube maps, for the passes that draw the background and what is lit to use
+    /// (FragmentSampled); with passes that make them first, if the sky or their shaders
+    /// changed. `sky` must last until the graph has executed, which it must be.
+    struct Maps {
+        GraphImage sky;
+        GraphImage light;
+    };
+    [[nodiscard]] Maps add_to(RenderGraph& graph, const Sky& sky);
     /// Inside rendering to an `extent`-sized target.
     void record_background(VkCommandBuffer cmd, VkExtent2D extent, const FrameView& view) const;
     void record_stars(VkCommandBuffer cmd, VkExtent2D extent, const FrameView& view) const;
@@ -102,21 +123,30 @@ public:
     [[nodiscard]] ShaderPipeline& background() noexcept { return background_; }
     [[nodiscard]] ShaderPipeline& stars() noexcept { return stars_; }
     [[nodiscard]] ShaderPipeline& bake_pipeline() noexcept { return bake_; }
+    [[nodiscard]] ShaderPipeline& light_pipeline() noexcept { return blur_; }
+    /// For LitSet.
+    [[nodiscard]] SampledImage light() const noexcept {
+        return {light_.view(), light_sampler_.handle()};
+    }
 
     [[nodiscard]] u32 star_count() const noexcept { return star_count_; }
     [[nodiscard]] u32 bakes() const noexcept { return bakes_; }
 
 private:
     SkyPass(const rhi::Device& device, ShaderPipeline background, ShaderPipeline stars,
-            ShaderPipeline bake) noexcept;
+            ShaderPipeline bake, ShaderPipeline blur) noexcept;
 
     const rhi::Device* device_;
     ShaderPipeline background_;
     ShaderPipeline stars_;
     ShaderPipeline bake_;
+    ShaderPipeline blur_; ///< sky_light.slang
     rhi::Image cube_;
     AccessState cube_state_;
+    rhi::Image light_;
+    AccessState light_state_;
     rhi::Sampler sampler_;
+    rhi::Sampler light_sampler_; ///< with mips
     rhi::DescriptorSetLayout set_layout_;
     rhi::DescriptorPool pool_;
     VkDescriptorSet set_ = VK_NULL_HANDLE;
@@ -124,6 +154,7 @@ private:
     /// What the cube map holds (no value: nothing yet) and the pipeline that baked it.
     std::optional<SkyBakeConstants> baked_;
     VkPipeline baked_with_ = VK_NULL_HANDLE;
+    VkPipeline blurred_with_ = VK_NULL_HANDLE;
     u32 bakes_ = 0;
 
     std::optional<StarFieldDesc> stars_made_; ///< generated from this

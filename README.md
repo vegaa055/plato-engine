@@ -114,6 +114,16 @@ build\release\bin\sandbox.exe --scenario assets\scenarios\depth_range.scenario.j
 `python tools/scenes/check_depth_range.py` takes its pictures and counts the wrong pixels (it
 needs a GPU, numpy and Pillow).
 
+`materials.scenario.json` shows what light does on materials (ADR 0041): gold and plastic spheres
+from smooth to rough, under a sun and a bright nebula, with automatic exposure.
+
+```powershell
+build\release\bin\sandbox.exe --scenario assets\scenarios\materials.scenario.json --eye 0,0,6,0,0,0 --no-debug-draw
+```
+
+In `white_room.scenario.json` the same spheres are white and the light is the same from
+everywhere, so none of them may be seen: `python tools/scenes/check_materials.py` checks that.
+
 `real_solar_system.scenario.json` is the Sun, the planets, the Moon and Pluto where they are on
 a date, under the real stars (ADR 0037). `--date` picks the date, in UTC or `now`, from 1849 to
 2150; `simrun` takes it too:
@@ -167,7 +177,8 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   the renderer's counters, and every system's time with a switch to turn it off (F1
   hides it).
 - **Lighting and sky:** the stats panel switches shadows and colours each shadow cascade,
-  and counts the cascades, shadow casters and stars. The sun, shadows and sky come from
+  and counts the cascades, shadow casters and stars. The sun, shadows, sky and film (exposure,
+  tone curve, bloom; ADR 0041) come from
   `assets/sandbox/environment.env.json` (ADR 0017); edit it, or the definition in the
   inspector, while the sandbox runs.
 - **Reference frames:** the stats panel's Camera section shows the camera's frame and
@@ -232,7 +243,8 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   versions must match). The client records only while a profiler is connected and listens
   on localhost only. Other presets compile the zones out.
 - **RenderDoc (GPU):** launch the sandbox from RenderDoc and capture a frame. Each pass
-  (`Uploads`, `Sky bake`, `Shadows`, `Scene`, `Overlay`, `Capture`) and each part of the scene
+  (`Uploads`, `Sky bake`, `Sky light`, `Shadows`, `Scene`, `Bloom`, `Light meter`, `Film`,
+  `Debug lines`, `Overlay`, `Capture`) and each part of the scene
   (`Sky`, `Terrain`, `Meshes`, ...) is a labelled region, and every buffer, image and pipeline
   has a debug name.
 
@@ -316,7 +328,8 @@ engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, 
                   and images (VMA), staging uploads
 engine/render/    renderer: frames in flight, swapchain rebuilds, shader library (hot reload),
                   meshes, materials (unlit, lambert, Blinn-Phong, PBR; a pipeline per
-                  kind), reverse-Z depth, camera and free-fly controller, procedural sky,
+                  kind), reverse-Z depth, camera and free-fly controller, procedural sky
+                  that lights the scene, HDR with exposure, tone curves and bloom (ADR 0041),
                   planet terrain, debug drawing (lines, arrows, spheres, grids, trails), GPU pass
                   timings, overlay pass; a frame is a render graph, whose passes say what they
                   use and get their barriers from that (ADR 0040)
@@ -342,6 +355,7 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--tour [NAME]`, `--tour-from S` (fly the camera along a tour),
                `--tour-record DIR,COUNT,STEP[,TICKS]` (save frames a step apart),
                `--near M` (nothing nearer is drawn), `--no-debug-draw`,
+               `--no-bloom` (for comparing pictures by the pixel),
                `--show-levels` (tint each level of its detail),
                `--pilot NAME` (fly a craft, followed);
                F5 / F9 quick-save and quick-load
@@ -357,7 +371,7 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
                its turning surface with an outpost, a station a light-year out, and the
                orbit lab (its integrators in sandbox/integrators/*.integrator.json) and
                a star cluster,
-               sandbox/environment.env.json the sun, shadows and sky; edit any of them while
+               sandbox/environment.env.json the sun, shadows, sky and film; edit any of them while
                the sandbox runs
 apps/cook/      plato-cook: cooks every imported mesh that needs it (run by the build)
 apps/simrun/   simrun: runs a scenario without a window and writes what it records as CSV

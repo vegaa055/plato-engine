@@ -12,14 +12,14 @@ Result<Sampler> Sampler::create(const Device& device, const SamplerDesc& desc) {
     info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     info.magFilter = desc.filter;
     info.minFilter = desc.filter;
-    info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    info.mipmapMode = desc.mips ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
     info.addressModeU = desc.address;
     info.addressModeV = desc.address;
     info.addressModeW = desc.address;
     info.compareEnable = desc.compare ? VK_TRUE : VK_FALSE;
     info.compareOp = desc.compare_op;
     info.minLod = 0.0F;
-    info.maxLod = 0.0F; // one mip
+    info.maxLod = desc.mips ? VK_LOD_CLAMP_NONE : 0.0F;
     info.borderColor = desc.border;
 
     Sampler sampler;
@@ -139,12 +139,22 @@ DescriptorPool& DescriptorPool::operator=(DescriptorPool&& other) noexcept {
 
 Result<VkDescriptorSet> DescriptorPool::allocate(const DescriptorSetLayout& layout,
                                                  std::string_view name) {
-    const VkDescriptorSetLayout handle = layout.handle();
+    return allocate(layout.handle(), name);
+}
+
+void DescriptorPool::reset() noexcept {
+    if (pool_ != VK_NULL_HANDLE) {
+        vkResetDescriptorPool(owner_->device(), pool_, 0);
+    }
+}
+
+Result<VkDescriptorSet> DescriptorPool::allocate(VkDescriptorSetLayout layout,
+                                                 std::string_view name) {
     VkDescriptorSetAllocateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     info.descriptorPool = pool_;
     info.descriptorSetCount = 1;
-    info.pSetLayouts = &handle;
+    info.pSetLayouts = &layout;
     VkDescriptorSet set = VK_NULL_HANDLE;
     if (const VkResult r = vkAllocateDescriptorSets(owner_->device(), &info, &set);
         r != VK_SUCCESS) {

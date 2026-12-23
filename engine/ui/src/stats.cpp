@@ -213,6 +213,7 @@ void renderer_section(const render::RendererStats& stats) {
                                   stats.dropped_passes, stats.barriers));
         row("passes' images",
             std::format("{} in {}", stats.transient_images, format_bytes(stats.transient_bytes)));
+        row("exposure", std::format("{:+.2f} stops", stats.exposure_stops));
         row("uploaded", format_bytes(stats.uploaded_bytes));
         row("presented / skipped",
             std::format("{} / {}", stats.frames_presented, stats.frames_skipped));

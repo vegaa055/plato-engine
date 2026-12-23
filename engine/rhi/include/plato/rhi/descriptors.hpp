@@ -42,6 +42,8 @@ struct SamplerDesc {
     VkCompareOp compare_op = VK_COMPARE_OP_GREATER_OR_EQUAL;
     /// What clamp-to-border returns past the edge (address = CLAMP_TO_BORDER).
     VkBorderColor border = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+    /// Reads an image's mips, blending between two; else only the first one.
+    bool mips = false;
 };
 
 /// Move-only.
@@ -85,7 +87,7 @@ private:
     VkDescriptorSetLayout layout_ = VK_NULL_HANDLE;
 };
 
-/// Sets live as long as the pool (they are never freed one by one). Move-only.
+/// Sets live until the pool is reset or goes (they are never freed one by one). Move-only.
 class DescriptorPool {
 public:
     [[nodiscard]] static Result<DescriptorPool> create(const Device& device, std::string_view name,
@@ -102,6 +104,10 @@ public:
     /// Fails when the pool is out of sets or descriptors.
     [[nodiscard]] Result<VkDescriptorSet> allocate(const DescriptorSetLayout& layout,
                                                    std::string_view name);
+    [[nodiscard]] Result<VkDescriptorSet> allocate(VkDescriptorSetLayout layout,
+                                                   std::string_view name);
+    /// Takes back every set. The GPU must be done with them.
+    void reset() noexcept;
     [[nodiscard]] VkDescriptorPool handle() const noexcept { return pool_; }
 
 private:

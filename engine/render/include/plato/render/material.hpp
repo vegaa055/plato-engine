@@ -17,7 +17,8 @@
 //   unlit        base colour (times vertex colour and tint) plus emissive; no lighting
 //   lambert      diffuse only: matte
 //   blinn_phong  diffuse plus a specular highlight (`specular`, `shininess`)
-//   pbr          metallic-roughness: GGX highlights, Fresnel, energy-conserving
+//   pbr          metallic-roughness: GGX highlights, Fresnel, reflections of the sky; gives
+//                back all the light it gets, whatever its roughness
 //                (`metallic`, `roughness`, `specular` = reflectance of non-metals)
 // Every model adds `emissive`. A surface's colour is base_color x vertex colour x the
 // instance's tint, all linear RGB.
@@ -59,7 +60,7 @@ struct MaterialDef {
     /// the common 4% at normal incidence.
     f32 specular = 0.5F;
     f32 shininess = 32.0F;        ///< blinn_phong: highlight exponent (1-4096)
-    vec3 emissive{0.0F};          ///< linear RGB light given off; may exceed 1
+    vec3 emissive{0.0F};          ///< linear RGB light given off; above 1 it glows (bloom)
     bool double_sided = false;    ///< draw back faces too (thin shells, open meshes)
     std::string blend = "opaque"; ///< opaque or additive
 

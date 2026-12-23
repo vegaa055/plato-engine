@@ -448,6 +448,7 @@ void apply_environment(ecs::World& world, const ecs::SystemContext& context) {
     DrawRequest& request = world.resources().get<DrawRequest>();
     request.lighting = {};
     request.sky = {};
+    request.film = {};
     SceneServices& services = world.resources().get<SceneServices>();
     const auto environments = world.registry().view<Environment>();
     if (const ecs::Entity first = environments.front(); first != ecs::null_entity) {
@@ -464,6 +465,7 @@ void apply_environment(ecs::World& world, const ecs::SystemContext& context) {
         if (def.handle.ready()) {
             request.lighting = def.handle->lighting;
             request.sky = def.handle->sky;
+            request.film = def.handle->film;
         }
     }
     read_star_catalog(request, *services.assets);
@@ -491,6 +493,8 @@ void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
          .terrain = world.resources().get<TerrainRendering>().views,
          .particles = world.resources().get<ParticleClouds>().views,
          .debug = &world.resources().get<render::DebugDraw>(),
+         .film = request.film,
+         .seconds = request.seconds,
          .fade = request.fade,
          .overlay = request.overlay});
     // Immediate mode: what was drawn this frame is forgotten.

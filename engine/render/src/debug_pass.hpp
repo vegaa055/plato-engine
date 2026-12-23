@@ -1,6 +1,6 @@
-// DebugPass: draws a FrameView's DebugDraw lines (shaders/debug.slang) after the meshes,
-// in the same rendering: depth-tested lines first, then the ones drawn over everything.
-// Internal to plato::render.
+// DebugPass: draws a FrameView's DebugDraw lines (shaders/debug.slang) onto the
+// finished picture, against the scene's depth: depth-tested lines first, then the ones drawn over
+// everything. Internal to plato::render.
 #pragma once
 
 #include <plato/core/math.hpp>
@@ -27,7 +27,7 @@ struct DebugConstants {
     mat4 clip_from_world;
     VkDeviceAddress vertices = 0;
     u32 first = 0;
-    u32 reserved = 0;
+    f32 brightness = 1.0F; ///< 0: black
 };
 static_assert(sizeof(DebugConstants) == 80);
 

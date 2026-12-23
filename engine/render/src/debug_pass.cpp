@@ -73,7 +73,9 @@ Result<u32> DebugPass::record(VkCommandBuffer cmd, VkExtent2D extent, const Fram
     const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
     DebugConstants constants{.clip_from_world =
                                  view.camera.projection(aspect) * view.camera.view_rotation(),
-                             .vertices = frame_buffer.device_address()};
+                             .vertices = frame_buffer.device_address(),
+                             .first = 0,
+                             .brightness = 1.0F - std::clamp(view.fade, 0.0F, 1.0F)};
     const auto draw = [&](const ShaderPipeline& pipeline, u32 first, u32 count) {
         if (count == 0) {
             return;

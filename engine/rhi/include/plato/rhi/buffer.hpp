@@ -77,6 +77,9 @@ struct ImageDesc {
     u32 layers = 1;
     /// A cube map: 6 layers (+x, -x, +y, -y, +z, -z), the default view a cube.
     bool cube = false;
+    /// Mip levels, each half the size of the one before. The default view covers them all;
+    /// layer_view() gives one, to render into. Nothing fills them by itself.
+    u32 mips = 1;
 };
 
 /// Device memory that images take turns in (Image::create_in): an image in it holds what was
@@ -105,7 +108,7 @@ private:
     VmaAllocation_T* allocation_ = nullptr;
 };
 
-/// A 2D device-local image (one mip; one layer, an array of them, or a cube) and views
+/// A 2D device-local image (one layer, an array of them, or a cube; mips or none) and views
 /// of it. Move-only.
 class Image {
 public:
@@ -127,11 +130,13 @@ public:
     [[nodiscard]] VkImage handle() const noexcept { return image_; }
     /// The whole image: 2D, 2D array, or cube.
     [[nodiscard]] VkImageView view() const noexcept { return view_; }
-    /// One layer as a 2D image (`layer` < layers()). For a one-layer image, view().
-    [[nodiscard]] VkImageView layer_view(u32 layer) const noexcept {
-        return layer_views_.empty() ? view_ : layer_views_[layer];
+    /// One layer's mip as a 2D image (`layer` < layers(), `mip` < mips()). For an image
+    /// with one of each, view().
+    [[nodiscard]] VkImageView layer_view(u32 layer, u32 mip = 0) const noexcept {
+        return layer_views_.empty() ? view_ : layer_views_[mip * layers_ + layer];
     }
     [[nodiscard]] u32 layers() const noexcept { return layers_; }
+    [[nodiscard]] u32 mips() const noexcept { return mips_; }
     [[nodiscard]] VkFormat format() const noexcept { return format_; }
     [[nodiscard]] VkExtent2D extent() const noexcept { return extent_; }
     [[nodiscard]] VkImageAspectFlags aspect() const noexcept { return aspect_; }
@@ -151,6 +156,7 @@ private:
     VkExtent2D extent_{};
     VkImageAspectFlags aspect_ = 0;
     u32 layers_ = 1;
+    u32 mips_ = 1;
     std::vector<VkImageView> layer_views_;
 };
 

@@ -9,6 +9,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstring>
 #include <numeric>
 #include <vector>
@@ -196,6 +197,48 @@ TEST_CASE("layered and cube images get a view per layer, and a whole view") {
     CHECK(device->validation_counts().errors == 0);
 }
 
+TEST_CASE("images with mips get a view for each mip of each layer") {
+    auto device =
+        Device::create({.app_name = "Plato tests", .window = nullptr, .validation = true});
+    if (!device) {
+        MESSAGE("Skipped: " << device.error().message);
+        return;
+    }
+    ImageDesc desc{.name = "Light",
+                   .extent = {.width = 64, .height = 64},
+                   .format = VK_FORMAT_R16G16B16A16_SFLOAT,
+                   .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                   .layers = 6,
+                   .cube = true,
+                   .mips = 7};
+    const auto cube = Image::create(*device, desc);
+    REQUIRE(cube.has_value());
+    CHECK(cube->mips() == 7);
+    std::vector<VkImageView> views{cube->view()};
+    for (u32 mip = 0; mip < 7; ++mip) {
+        for (u32 layer = 0; layer < 6; ++layer) {
+            const VkImageView view = cube->layer_view(layer, mip);
+            CHECK(view != VK_NULL_HANDLE);
+            CHECK_FALSE(std::ranges::contains(views, view));
+            views.push_back(view);
+        }
+    }
+    // One layer with mips: view() is all of them, layer_view(0) the first alone.
+    desc.layers = 1;
+    desc.cube = false;
+    const auto flat = Image::create(*device, desc);
+    REQUIRE(flat.has_value());
+    CHECK(flat->layer_view(0) != flat->view());
+    // 64 halves six times; there is no eighth mip, and no image without one.
+    desc.mips = 8;
+    CHECK_FALSE(Image::create(*device, desc).has_value());
+    desc.mips = 0;
+    CHECK_FALSE(Image::create(*device, desc).has_value());
+    auto sampler = Sampler::create(*device, {.name = "Mips", .mips = true});
+    CHECK(sampler.has_value());
+    CHECK(device->validation_counts().errors == 0);
+}
+
 TEST_CASE("descriptor sets point shaders at images through samplers") {
     auto device =
         Device::create({.app_name = "Plato tests", .window = nullptr, .validation = true});
@@ -235,12 +278,17 @@ TEST_CASE("descriptor sets point shaders at images through samplers") {
                                     .descriptorCount = 2};
     auto pool = DescriptorPool::create(*device, "Shadow sets", 2, {&size, 1});
     REQUIRE(pool.has_value());
-    const auto first = pool->allocate(*layout, "First");
-    const auto second = pool->allocate(*layout, "Second");
+    auto first = pool->allocate(*layout, "First");
+    auto second = pool->allocate(*layout, "Second");
     REQUIRE(first.has_value());
     REQUIRE(second.has_value());
     CHECK(*first != *second);
     CHECK_FALSE(pool->allocate(*layout, "Third").has_value()); // two sets, no more
+    pool->reset();                                             // takes both back
+    first = pool->allocate(*layout, "First again");
+    second = pool->allocate(layout->handle(), "Second again");
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
 
     write_image(*device, *first, 0, image->view(), shadow->handle(),
                 VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL);

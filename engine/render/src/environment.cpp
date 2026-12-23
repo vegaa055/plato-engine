@@ -20,6 +20,23 @@ bool usable_color(vec3 c) noexcept {
 
 } // namespace
 
+Result<ToneCurve> parse_tone(std::string_view name) {
+    if (name == "neutral") {
+        return ToneCurve::Neutral;
+    }
+    if (name == "aces") {
+        return ToneCurve::Aces;
+    }
+    if (name == "agx") {
+        return ToneCurve::Agx;
+    }
+    if (name == "none") {
+        return ToneCurve::None;
+    }
+    return fail(ErrorCode::InvalidData, "film.tone must be neutral, aces, agx or none, not '{}'",
+                name);
+}
+
 Result<> EnvironmentDef::validate() const {
     const Shadows& shadows = lighting.shadows;
     if (!usable_direction(lighting.sun_direction)) {
@@ -64,6 +81,24 @@ Result<> EnvironmentDef::validate() const {
     }
     if (!within(sky.sun_diameter, 0.0F, 30.0F) || !within(sky.sun_glow, 0.0F, 10.0F)) {
         return fail(ErrorCode::InvalidData, "sky: sun_diameter 0-30 degrees, sun_glow 0-10");
+    }
+    if (!within(sky.sun_brightness, 0.0F, 5e4F) || !within(lighting.sky_light, 0.0F, 100.0F)) {
+        return fail(ErrorCode::InvalidData,
+                    "sky.sun_brightness must be 0-50000, and lighting.sky_light 0-100");
+    }
+    const Exposure& exposure = film.exposure;
+    if (!within(exposure.stops, -20.0F, 20.0F) || !within(exposure.min_stops, -20.0F, 20.0F) ||
+        !within(exposure.max_stops, exposure.min_stops, 20.0F) ||
+        !within(exposure.seconds, 0.0F, 60.0F)) {
+        return fail(ErrorCode::InvalidData,
+                    "film.exposure: stops, min_stops and max_stops -20 to 20, in order, and "
+                    "seconds 0-60");
+    }
+    if (!within(film.bloom.strength, 0.0F, 1.0F) || !within(film.bloom.spread, 0.0F, 1.0F)) {
+        return fail(ErrorCode::InvalidData, "film.bloom: strength 0-1 and spread 0-1");
+    }
+    if (const auto tone = parse_tone(film.tone); !tone) {
+        return std::unexpected(tone.error());
     }
     return {};
 }

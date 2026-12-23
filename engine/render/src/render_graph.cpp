@@ -1,5 +1,6 @@
 #include "render_graph.hpp"
 
+#include <plato/core/log.hpp>
 #include <plato/core/profile.hpp>
 #include <plato/rhi/deletion_queue.hpp>
 #include <plato/rhi/device.hpp>
@@ -12,23 +13,47 @@
 
 namespace plato::render {
 
+bool PassContext::bind_images(const rhi::GraphicsPipeline& pipeline,
+                              std::span<const GraphImage> images, VkSampler sampler) const {
+    if (sets == nullptr || pipeline.set_layouts().empty()) {
+        PLATO_LOG_ERROR("A pass has no descriptor set for its images");
+        return false;
+    }
+    const auto set = sets->allocate(pipeline.set_layouts()[0], "Pass images");
+    if (!set) {
+        PLATO_LOG_ERROR("A pass has no descriptor set for its images: {}", set.error());
+        return false;
+    }
+    for (u32 i = 0; i < images.size(); ++i) {
+        rhi::write_image(*device, *set, i, graph->view(images[i]), sampler,
+                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+    pipeline.bind_set(cmd, 0, *set);
+    return true;
+}
+
 RenderPass& RenderPass::color(GraphImage image, const vec4& clear) {
-    colors_.push_back({.image = image.index, .clear = clear});
+    colors_.push_back({.image = image.index, .clear = clear, .load = false});
     return uses(image, Use::ColorAttachment, Before::Discard);
 }
 
 RenderPass& RenderPass::color(GraphImage image) {
-    colors_.push_back({.image = image.index, .clear = std::nullopt});
+    colors_.push_back({.image = image.index, .clear = std::nullopt, .load = true});
     return uses(image, Use::ColorAttachment);
 }
 
+RenderPass& RenderPass::covers(GraphImage image) {
+    colors_.push_back({.image = image.index, .clear = std::nullopt, .load = false});
+    return uses(image, Use::ColorAttachment, Before::Discard);
+}
+
 RenderPass& RenderPass::depth(GraphImage image, f32 clear) {
-    depth_ = {.image = image.index, .clear = vec4(clear)};
+    depth_ = {.image = image.index, .clear = vec4(clear), .load = false};
     return uses(image, Use::DepthAttachment, Before::Discard);
 }
 
 RenderPass& RenderPass::depth(GraphImage image) {
-    depth_ = {.image = image.index, .clear = std::nullopt};
+    depth_ = {.image = image.index, .clear = std::nullopt, .load = true};
     return uses(image, Use::DepthAttachment);
 }
 
@@ -246,7 +271,8 @@ Result<> RenderGraph::make_images(std::span<const Lifetime> lives,
 }
 
 Result<> RenderGraph::execute(VkCommandBuffer cmd, rhi::GpuProfiler* profiler,
-                              rhi::DeletionQueue& deletions, u64 in_use_until) {
+                              rhi::DeletionQueue& deletions, u64 in_use_until,
+                              rhi::DescriptorPool* sets) {
     PLATO_PROFILE_ZONE("RenderGraph::execute");
     // The plan.
     std::vector<PassInfo> passes;
@@ -312,8 +338,12 @@ Result<> RenderGraph::execute(VkCommandBuffer cmd, rhi::GpuProfiler* profiler,
         const rhi::GpuScope scope(*device_, pass.timed_ ? profiler : nullptr, cmd, pass.info_.name);
         record_barriers(cmd, barriers[p]);
         const bool attached = !pass.colors_.empty() || pass.depth_.image != ~0U;
-        PassContext context{
-            .cmd = cmd, .extent = {}, .graph = this, .device = device_, .profiler = profiler};
+        PassContext context{.cmd = cmd,
+                            .extent = {},
+                            .graph = this,
+                            .device = device_,
+                            .profiler = profiler,
+                            .sets = sets};
         if (attached) {
             context.extent =
                 resources_[pass.colors_.empty() ? pass.depth_.image : pass.colors_[0].image].extent;
@@ -386,7 +416,9 @@ void RenderGraph::begin_attachments(VkCommandBuffer cmd, const RenderPass& pass,
         info.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         info.imageView = resource.view;
         info.imageLayout = layout;
-        info.loadOp = from.clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+        info.loadOp = from.clear  ? VK_ATTACHMENT_LOAD_OP_CLEAR
+                      : from.load ? VK_ATTACHMENT_LOAD_OP_LOAD
+                                  : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         info.storeOp = resource.info.transient && lives[from.image].last == index
                            ? VK_ATTACHMENT_STORE_OP_DONT_CARE
                            : VK_ATTACHMENT_STORE_OP_STORE;

@@ -19,8 +19,9 @@
 // rebuild if needed -> acquire -> record -> submit -> present.
 //
 // Render graph (Phase 7.1, ADR 0040): recording is a list of passes that say which images
-// and buffers they use: uploads, the sky's bake, shadows, the scene, the overlay, a capture.
-// The barriers between them, and the depth buffer, come from that.
+// and buffers they use: uploads, the sky's bake, shadows, the scene, bloom, the film, debug
+// lines, the overlay, a capture. The barriers between them, and the images made only for
+// them, come from that.
 //
 // Shaders (Phase 1.3): compiled from Slang at build time and loaded through a
 // ShaderLibrary, which recompiles them while the program runs when their sources
@@ -39,7 +40,8 @@
 // lights, materials and instances into one buffer the shaders read through pointers.
 //
 // Debug drawing (Phase 3.3): a FrameView may carry a DebugDraw; its lines are drawn
-// after the meshes, against their depth (or over everything), as one-pixel lines.
+// onto the finished picture, against the scene's depth (or over everything), as one-pixel
+// lines.
 //
 // Particles (Phase 6.2): a FrameView's ParticleViews name GPU buffers that a solver keeps
 // (plato::particles); they are drawn from there, after the meshes, as added point sprites.
@@ -54,6 +56,12 @@
 // change. The frame then draws the sky (cube map, sun disc), the stars (point sprites,
 // regenerated when their settings change), and the meshes, shadowed. request_capture()
 // copies a presented frame back to the CPU (screenshots).
+//
+// High dynamic range (Phase 7.2, ADR 0041): all of that is drawn as light, in 16-bit floats.
+// The film pass makes the picture from it (FrameView::film): bloom, exposure (fixed, or
+// following what is in the picture), a tone curve, dither. Debug lines are drawn onto the
+// picture, so their colours stay what they are. What is lit is lit by the sky too: its cube
+// map, blurred by roughness each time it is baked.
 //
 // Debug tooling (Phase 1.5): an optional Overlay (the debug UI) is drawn last, in its
 // own colour-only pass. Every pass is a labelled region of the command buffer (seen in
@@ -133,7 +141,12 @@ struct FrameView {
     std::span<const ParticleView> particles{};
     /// Lines, arrows and trails to draw over the scene. Null: none.
     const DebugDraw* debug = nullptr;
-    /// The scene faded to black: 0 not at all, 1 all the way. The overlay is not.
+    /// From light to picture: exposure, tone curve, bloom.
+    Film film{};
+    /// Since the last frame, for what follows the picture in its own time (the automatic
+    /// exposure).
+    f32 seconds = 1.0F / 60.0F;
+    /// The picture faded to black: 0 not at all, 1 all the way. The overlay is not.
     f32 fade = 0.0F;
     /// Drawn over the scene, last. Null: none.
     Overlay* overlay = nullptr;
@@ -165,10 +178,11 @@ struct RendererStats {
     u32 particles = 0;
     u32 terrain_patches = 0;
     u64 terrain_triangles = 0;
-    u32 shadow_draws = 0;    ///< casters drawn into the shadow cascades
-    u32 shadow_cascades = 0; ///< cascades drawn (0: no shadows)
-    u32 stars = 0;           ///< in the starfield
-    u32 sky_bakes = 0;       ///< times the sky's cube map was baked, so far
+    u32 shadow_draws = 0;      ///< casters drawn into the shadow cascades
+    u32 shadow_cascades = 0;   ///< cascades drawn (0: no shadows)
+    u32 stars = 0;             ///< in the starfield
+    u32 sky_bakes = 0;         ///< times the sky's cube map was baked, so far
+    f32 exposure_stops = 0.0F; ///< the picture's exposure, the automatic part with it
     /// Meshes alive, and bytes uploaded to the GPU so far.
     usize meshes = 0;
     u64 uploaded_bytes = 0;

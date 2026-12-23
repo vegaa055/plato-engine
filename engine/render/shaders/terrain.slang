@@ -59,8 +59,9 @@ struct TerrainConstants {
 };
 [[vk::push_constant]] TerrainConstants constants;
 
-/// The sun's cascades. Must match ShadowPass.
+/// The sun's cascades and the sky's light. Must match LitSet.
 [[vk::binding(0, 0)]] Sampler2DArrayShadow shadow_map;
+[[vk::binding(1, 0)]] SamplerCube sky_light;
 
 struct VertexOutput {
     float4 position : SV_Position;
@@ -166,7 +167,7 @@ float4 fs_main(VertexOutput input) : SV_Target {
     s.albedo = lerp(s.albedo, terrain->steep_color.rgb, bare);
 
     float3 tint = 1.0;
-    Lights lights = frame_lights(terrain->frame);
+    Lights lights = frame_lights(terrain->frame, sky_light, s.normal);
     lights.sun_color *=
         sun_visibility(terrain->frame, shadow_map, input.world_position, s.normal, tint);
     // The planet's own shadow: once the sun is below the horizon, no slope faces it.

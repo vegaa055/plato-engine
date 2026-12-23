@@ -20,6 +20,9 @@
 #include <vector>
 
 #include "debug_pass.hpp"
+#include "exposure.hpp"
+#include "film_pass.hpp"
+#include "lit_set.hpp"
 #include "mesh_pass.hpp"
 #include "particle_pass.hpp"
 #include "render_graph.hpp"
@@ -30,11 +33,6 @@
 
 namespace plato::render {
 namespace {
-
-/// The push constants of shaders/fade.slang.
-struct FadeConstants {
-    f32 amount = 0.0F;
-};
 
 constexpr u32 max_frames_in_flight = 4;
 
@@ -71,7 +69,12 @@ struct FrameSlot {
     bool capture_pending = false;
     VkExtent2D capture_extent{};
     bool capture_bgra = false;
+    Meter meter;                   ///< the light of this slot's last frame, for the exposure
+    rhi::DescriptorPool pass_sets; ///< for the images of this frame's passes
 };
+
+/// The images a frame's passes read, with room to spare: bloom's, twice, and the film's.
+constexpr u32 max_pass_sets = 64;
 
 /// Whether a swapchain format can be captured, and whether it is BGRA (else RGBA).
 std::optional<bool> capture_bgra(VkFormat format) noexcept {
@@ -97,12 +100,14 @@ struct Renderer::Impl {
     std::optional<ShaderLibrary> shaders;
     /// Empty when their shaders are missing: frames are then a plain clear.
     std::optional<SkyPass> sky;
-    std::optional<ShadowPass> shadow_pass; ///< the mesh pass needs it (its set 0)
+    std::optional<ShadowPass> shadow_pass;
+    std::optional<LitSet> lit; ///< the shadow map and the sky's light: what is lit needs it
     std::optional<MeshPass> mesh_pass;
-    std::optional<TerrainPass> terrain_pass; ///< needs the shadow pass too
+    std::optional<TerrainPass> terrain_pass;
     std::optional<ParticlePass> particle_pass;
     std::optional<DebugPass> debug_pass;
-    std::optional<ShaderPipeline> fade; ///< FrameView::fade
+    std::optional<FilmPass> film; ///< without it a frame is a plain clear
+    ExposureControl exposure;
     MeshStore meshes;
     TerrainStore terrain;
     MaterialStore materials;
@@ -148,14 +153,17 @@ struct Renderer::Impl {
             frame.debug_data = {};
             frame.terrain_data = {};
             frame.capture = {};
+            frame.meter = {};
+            frame.pass_sets = {};
         }
         graph.reset();
         profiler = {};
         debug_pass.reset();
-        fade.reset();
+        film.reset();
         particle_pass.reset();
         terrain_pass.reset();
         mesh_pass.reset();
+        lit.reset();
         shadow_pass.reset();
         sky.reset();
         shaders.reset();
@@ -224,6 +232,15 @@ Result<void> Renderer::Impl::create_frame_slots(u32 count) {
             return std::unexpected(semaphore.error());
         }
         frame.image_acquired = *semaphore;
+
+        const VkDescriptorPoolSize size{.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                        .descriptorCount = 2 * max_pass_sets};
+        auto sets = rhi::DescriptorPool::create(device, std::format("Frame {} pass sets", i),
+                                                max_pass_sets, std::span(&size, 1));
+        if (!sets) {
+            return std::unexpected(sets.error());
+        }
+        frame.pass_sets = std::move(*sets);
     }
     return {};
 }
@@ -269,59 +286,51 @@ Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
 
 void Renderer::Impl::reload_shaders() {
     const std::vector<std::string> changed = shaders->poll();
-    // Pipelines with formats of their own (the sky bake, shadow casters) are rebuilt
-    // only when their shader changes.
-    std::vector<ShaderPipeline*> fixed;
+    // Each with the format it is to draw to: only what draws onto the finished picture follows
+    // the swapchain's, the rest are rebuilt only when their shader changes.
+    std::vector<std::pair<ShaderPipeline*, VkFormat>> pipelines;
+    const auto fixed = [&](ShaderPipeline& pipeline) {
+        pipelines.emplace_back(&pipeline, pipeline.color_format());
+    };
+    const auto shown = [&](ShaderPipeline& pipeline) {
+        pipelines.emplace_back(&pipeline, swapchain->format());
+    };
     if (sky) {
-        fixed.push_back(&sky->bake_pipeline());
+        fixed(sky->bake_pipeline());
+        fixed(sky->light_pipeline());
+        fixed(sky->background());
+        fixed(sky->stars());
     }
     if (shadow_pass) {
-        fixed.push_back(&shadow_pass->pipeline());
-    }
-    for (ShaderPipeline* pipeline : fixed) {
-        if (!std::ranges::contains(changed, pipeline->shader_name())) {
-            continue;
-        }
-        if (auto rebuilt = pipeline->rebuild(pipeline->color_format(), pipeline->depth_format(),
-                                             deletions, timeline->last_submitted());
-            !rebuilt) {
-            ++stats.failed_shader_reloads;
-            PLATO_LOG_ERROR("Pipeline for '{}' not rebuilt; keeping the previous one: {}",
-                            pipeline->shader_name(), rebuilt.error());
-        } else {
-            ++stats.shader_reloads;
-        }
-    }
-
-    std::vector<ShaderPipeline*> pipelines;
-    if (sky) {
-        pipelines.push_back(&sky->background());
-        pipelines.push_back(&sky->stars());
+        fixed(shadow_pass->pipeline());
     }
     if (mesh_pass) {
-        std::ranges::copy(mesh_pass->pipelines(), std::back_inserter(pipelines));
+        for (ShaderPipeline* pipeline : mesh_pass->pipelines()) {
+            fixed(*pipeline);
+        }
     }
     if (terrain_pass) {
-        pipelines.push_back(&terrain_pass->pipeline());
+        fixed(terrain_pass->pipeline());
     }
     if (particle_pass) {
-        pipelines.push_back(&particle_pass->pipeline());
+        fixed(particle_pass->pipeline());
+    }
+    if (film) {
+        fixed(film->down());
+        fixed(film->up());
+        shown(film->film());
     }
     if (debug_pass) {
-        pipelines.push_back(&debug_pass->tested());
-        pipelines.push_back(&debug_pass->overlay());
+        shown(debug_pass->tested());
+        shown(debug_pass->overlay());
     }
-    if (fade) {
-        pipelines.push_back(&*fade);
-    }
-    for (ShaderPipeline* pipeline : pipelines) {
+    for (const auto& [pipeline, format] : pipelines) {
         const bool shader_changed = std::ranges::contains(changed, pipeline->shader_name());
-        const bool format_changed = pipeline->color_format() != swapchain->format();
-        if (!shader_changed && !format_changed) {
+        if (!shader_changed && pipeline->color_format() == format) {
             continue;
         }
         // Frames already submitted may still be using the old pipeline.
-        if (auto rebuilt = pipeline->rebuild(swapchain->format(), depth_format, deletions,
+        if (auto rebuilt = pipeline->rebuild(format, pipeline->depth_format(), deletions,
                                              timeline->last_submitted());
             !rebuilt) {
             ++stats.failed_shader_reloads;
@@ -375,6 +384,8 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
                                                    .view = swapchain->image_views()[image_index],
                                                    .extent = extent},
                                                   target_state);
+    const GraphImage light =
+        graph->create_image({.name = "Light", .extent = extent, .format = light_format});
     const GraphImage depth = graph->create_image({.name = "Depth",
                                                   .extent = extent,
                                                   .format = depth_format,
@@ -388,9 +399,9 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
             uploader.record(pass.cmd, deletions, timeline->last_submitted() + 1);
         });
     }
-    std::optional<GraphImage> sky_cube;
+    std::optional<SkyPass::Maps> sky_maps;
     if (sky) {
-        sky_cube = sky->add_to(*graph, view.sky);
+        sky_maps = sky->add_to(*graph, view.sky);
         stats.sky_bakes = sky->bakes();
     }
 
@@ -415,11 +426,12 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
     }
 
     RenderPass& scene = graph->add_pass("Scene")
-                            .color(target, vec4(view.sky.background_color, 1.0F))
+                            .color(light, vec4(view.sky.background_color, 1.0F))
                             .depth(depth, 0.0F) // reverse-Z: far
                             .untimed();         // its parts are
-    if (sky_cube) {
-        scene.uses(*sky_cube, Use::FragmentSampled);
+    if (sky_maps) {
+        scene.uses(sky_maps->sky, Use::FragmentSampled);
+        scene.uses(sky_maps->light, Use::FragmentSampled);
     }
     if (shadow_map) {
         scene.uses(*shadow_map, Use::FragmentSampled);
@@ -427,7 +439,35 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
     scene.record([&](const PassContext& pass) {
         draw_scene(frame, pass, view, cascades, cascades.count > 0 ? map_size : 0, drawn);
     });
-    // The overlay draws over the finished scene in a pass of its own, colour only.
+
+    // The light becomes a picture. Lines go onto that, so that their colours are what was
+    // asked for, tested against the scene's depth.
+    if (view.fade >= 1.0F) {
+        exposure.cut(); // what comes after the dark may be another scene
+    }
+    stats.exposure_stops = exposure.update(view.film.exposure, frame.meter.read(), view.seconds);
+    stats.debug_lines = 0;
+    if (film) {
+        film->add_to(*graph, light, target, extent,
+                     {.film = view.film, .stops = stats.exposure_stops, .fade = view.fade},
+                     frame.meter);
+        if (debug_pass && view.debug != nullptr && view.debug->line_count() > 0) {
+            graph->add_pass("Debug lines")
+                .color(target)
+                .depth(depth)
+                .record([&](const PassContext& pass) {
+                    if (auto lines =
+                            debug_pass->record(pass.cmd, pass.extent, view, frame.debug_data)) {
+                        stats.debug_lines = *lines;
+                    } else {
+                        PLATO_LOG_ERROR("Debug lines not drawn: {}", lines.error());
+                    }
+                });
+        }
+    } else {
+        graph->add_pass("Clear").color(target, vec4(view.sky.background_color, 1.0F));
+    }
+    // The overlay draws over the finished picture in a pass of its own, colour only.
     if (view.overlay != nullptr) {
         graph->add_pass("Overlay").color(target).record([&](const PassContext& pass) {
             view.overlay->record(
@@ -440,7 +480,10 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
     }
     graph->finish(target, Use::Presented);
 
-    if (auto done = graph->execute(cmd, &profiler, deletions, timeline->last_submitted()); !done) {
+    frame.pass_sets.reset(); // the GPU is done with this slot's last frame
+    if (auto done =
+            graph->execute(cmd, &profiler, deletions, timeline->last_submitted(), &frame.pass_sets);
+        !done) {
         return done;
     }
     const GraphStats& passes = graph->stats();
@@ -470,7 +513,7 @@ void Renderer::Impl::draw_scene(FrameSlot& frame, const PassContext& pass, const
     if (terrain_pass && !view.terrain.empty()) {
         const rhi::GpuScope scope = pass.part("Terrain");
         if (auto patches = terrain_pass->record(cmd, extent, view, terrain, cascades, map_size,
-                                                shadow_pass->set(), frame.terrain_data)) {
+                                                lit->handle(), frame.terrain_data)) {
             stats.terrain_patches = patches->patches;
             stats.terrain_triangles = patches->triangles;
         } else {
@@ -479,7 +522,7 @@ void Renderer::Impl::draw_scene(FrameSlot& frame, const PassContext& pass, const
     }
     if (mesh_pass && meshes_drawn.draws > 0) {
         const rhi::GpuScope scope = pass.part("Meshes");
-        mesh_pass->record(cmd, meshes, shadow_pass->set());
+        mesh_pass->record(cmd, meshes, lit->handle());
     }
     stats.draws = meshes_drawn.draws;
     stats.triangles = meshes_drawn.triangles;
@@ -488,22 +531,6 @@ void Renderer::Impl::draw_scene(FrameSlot& frame, const PassContext& pass, const
     if (particle_pass && !view.particles.empty()) {
         const rhi::GpuScope scope = pass.part("Particles");
         stats.particles = particle_pass->record(cmd, extent, view);
-    }
-    stats.debug_lines = 0;
-    if (debug_pass && view.debug != nullptr) {
-        const rhi::GpuScope scope = pass.part("Debug lines");
-        if (auto lines = debug_pass->record(cmd, extent, view, frame.debug_data)) {
-            stats.debug_lines = *lines;
-        } else {
-            PLATO_LOG_ERROR("Debug lines not drawn: {}", lines.error());
-        }
-    }
-    if (const FadeConstants constants{.amount = std::clamp(view.fade, 0.0F, 1.0F)};
-        fade && constants.amount > 0.0F) {
-        const rhi::GraphicsPipeline& pipeline = fade->pipeline();
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
-        pipeline.push(cmd, &constants, sizeof(constants));
-        vkCmdDraw(cmd, 3, 1, 0, 0);
     }
 }
 
@@ -649,7 +676,7 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     } else {
         PLATO_LOG_INFO("The window has no area; the swapchain waits until it has one");
     }
-    auto profiler = rhi::GpuProfiler::create(impl->device, desc.frames_in_flight);
+    auto profiler = rhi::GpuProfiler::create(impl->device, desc.frames_in_flight, 48);
     if (!profiler) {
         return std::unexpected(profiler.error());
     }
@@ -667,26 +694,39 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     impl->shaders.emplace(std::move(*shaders));
 
     // Missing shaders are not fatal: a build without the Vulkan SDK has none.
-    const VkFormat color_format = impl->swapchain->format();
-    if (auto sky = SkyPass::create(impl->device, *impl->shaders, color_format, depth_format,
+    if (auto film = FilmPass::create(impl->device, *impl->shaders, impl->swapchain->format())) {
+        impl->film.emplace(std::move(*film));
+    } else {
+        PLATO_LOG_WARN("No film pipelines ({}); frames will be a plain clear", film.error());
+    }
+    if (auto sky = SkyPass::create(impl->device, *impl->shaders, light_format, depth_format,
                                    std::max(desc.sky_size, 1U))) {
         impl->sky.emplace(std::move(*sky));
     } else {
-        PLATO_LOG_WARN("No sky ({}); frames will be a plain clear", sky.error());
+        PLATO_LOG_WARN("No sky ({}); nor anything lit", sky.error());
     }
     impl->shadow_size = desc.shadow_map_size;
-    auto shadow_pass = ShadowPass::create(impl->device, *impl->shaders, desc.shadow_map_size);
-    auto mesh_pass = MeshPass::create(impl->device, *impl->shaders, color_format, depth_format);
-    if (shadow_pass && mesh_pass) {
+    if (auto shadow_pass = ShadowPass::create(impl->device, *impl->shaders, desc.shadow_map_size)) {
         impl->shadow_pass.emplace(std::move(*shadow_pass));
-        impl->mesh_pass.emplace(std::move(*mesh_pass));
     } else {
-        PLATO_LOG_WARN("No mesh pipelines ({}); meshes will not be drawn",
-                       !shadow_pass ? shadow_pass.error() : mesh_pass.error());
+        PLATO_LOG_WARN("No shadow pipeline ({}); nor anything lit", shadow_pass.error());
     }
-    if (impl->shadow_pass) {
+    if (impl->sky && impl->shadow_pass) {
+        if (auto lit = LitSet::create(impl->device, impl->shadow_pass->map(), impl->sky->light())) {
+            impl->lit.emplace(std::move(*lit));
+        } else {
+            return std::unexpected(lit.error());
+        }
+    }
+    if (impl->lit) {
+        if (auto mesh_pass =
+                MeshPass::create(impl->device, *impl->shaders, light_format, depth_format)) {
+            impl->mesh_pass.emplace(std::move(*mesh_pass));
+        } else {
+            PLATO_LOG_WARN("No mesh pipelines ({}); meshes will not be drawn", mesh_pass.error());
+        }
         if (auto terrain_pass = TerrainPass::create(impl->device, *impl->shaders, impl->uploader,
-                                                    color_format, depth_format)) {
+                                                    light_format, depth_format)) {
             impl->terrain_pass.emplace(std::move(*terrain_pass));
         } else {
             PLATO_LOG_WARN("No terrain pipeline ({}); terrain will not be drawn",
@@ -694,32 +734,17 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
         }
     }
     if (auto particle_pass =
-            ParticlePass::create(impl->device, *impl->shaders, color_format, depth_format)) {
+            ParticlePass::create(impl->device, *impl->shaders, light_format, depth_format)) {
         impl->particle_pass.emplace(std::move(*particle_pass));
     } else {
         PLATO_LOG_WARN("No particle pipeline ({}); particles will not be drawn",
                        particle_pass.error());
     }
-    if (auto debug_pass =
-            DebugPass::create(impl->device, *impl->shaders, color_format, depth_format)) {
+    if (auto debug_pass = DebugPass::create(impl->device, *impl->shaders, impl->swapchain->format(),
+                                            depth_format)) {
         impl->debug_pass.emplace(std::move(*debug_pass));
     } else {
         PLATO_LOG_WARN("No debug line pipeline ({}); debug drawing is off", debug_pass.error());
-    }
-    if (auto fade = ShaderPipeline::create(impl->device, *impl->shaders,
-                                           {.shader = "fade",
-                                            .name = "Fade to black",
-                                            .push_constant_size = sizeof(FadeConstants),
-                                            .vertex_stride = 0,
-                                            .vertex_attributes = {},
-                                            .depth_test = false,
-                                            .depth_write = false,
-                                            .cull_mode = VK_CULL_MODE_NONE,
-                                            .blend = rhi::BlendMode::Alpha},
-                                           color_format, depth_format)) {
-        impl->fade.emplace(std::move(*fade));
-    } else {
-        PLATO_LOG_WARN("No fade pipeline ({}); the picture will not fade", fade.error());
     }
     // The default material: white lambert, the look of meshes before materials.
     auto fallback = make_material({.shading = "lambert"}, "Default");
@@ -827,8 +852,7 @@ Result<MaterialHandle> Renderer::create_material(const MaterialDef& def, std::st
         return std::unexpected(std::move(entry.error()));
     }
     if (r.mesh_pass) {
-        if (auto built =
-                r.mesh_pass->ensure_pipeline(entry->key, r.swapchain->format(), depth_format);
+        if (auto built = r.mesh_pass->ensure_pipeline(entry->key, light_format, depth_format);
             !built) {
             PLATO_LOG_ERROR("Material '{}' draws with the default pipeline: {}", name,
                             built.error());
@@ -848,8 +872,7 @@ Result<> Renderer::update_material(MaterialHandle material, const MaterialDef& d
         return std::unexpected(std::move(entry.error()));
     }
     if (r.mesh_pass) {
-        if (auto built =
-                r.mesh_pass->ensure_pipeline(entry->key, r.swapchain->format(), depth_format);
+        if (auto built = r.mesh_pass->ensure_pipeline(entry->key, light_format, depth_format);
             !built) {
             PLATO_LOG_ERROR("Material '{}' draws with the default pipeline: {}", existing->name,
                             built.error());

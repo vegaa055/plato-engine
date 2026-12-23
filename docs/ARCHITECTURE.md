@@ -67,7 +67,7 @@ plato-engine/
 │  ├─ terrain/    planets' ground: heights from definitions, patches of a cube-sphere
 │  │              made on worker threads, choosing which to draw (ADR 0035)
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
-│  ├─ render/     render graph (ADR 0040), passes, materials, camera, debug draw
+│  ├─ render/     render graph (ADR 0040), passes, materials, HDR and film (ADR 0041), camera, debug draw
 │  │  └─ shaders/ Slang sources (lib/ for shared modules), compiled at build time
 │  ├─ particles/  particle clouds moved by Vulkan compute (ADR 0034)
 │  └─ ui/         Dear ImGui integration, inspectors
@@ -335,14 +335,19 @@ cook and swap it again when a source file changes.
 
 A scene's look is a definition too (ADR 0017): a `plato.Environment` holds the sun,
 fill and ambient light, the shadow settings and the sky (nebula, galactic band, the
-stars' seed and count, the sun's disc). The renderer keeps what is expensive to make
-from it, the shadow cascades' maps, the baked sky cube and the generated stars, and
-makes them again only when the settings they come from change.
+stars' seed and count, the sun's disc), and the film the scene is seen on. The renderer
+keeps what is expensive to make from it, the shadow cascades' maps, the baked sky cube with
+the light it gives, and the generated stars, and makes them again only when the settings they
+come from change.
+
+The scene is drawn as light, with no upper end (ADR 0041). The film pass then makes the
+picture: bloom, exposure, a tone curve. So a shader that gives off light says how much,
+and never how bright it should look on the screen.
 
 Debug drawing is the exception to keeping state: `render::DebugDraw` (ADR 0015) is
 immediate mode. Systems add lines, arrows, spheres, grids and trails in world-space
-doubles each frame; the renderer draws them camera-relative after the meshes and the
-list is cleared. Trails are the one thing kept, by whoever moves (`render::Trail`).
+doubles each frame; the renderer draws them camera-relative onto the finished picture and
+the list is cleared. Trails are the one thing kept, by whoever moves (`render::Trail`).
 
 A camera that crosses many scales follows `render/camera_path.hpp` (ADR 0038): the logarithm
 of its distance is smooth in time, and it is measured from whatever is nearer. The sandbox's

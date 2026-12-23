@@ -66,7 +66,7 @@ TEST_CASE("the sky depends on where the camera looks, never on where it is") {
     CHECK(home.camera_forward.z == doctest::Approx(-1.0F));
     CHECK(home.sun_direction == vec4(0.0F, 1.0F, 0.0F, 0.0F)); // made unit
     CHECK(home.sun_radius == doctest::Approx(glm::radians(0.25F)));
-    CHECK(home.base_color == vec4(view.sky.background_color, 1.0F));
+    CHECK(home.base_color == vec4(view.sky.background_color, view.sky.sun_brightness));
     CHECK(home.camera_up.y == doctest::Approx(tan_half));
     CHECK(home.camera_right.x == doctest::Approx(tan_half * 1280.0F / 720.0F));
     CHECK(home.pixel_angle == doctest::Approx(2.0F * tan_half / 720.0F));

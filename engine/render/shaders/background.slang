@@ -3,15 +3,12 @@
 // The sky depends only on the direction a pixel looks in, never on where the camera
 // is: turning the camera turns the sky, flying does not move it. A pixel shows the
 // deep-space colour, the baked nebula (a cube map, sky_bake.slang) and the sun's disc
-// with its glow. Stars are point sprites drawn over it (stars.slang). The result is
-// dithered, so dark gradients do not band on an 8-bit screen.
-
-import noise;
+// with its glow. Stars are point sprites drawn over it (stars.slang).
 
 /// Must match render::BackgroundConstants in sky_pass.hpp (checked through reflection
 /// when the pipeline is built).
 struct BackgroundConstants {
-    float4 base_color;     // rgb: deep-space colour (linear)
+    float4 base_color;     // rgb: deep-space colour (linear), a: the sun's disc's brightness
     float4 camera_right;   // xyz: camera right * tan(fov/2) * aspect
     float4 camera_up;      // xyz: camera up * tan(fov/2)
     float4 camera_forward; // xyz: camera forward
@@ -55,14 +52,7 @@ float sun(float3 direction) {
     const float limb = 0.55 + 0.45 * mu;
     const float glow = constants.sun_color.a *
                        (0.35 * exp(-angle / (radius * 2.5)) + 0.06 * exp(-angle / (radius * 25.0)));
-    return disc * limb * 4.0 + glow;
-}
-
-/// Dither by a third of an 8-bit step, in sRGB space where the steps are.
-float3 dither(float3 linear_color, float2 pixel) {
-    const float3 srgb = pow(max(linear_color, 0.0), 1.0 / 2.2);
-    const float noise = hash12(pixel) + hash12(pixel + 17.31) - 1.0; // triangular, -1 to 1
-    return pow(max(srgb + noise / 255.0, 0.0), 2.2);
+    return disc * limb * constants.base_color.a + glow;
 }
 
 [shader("fragment")]
@@ -77,5 +67,5 @@ float4 fs_main(VertexOutput input) : SV_Target {
     const float3 sun_color = constants.sun_color.rgb;
     const float peak = max(max(sun_color.r, sun_color.g), max(sun_color.b, 1e-4));
     color += (sun_color / peak) * sun(direction);
-    return float4(dither(color, input.position.xy), 1.0);
+    return float4(color, 1.0);
 }

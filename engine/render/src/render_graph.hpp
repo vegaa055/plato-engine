@@ -39,11 +39,14 @@
 #include <plato/core/result.hpp>
 #include <plato/core/types.hpp>
 #include <plato/rhi/buffer.hpp>
+#include <plato/rhi/descriptors.hpp>
 #include <plato/rhi/gpu_profiler.hpp>
+#include <plato/rhi/pipeline.hpp>
 
 #include <deque>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -74,11 +77,17 @@ struct PassContext {
     const RenderGraph* graph = nullptr;
     const rhi::Device* device = nullptr;
     rhi::GpuProfiler* profiler = nullptr;
+    rhi::DescriptorPool* sets = nullptr;
 
     /// Labels and times part of the pass, for a scope (the pass itself should be untimed()).
     [[nodiscard]] rhi::GpuScope part(std::string_view name) const {
         return {*device, profiler, cmd, name};
     }
+    /// Binds images that the pass uses as FragmentSampled to `pipeline` as its set 0, from
+    /// binding 0 on, all through `sampler`. False (logged) if there are no more sets: do not
+    /// draw then.
+    [[nodiscard]] bool bind_images(const rhi::GraphicsPipeline& pipeline,
+                                   std::span<const GraphImage> images, VkSampler sampler) const;
 };
 
 class RenderPass {
@@ -88,6 +97,8 @@ public:
     /// Draw into `image`, cleared first, or over what is there.
     RenderPass& color(GraphImage image, const vec4& clear);
     RenderPass& color(GraphImage image);
+    /// Draw every pixel of `image`: what is there is not loaded.
+    RenderPass& covers(GraphImage image);
     RenderPass& depth(GraphImage image, f32 clear);
     RenderPass& depth(GraphImage image);
     /// Any other use. `before`: Discard if the pass writes all of it.
@@ -105,6 +116,7 @@ private:
     struct Attachment {
         u32 image = ~0U;
         std::optional<vec4> clear;
+        bool load = true; ///< if not cleared
     };
     PassInfo info_;
     std::vector<Attachment> colors_;
@@ -157,10 +169,13 @@ public:
     void finish(GraphImage image, Use use);
     void finish(GraphBuffer buffer, Use use);
 
-    /// Records the frame. Transient images that no longer fit are retired after
-    /// `in_use_until`. On failure nothing was recorded, and it says which pass is wrong.
+    /// Records the frame. Passes take the descriptor sets of their images from `sets`, which
+    /// the GPU must be done with (null: none may). Transient images that no longer fit are
+    /// retired after `in_use_until`. On failure nothing was recorded, and it says which pass is
+    /// wrong.
     [[nodiscard]] Result<> execute(VkCommandBuffer cmd, rhi::GpuProfiler* profiler,
-                                   rhi::DeletionQueue& deletions, u64 in_use_until);
+                                   rhi::DeletionQueue& deletions, u64 in_use_until,
+                                   rhi::DescriptorPool* sets = nullptr);
 
     /// While executing: what an image of the graph is.
     [[nodiscard]] VkImage image(GraphImage image) const { return resources_[image.index].image; }

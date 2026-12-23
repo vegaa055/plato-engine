@@ -74,7 +74,7 @@ TEST_CASE("the GPU profiler times labelled zones per frame slot") {
         return;
     }
     CHECK_FALSE(GpuProfiler::create(*device, 0).has_value());
-    auto created = GpuProfiler::create(*device, 2, 2);
+    auto created = GpuProfiler::create(*device, 2, 3);
     REQUIRE(created.has_value());
     GpuProfiler& profiler = *created;
     if (!profiler.enabled()) {
@@ -103,8 +103,9 @@ TEST_CASE("the GPU profiler times labelled zones per frame slot") {
         const GpuScope scope(*device, &profiler, commands.cmd, "Second fill");
         vkCmdFillBuffer(commands.cmd, buffer->handle(), half, half, 2);
     }
+    { const GpuScope same_name(*device, &profiler, commands.cmd, "First fill"); }
     {
-        // Past max_zones (2): labelled, not timed.
+        // Past max_zones (3): labelled, not timed.
         const GpuScope scope(*device, &profiler, commands.cmd, "Untimed");
     }
     { const GpuScope label_only(*device, nullptr, commands.cmd, "Label only"); }
@@ -113,7 +114,7 @@ TEST_CASE("the GPU profiler times labelled zones per frame slot") {
 
     CHECK_FALSE(profiler.collect(0)); // a different slot
     REQUIRE(profiler.collect(1));
-    REQUIRE(profiler.zones().size() == 2);
+    REQUIRE(profiler.zones().size() == 2); // the two of one name are one
     CHECK(profiler.zones()[0].name == std::string_view("First fill"));
     CHECK(profiler.zones()[1].name == std::string_view("Second fill"));
     f64 zone_total = 0.0;

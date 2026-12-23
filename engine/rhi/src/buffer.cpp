@@ -1,6 +1,7 @@
 #include <plato/rhi/buffer.hpp>
 #include <plato/rhi/device.hpp>
 
+#include <algorithm>
 #include <format>
 #include <string>
 #include <utility>
@@ -111,12 +112,17 @@ Result<VkImageCreateInfo> image_info(const ImageDesc& desc) {
                     "image '{}': {} layers{} (a cube has 6 square faces)", desc.name, desc.layers,
                     desc.cube ? " as a cube" : "");
     }
+    if (desc.mips == 0 ||
+        (std::max(desc.extent.width, desc.extent.height) >> (desc.mips - 1)) == 0) {
+        return fail(ErrorCode::InvalidArgument, "image '{}': {}x{} cannot have {} mips", desc.name,
+                    desc.extent.width, desc.extent.height, desc.mips);
+    }
     VkImageCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = desc.format;
     info.extent = {.width = desc.extent.width, .height = desc.extent.height, .depth = 1};
-    info.mipLevels = 1;
+    info.mipLevels = desc.mips;
     info.arrayLayers = layers;
     info.flags = desc.cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -229,9 +235,10 @@ Result<Image> Image::make(const Device& device, const ImageDesc& desc, const Ima
     image.extent_ = desc.extent;
     image.aspect_ = desc.aspect;
     image.layers_ = layers;
+    image.mips_ = desc.mips;
     device.set_debug_name(image.image_, desc.name);
 
-    const auto make_view = [&](VkImageViewType type, u32 first, u32 count,
+    const auto make_view = [&](VkImageViewType type, u32 mip, u32 mips, u32 first, u32 count,
                                VkImageView& out) -> Result<void> {
         VkImageViewCreateInfo view{};
         view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -239,8 +246,8 @@ Result<Image> Image::make(const Device& device, const ImageDesc& desc, const Ima
         view.viewType = type;
         view.format = desc.format;
         view.subresourceRange = {.aspectMask = desc.aspect,
-                                 .baseMipLevel = 0,
-                                 .levelCount = 1,
+                                 .baseMipLevel = mip,
+                                 .levelCount = mips,
                                  .baseArrayLayer = first,
                                  .layerCount = count};
         if (const VkResult r = vkCreateImageView(image.device_, &view, nullptr, &out);
@@ -252,19 +259,22 @@ Result<Image> Image::make(const Device& device, const ImageDesc& desc, const Ima
     const VkImageViewType whole = desc.cube    ? VK_IMAGE_VIEW_TYPE_CUBE
                                   : layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
                                                : VK_IMAGE_VIEW_TYPE_2D;
-    if (auto made = make_view(whole, 0, layers, image.view_); !made) {
+    if (auto made = make_view(whole, 0, desc.mips, 0, layers, image.view_); !made) {
         return std::unexpected(made.error());
     }
     device.set_debug_name(image.view_, desc.name);
-    if (layers > 1) {
-        image.layer_views_.resize(layers, VK_NULL_HANDLE);
-        for (u32 layer = 0; layer < layers; ++layer) {
-            if (auto made = make_view(VK_IMAGE_VIEW_TYPE_2D, layer, 1, image.layer_views_[layer]);
-                !made) {
+    if (layers > 1 || desc.mips > 1) {
+        image.layer_views_.resize(usize{layers} * desc.mips, VK_NULL_HANDLE);
+        for (u32 index = 0; index < image.layer_views_.size(); ++index) {
+            const u32 layer = index % layers;
+            const u32 mip = index / layers;
+            VkImageView& out = image.layer_views_[index];
+            if (auto made = make_view(VK_IMAGE_VIEW_TYPE_2D, mip, 1, layer, 1, out); !made) {
                 return std::unexpected(made.error());
             }
-            device.set_debug_name(image.layer_views_[layer],
-                                  std::format("{} layer {}", desc.name, layer));
+            device.set_debug_name(
+                out, desc.mips > 1 ? std::format("{} layer {} mip {}", desc.name, layer, mip)
+                                   : std::format("{} layer {}", desc.name, layer));
         }
     }
     return image;
@@ -284,6 +294,7 @@ Image::Image(Image&& other) noexcept
     , extent_(other.extent_)
     , aspect_(other.aspect_)
     , layers_(other.layers_)
+    , mips_(other.mips_)
     , layer_views_(std::exchange(other.layer_views_, {})) {}
 
 Image& Image::operator=(Image&& other) noexcept {
@@ -298,6 +309,7 @@ Image& Image::operator=(Image&& other) noexcept {
         extent_ = other.extent_;
         aspect_ = other.aspect_;
         layers_ = other.layers_;
+        mips_ = other.mips_;
         layer_views_ = std::exchange(other.layer_views_, {});
     }
     return *this;

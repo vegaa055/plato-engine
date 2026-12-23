@@ -1,0 +1,257 @@
+{
+  "$type": "plato.Scenario@1",
+  "$id": "scenarios.materials",
+  "duration": 1,
+  "world": {
+    "entities": [
+      {
+        "name": "Environment",
+        "components": {
+          "sandbox.Environment": {
+            "def": "sandbox.showroom"
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              -3.375,
+              0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_metal_00",
+            "tint": [
+              1,
+              0.77,
+              0.34
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              -2.0250000000000004,
+              0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_metal_02",
+            "tint": [
+              1,
+              0.77,
+              0.34
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              -0.675,
+              0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_metal_04",
+            "tint": [
+              1,
+              0.77,
+              0.34
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              0.675,
+              0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_metal_06",
+            "tint": [
+              1,
+              0.77,
+              0.34
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              2.0250000000000004,
+              0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_metal_08",
+            "tint": [
+              1,
+              0.77,
+              0.34
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              3.375,
+              0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_metal_10",
+            "tint": [
+              1,
+              0.77,
+              0.34
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              -3.375,
+              -0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_plastic_00",
+            "tint": [
+              0.05,
+              0.15,
+              0.6
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              -2.0250000000000004,
+              -0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_plastic_02",
+            "tint": [
+              0.05,
+              0.15,
+              0.6
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              -0.675,
+              -0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_plastic_04",
+            "tint": [
+              0.05,
+              0.15,
+              0.6
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              0.675,
+              -0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_plastic_06",
+            "tint": [
+              0.05,
+              0.15,
+              0.6
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              2.0250000000000004,
+              -0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_plastic_08",
+            "tint": [
+              0.05,
+              0.15,
+              0.6
+            ]
+          }
+        }
+      },
+      {
+        "components": {
+          "plato.Transform": {
+            "position": [
+              3.375,
+              -0.7,
+              0
+            ]
+          },
+          "sandbox.Model": {
+            "mesh": "sandbox.meshes.icosphere",
+            "material": "sandbox.materials.sample_plastic_10",
+            "tint": [
+              0.05,
+              0.15,
+              0.6
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

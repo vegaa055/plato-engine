@@ -62,35 +62,6 @@ Result<ShadowPass> ShadowPass::create(const rhi::Device& device, ShaderLibrary& 
         return std::unexpected(sampler.error());
     }
     pass.sampler_ = std::move(*sampler);
-
-    // mesh.slang: binding 0 of set 0, the cascades as an array, read by the fragment
-    // shaders.
-    const VkDescriptorSetLayoutBinding binding{.binding = 0,
-                                               .descriptorType =
-                                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                               .descriptorCount = 1,
-                                               .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                                               .pImmutableSamplers = nullptr};
-    auto layout =
-        rhi::DescriptorSetLayout::create(device, "Shadow map set", std::span(&binding, 1));
-    if (!layout) {
-        return std::unexpected(layout.error());
-    }
-    pass.set_layout_ = std::move(*layout);
-    const VkDescriptorPoolSize pool_size{.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                         .descriptorCount = 1};
-    auto pool = rhi::DescriptorPool::create(device, "Shadow map sets", 1, std::span(&pool_size, 1));
-    if (!pool) {
-        return std::unexpected(pool.error());
-    }
-    pass.pool_ = std::move(*pool);
-    auto set = pass.pool_.allocate(pass.set_layout_, "Shadow map");
-    if (!set) {
-        return std::unexpected(set.error());
-    }
-    pass.set_ = *set;
-    rhi::write_image(device, pass.set_, 0, pass.map_.view(), pass.sampler_.handle(),
-                     VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL);
     return pass;
 }
 

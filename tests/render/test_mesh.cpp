@@ -293,13 +293,15 @@ TEST_CASE("mesh.slang: vertex shaders for colour and shadows, a fragment shader 
         CHECK(reflection->find_entry_point(std::string("fs_") + std::string(to_string(model))) !=
               nullptr);
     }
-    // Everything arrives through pointers but the shadow map, an image: set 0, binding 0,
-    // read by the lit fragment shaders.
-    REQUIRE(reflection->bindings.size() == 1);
-    CHECK(reflection->bindings[0].set == 0);
-    CHECK(reflection->bindings[0].binding == 0);
-    CHECK(reflection->bindings[0].type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-    CHECK(reflection->bindings[0].stages == VK_SHADER_STAGE_FRAGMENT_BIT);
+    // Everything arrives through pointers but two images, the shadow map and the sky's
+    // light: set 0 (LitSet), read by the lit fragment shaders.
+    REQUIRE(reflection->bindings.size() == 2);
+    for (u32 i = 0; i < 2; ++i) {
+        CHECK(reflection->bindings[i].set == 0);
+        CHECK(reflection->bindings[i].binding == i);
+        CHECK(reflection->bindings[i].type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+        CHECK(reflection->bindings[i].stages == VK_SHADER_STAGE_FRAGMENT_BIT);
+    }
     // The shadow pass's vertex shader reads only the position (the depth-only pipeline
     // supplies nothing else).
     const rhi::ShaderEntryPoint* shadow = reflection->find_entry_point("vs_shadow");

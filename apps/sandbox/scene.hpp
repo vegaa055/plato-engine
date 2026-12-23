@@ -341,6 +341,8 @@ struct DrawRequest {
     std::string star_catalog_failed; ///< its name, so it is not tried again every frame
     render::Lighting lighting;
     render::Sky sky;                           ///< from the Environment; the app may then tint it
+    render::Film film;                         ///< from the Environment
+    f32 seconds = 0.0F;                        ///< since the last frame
     dquat sky_orientation{1.0, 0.0, 0.0, 0.0}; ///< the render frame's axes in the sky's
     f32 fade = 0.0F;                           ///< to black, 0-1
     std::string environment_failed;            ///< the Environment last logged as failing

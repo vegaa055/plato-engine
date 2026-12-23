@@ -1,6 +1,7 @@
 #include <plato/rhi/device.hpp>
 #include <plato/rhi/gpu_profiler.hpp>
 
+#include <algorithm>
 #include <utility>
 
 namespace plato::rhi {
@@ -160,9 +161,15 @@ bool GpuProfiler::collect(u32 slot) {
     frame_ms_ = ms(raw_[0], raw_[1]);
     results_.clear();
     for (usize i = 0; i < s.zones.size(); ++i) {
-        if (s.zones[i].ended) {
-            results_.push_back(
-                {.name = s.zones[i].name, .milliseconds = ms(raw_[2 + 2 * i], raw_[3 + 2 * i])});
+        if (!s.zones[i].ended) {
+            continue;
+        }
+        const f64 took = ms(raw_[2 + 2 * i], raw_[3 + 2 * i]);
+        const auto same = std::ranges::find(results_, s.zones[i].name, &GpuTiming::name);
+        if (same != results_.end()) {
+            same->milliseconds += took;
+        } else {
+            results_.push_back({.name = s.zones[i].name, .milliseconds = took});
         }
     }
     s.recorded = false; // collected once
