@@ -81,6 +81,13 @@
 //                                            90 east), PITCH degrees up
 //   --date UTC|now                           start a scenario of the real sky on this date
 //                                            (2026-12-22T18:00:00Z)
+//   --tour [NAME]                            fly the camera along a sandbox.Tour (J starts
+//                                            one any time): the scenarios are the tour's.
+//                                            Default: from a cockpit to the galaxies
+//   --tour-from S                            start S seconds into it
+//   --tour-record DIR,COUNT,STEP[,TICKS]     hold the world still and save COUNT frames, the
+//                                            tour STEP seconds and the world TICKS ticks
+//                                            further on in each, and quit
 //   --eye X,Y,Z,TOX,TOY,TOZ                  start the camera at a place in its frame
 //                                            (--camera-frame), looking at another; metres
 //   --no-debug-draw                          start with debug drawing off (F3)
@@ -154,6 +161,7 @@
 #include "scene.hpp"
 #include "screenshot.hpp"
 #include "terrain.hpp"
+#include "tour.hpp"
 #include "voxels.hpp"
 #include <imgui.h>
 
@@ -186,6 +194,16 @@ struct EyeAt {
     dvec3 target{0.0};
 };
 
+/// --tour-record: pictures of a tour, taken with the world held still.
+struct TourRecord {
+    std::filesystem::path folder;
+    u64 count = 0;
+    f64 step = 0.0; ///< s of the tour from one to the next
+    u64 ticks = 0;  ///< and of the world
+};
+
+constexpr std::string_view default_tour = "sandbox.tours.cockpit_to_galaxy";
+
 struct Options {
     bool headless = false;
     bool realtime = false;
@@ -207,8 +225,11 @@ struct Options {
     std::string pilot;              ///< fly this craft at start, followed (by name)
     std::optional<OverGround> over; ///< start the camera there
     std::optional<f64> date;        ///< TDB seconds from J2000
-    std::optional<EyeAt> eye;       ///< start the camera there, in its frame
-    std::optional<f64> near_plane;  ///< metres
+    std::string tour;               ///< a sandbox.Tour to fly, by name
+    f64 tour_from = 0.0;            ///< s into it
+    std::optional<TourRecord> tour_record;
+    std::optional<EyeAt> eye;      ///< start the camera there, in its frame
+    std::optional<f64> near_plane; ///< metres
     bool debug_draw = true;
     bool show_levels = false; ///< tint each level of terrain
     std::string gpu;
@@ -299,6 +320,26 @@ std::optional<EyeAt> parse_eye(std::string_view text) {
     return EyeAt{.position = dvec3(v[0], v[1], v[2]), .target = dvec3(v[3], v[4], v[5])};
 }
 
+/// "DIR,COUNT,STEP[,TICKS]".
+std::optional<TourRecord> parse_record(std::string_view text) {
+    const usize folder = text.find(',');
+    if (folder == std::string_view::npos || folder == 0) {
+        return std::nullopt;
+    }
+    const auto numbers = parse_numbers<3>(text.substr(folder + 1));
+    if (!numbers || numbers->second < 2) {
+        return std::nullopt;
+    }
+    const auto [count, step, ticks] = numbers->first;
+    if (!(count >= 1.0 && count <= 1000.0) || !(step >= 0.0) || !(ticks >= 0.0 && ticks <= 1e6)) {
+        return std::nullopt;
+    }
+    return TourRecord{.folder = std::filesystem::path(text.substr(0, folder)),
+                      .count = static_cast<u64>(count),
+                      .step = step,
+                      .ticks = static_cast<u64>(ticks)};
+}
+
 Options parse_options(std::span<char*> args) {
     Options options;
     for (std::size_t i = 1; i < args.size(); ++i) {
@@ -352,6 +393,24 @@ Options parse_options(std::span<char*> args) {
                 options.date = astro::tdb_of(*date);
             } else {
                 PLATO_LOG_WARN("Ignoring --date: {}", date.error().message);
+            }
+        } else if (arg == "--tour") {
+            options.tour = has_value && !std::string_view(args[i + 1]).starts_with("--")
+                               ? std::string(args[++i])
+                               : std::string(default_tour);
+        } else if (arg == "--tour-from" && has_value) {
+            const auto seconds = parse_numbers<1>(args[++i]);
+            if (seconds && seconds->first[0] >= 0.0) {
+                options.tour_from = seconds->first[0];
+            } else {
+                PLATO_LOG_WARN("Ignoring invalid --tour-from value '{}' (seconds)", args[i]);
+            }
+        } else if (arg == "--tour-record" && has_value) {
+            const std::string_view text(args[++i]);
+            options.tour_record = parse_record(text);
+            if (!options.tour_record) {
+                PLATO_LOG_WARN("Ignoring invalid --tour-record value '{}' (DIR,COUNT,STEP[,TICKS])",
+                               text);
             }
         } else if (arg == "--eye" && has_value) {
             const std::string_view text(args[++i]);
@@ -443,6 +502,7 @@ constexpr ActionId screenshot_action = "ui.screenshot"_action;
 constexpr ActionId load_action = "world.load"_action;
 constexpr ActionId fly_action = "camera.fly"_action;
 constexpr ActionId follow_action = "camera.follow"_action;
+constexpr ActionId tour_action = "camera.tour"_action;
 constexpr ActionId pilot_action = "craft.pilot"_action;
 constexpr ActionId move_x_action = "camera.move_x"_action;
 constexpr ActionId move_y_action = "camera.move_y"_action;
@@ -499,6 +559,7 @@ ActionMap make_actions() {
     // Camera. WASD drive the ship unless the right mouse button is held.
     actions.bind("camera.fly", MouseButtonBinding{.button = MouseButton::Right});
     actions.bind("camera.follow", KeyBinding{.key = Key::F});
+    actions.bind("camera.tour", KeyBinding{.key = Key::J});
     actions.bind("camera.move_x", KeyAxisBinding{.negative = Key::A, .positive = Key::D});
     actions.bind("camera.move_y", KeyAxisBinding{.negative = Key::Q, .positive = Key::E});
     actions.bind("camera.move_z", KeyAxisBinding{.negative = Key::S, .positive = Key::W});
@@ -597,7 +658,7 @@ public:
         }
         if (scene_.version() != scene_version_) {
             scene_version_ = scene_.version();
-            replace_scene(*scene_, std::format("Scene {} reloaded", scene_.name()), frame);
+            replace_scene(*scene_, std::format("Scene {} reloaded", scene_.name()), frame.loop);
         }
         if (scripted_) {
             schedule_.run(ecs::Phase::Input, world_, context(frame));
@@ -681,6 +742,10 @@ public:
             toggle_pilot();
         }
         world_.resources().get<InputFocus>().camera_flying = update_camera(frame.real_dt);
+        if (actions().pressed(tour_action)) {
+            start_tour(tour_name_, 0.0, frame.loop);
+        }
+        update_tour(frame);
         place_viewpoint();
         update_voxel_cursor(input, ui_has_mouse, frame.index);
         schedule_.run(ecs::Phase::Input, world_, context(frame));
@@ -709,9 +774,15 @@ public:
             // are shown this frame, and the camera moved into whichever it has reached.
             RenderFrame& render_frame = world_.resources().get<RenderFrame>();
             render_frame.frames = sim::Frames::build(world_.registry(), frame.alpha);
-            update_camera_frame(render_frame.frames);
+            if (tour_) {
+                follow_tour(render_frame.frames);
+            } else {
+                update_camera_frame(render_frame.frames);
+            }
             render_frame.frame = camera_frame_;
-            meet_the_ground(frame.alpha);
+            if (!tour_) {
+                meet_the_ground(frame.alpha);
+            }
 
             render::Camera view_camera = camera_;
             if (follow_) {
@@ -720,6 +791,7 @@ public:
             DrawRequest& request = world_.resources().get<DrawRequest>();
             request.renderer = renderer_;
             request.camera = view_camera;
+            request.fade = tour_ ? tour_->fade() : 0.0F;
             if (window_ != nullptr) {
                 const ivec2 pixels = window_->size_in_pixels();
                 if (pixels.x > 0 && pixels.y > 0) {
@@ -735,6 +807,7 @@ public:
             if (ui_ != nullptr) {
                 ui_->begin_frame();
                 build_ui(frame, shown);
+                caption_ui(frame);
                 ui_->end_frame();
                 overlay = ui_->overlay();
             }
@@ -924,6 +997,30 @@ public:
         return false;
     }
 
+    /// Flies the camera along the sandbox.Tour named `name`, from `from` seconds into it: its
+    /// scenario replaces the scene. False, and nothing changed, if it cannot be loaded.
+    bool start_tour(const std::string& name, f64 from, MainLoop& loop) {
+        auto def = services().assets->load_now<TourDef>(name);
+        if (!def) {
+            PLATO_LOG_ERROR("No tour {}: {}", name, def.error());
+            return false;
+        }
+        Tour tour(std::move(*def));
+        // Into the stage it is in by then.
+        for (bool more = tour.advance(from); more;) {
+            more = tour.advance(0.0);
+        }
+        if (!load_tour_stage(tour, loop)) {
+            return false;
+        }
+        tour_name_ = name;
+        tour_ = std::move(tour);
+        show_stats_ = false; // F1 brings it back
+        PLATO_LOG_INFO("Tour {}: the right mouse button takes the camera over", name);
+        return true;
+    }
+    void record_tour(TourRecord record) { tour_record_ = std::move(record); }
+
     void open_inspector() {
         show_inspector_ = true;
         inspector_.select(ship_);
@@ -964,25 +1061,27 @@ private:
     }
 
     /// Swaps in a scene, and the time it is at; if it fails, the running one stays.
-    void replace_scene(const ecs::WorldDef& scene, const std::string& what, const Frame& frame) {
+    /// Returns whether it is in.
+    bool replace_scene(const ecs::WorldDef& scene, const std::string& what, MainLoop& loop) {
         auto ship = load_scene(world_, scene);
         if (!ship) {
             if (world_.alive(ship_)) {
                 PLATO_LOG_ERROR("{}, but not loaded: {}; the running scene stays", what,
                                 ship.error());
-                return;
+                return false;
             }
             // Failed after clearing the world (a prefab changed mid-load): nothing to run.
             PLATO_LOG_FATAL("{}, and the world lost: {}", what, ship.error());
-            frame.loop.request_quit();
-            return;
+            loop.request_quit();
+            return false;
         }
         set_follow(false); // what it followed may be gone, or its id reused
         world_.resources().get<InputFocus>().piloted = ecs::null_entity;
         ship_ = *ship;
-        frame.loop.clock().set_sim_time(scene.time);
+        loop.clock().set_sim_time(scene.time);
         inspector_.select(ecs::null_entity); // ids are reused: it would show another entity
         PLATO_LOG_INFO("{}: {} entities", what, world_.size());
+        return true;
     }
 
     /// Writes the world over the scene's own file (the asset sandbox.scene). With hot
@@ -1012,7 +1111,8 @@ private:
             PLATO_LOG_ERROR("Quick load failed: {}", scene.error());
             return;
         }
-        replace_scene(*scene, std::format("Loaded {}", save_path_.string()), frame);
+        tour_.reset();
+        replace_scene(*scene, std::format("Loaded {}", save_path_.string()), frame.loop);
     }
 
     /// Ask the renderer for this frame; save_capture() writes it once it is back.
@@ -1280,6 +1380,147 @@ private:
         }
         PLATO_LOG_INFO("Camera {} the {}", follow_ ? "follows" : "stops following",
                        followed() == ship_ ? "ship" : "craft");
+    }
+
+    /// Loads the scenario of the tour's stage as the scene.
+    bool load_tour_stage(const Tour& tour, MainLoop& loop) {
+        const std::string& name = tour.stage().scenario;
+        auto scenario = services().assets->load_now<sim::ScenarioDef>(name);
+        if (!scenario) {
+            PLATO_LOG_ERROR("The tour's scenario {}: {}", name, scenario.error());
+            return false;
+        }
+        std::optional<f64>& date = world_.resources().get<SceneServices>().date;
+        const std::optional<f64> given = date;
+        if (tour.stage().today && !date) {
+            date = astro::tdb_now();
+        }
+        const bool in = replace_scene((*scenario)->world, std::format("Scenario {}", name), loop);
+        date = given;
+        if (!in) {
+            return false;
+        }
+        scene_ = {}; // the asset the world was made from is not this one any more
+        scene_version_ = scene_.version();
+        return true;
+    }
+
+    void end_tour(FixedStepClock& clock) {
+        tour_.reset();
+        controller_.attach(camera_);
+        clock.set_time_scale(std::clamp(clock.time_scale(), slowest_scale, fastest_scale));
+    }
+
+    /// Goes on with the tour by this frame, into its next scenario if it is time for that.
+    void update_tour(const Frame& frame) {
+        if (!tour_) {
+            return;
+        }
+        FixedStepClock& clock = frame.loop.clock();
+        if (tour_record_) {
+            record_tour_step(frame);
+            return;
+        }
+        if (actions().down(fly_action)) {
+            PLATO_LOG_INFO("The camera is yours; J starts the tour again");
+            // At a speed that suits where it is.
+            controller_.speed = std::clamp(0.5 * tour_distance_, slowest_flight, fastest_flight);
+            end_tour(clock);
+            return;
+        }
+        // A frame that took long, such as one that loads a scenario, does not skip ahead.
+        const f64 dt = clock.paused() ? 0.0 : std::min(frame.real_dt, 0.05);
+        if (tour_->advance(dt) && !load_tour_stage(*tour_, frame.loop)) {
+            end_tour(clock);
+            return;
+        }
+        clock.set_time_scale(tour_->time_scale());
+    }
+
+    /// --tour-record: the world stands still; once the ground is all there, a picture, a step
+    /// on, a picture.
+    void record_tour_step(const Frame& frame) {
+        frame.loop.clock().set_paused(true);
+        if (!capture_path_.empty()) {
+            return; // still on its way
+        }
+        if (std::exchange(tour_moves_, false)) {
+            if (tour_->advance(tour_record_->step) && !load_tour_stage(*tour_, frame.loop)) {
+                frame.loop.request_quit();
+                return;
+            }
+            tour_ticks_ = tour_record_->ticks;
+        }
+        if (tour_ticks_ > 0) {
+            --tour_ticks_;
+            frame.loop.clock().step_once();
+            return;
+        }
+        if (tour_pictures_ == tour_record_->count) {
+            frame.loop.request_quit();
+            return;
+        }
+        u64 wanted = 0;
+        for (const auto& [entity, planet] : world_.resources().get<TerrainRendering>().planets) {
+            wanted += planet.wanted;
+        }
+        settled_frames_ = wanted == 0 ? settled_frames_ + 1 : 0;
+        if (settled_frames_ < (tour_pictures_ == 0 ? 30U : 4U)) {
+            return;
+        }
+        screenshot(tour_record_->folder / std::format("frame_{:03}.png", tour_pictures_++));
+        if (capture_path_.empty()) {
+            frame.loop.request_quit(); // it cannot take any
+        }
+        // On from here once it is taken: the camera moves in the next frame's update.
+        settled_frames_ = 0;
+        tour_moves_ = true;
+    }
+
+    /// Puts the camera where the tour has it, the frames being where they are shown.
+    void follow_tour(const sim::Frames& frames) {
+        const auto view = tour_->view(frames);
+        if (!view) {
+            PLATO_LOG_ERROR("The tour ends: {}", view.error());
+            tour_.reset();
+            controller_.attach(camera_);
+            update_camera_frame(frames);
+            return;
+        }
+        camera_frame_ = view->frame;
+        camera_.position = view->position;
+        camera_.orientation = view->orientation;
+        tour_distance_ = view->distance;
+        ground_.reset();
+    }
+
+    /// What the tour is showing, how far off, and the date there.
+    void caption_ui(const Frame& frame) {
+        if (!tour_ || tour_->caption().empty()) {
+            return;
+        }
+        std::string details;
+        if (tour_->stage().measured) {
+            details = length_text(tour_distance_) + " away";
+        }
+        if (const auto epoch = astro::epoch_of(world_); epoch && *epoch) {
+            details += (details.empty() ? "" : "   ") + time_text(frame.loop.clock().sim_time());
+        }
+        const ImGuiViewport* viewport = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5F,
+                                       viewport->WorkPos.y + viewport->WorkSize.y - 24.0F),
+                                ImGuiCond_Always, ImVec2(0.5F, 1.0F));
+        ImGui::SetNextWindowBgAlpha(0.45F);
+        if (ImGui::Begin("Tour", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
+            ImGui::TextUnformatted(tour_->caption().c_str());
+            if (!details.empty()) {
+                ImGui::TextDisabled("%s", details.c_str());
+            }
+        }
+        ImGui::End();
     }
 
     /// Tab: the keys fly the scene's craft (the first with plato.CraftControls), or the
@@ -1737,6 +1978,14 @@ private:
     ecs::Entity ground_frame_ = ecs::null_entity; ///< the camera's frame then
     f64 leaning_ = 0.0; ///< how far up is the ground's rather than the frame's (0-1)
     std::optional<OverGround> start_over_;
+    std::optional<Tour> tour_; ///< it has the camera
+    std::string tour_name_{default_tour};
+    f64 tour_distance_ = 0.0; ///< from what it looks at, m
+    std::optional<TourRecord> tour_record_;
+    u64 tour_pictures_ = 0;
+    u64 tour_ticks_ = 0;      ///< still to go before the next picture
+    bool tour_moves_ = false; ///< a picture was taken: on to where the next one is
+    u32 settled_frames_ = 0;
     f64 title_timer_ = 0.0;
 };
 
@@ -1875,6 +2124,7 @@ int main(int argc, char** argv) {
             "          . single step, [ ] time warp, \\ normal speed, V vsync, Esc quit;");
         PLATO_LOG_INFO("          hold right mouse to fly: mouse look, WASD/QE move, Shift fast,");
         PLATO_LOG_INFO("          wheel speed; right stick looks; F follows the ship;");
+        PLATO_LOG_INFO("          J: a tour from a cockpit to the galaxies;");
         PLATO_LOG_INFO("          F1 stats panel, F2 inspector, F3 debug drawing, F4 diagnostics;");
         PLATO_LOG_INFO("          F5 quick-save, F9 quick-load, F12 screenshot;");
         PLATO_LOG_INFO("          Tab flies the shuttle: WASD, Space/Ctrl, arrows, Q/E, T");
@@ -1914,7 +2164,7 @@ int main(int argc, char** argv) {
         PLATO_LOG_FATAL("Could not load the scene {}: {}", scene_name, ship.error());
         return EXIT_FAILURE;
     }
-    if (options.date && world.registry().view<astro::Epoch>().empty()) {
+    if (options.date && options.tour.empty() && world.registry().view<astro::Epoch>().empty()) {
         PLATO_LOG_WARN("Ignoring --date: the scene has no date (a plato.Epoch) to change");
     }
     // The ship's definition, kept for the headless check.
@@ -1965,6 +2215,18 @@ int main(int argc, char** argv) {
     }
     if (options.eye) {
         app.set_eye(*options.eye);
+    }
+    if (!options.tour.empty()) {
+        if (options.headless) {
+            PLATO_LOG_WARN("Ignoring --tour: there is no camera without a window");
+        } else if (!app.start_tour(options.tour, options.tour_from, loop)) {
+            return EXIT_FAILURE;
+        } else {
+            app.hide_debug_drawing();
+            if (options.tour_record) {
+                app.record_tour(*options.tour_record);
+            }
+        }
     }
     if (!options.debug_draw) {
         app.hide_debug_drawing();

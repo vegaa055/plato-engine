@@ -337,6 +337,10 @@ immediate mode. Systems add lines, arrows, spheres, grids and trails in world-sp
 doubles each frame; the renderer draws them camera-relative after the meshes and the
 list is cleared. Trails are the one thing kept, by whoever moves (`render::Trail`).
 
+A camera that crosses many scales follows `render/camera_path.hpp` (ADR 0038): the logarithm
+of its distance is smooth in time, and it is measured from whatever is nearer. The sandbox's
+tours (`sandbox.Tour`) are files that use it.
+
 ### 4.5 Core data structures
 
 | Structure | Used for | Phase |

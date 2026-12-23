@@ -124,6 +124,25 @@ presets) into `build/downloads`: the CSPICE library and the DE440 ephemeris, by 
 they come from the [HYG database](https://github.com/astronexus/HYG-Database) by David Nash and
 are licensed [CC BY-SA 4.0](assets/sky/LICENSE.md).
 
+### The tour: from a cockpit to the galaxies
+
+```powershell
+build\release\bin\sandbox.exe --tour
+```
+
+It starts in a cockpit 400 km over the Earth, today, and zooms out past the Moon's orbit to
+the whole solar system; then two galaxies collide (ADR 0038). It takes 100 seconds. `J` starts it
+from any scene, `P` pauses it, and the right mouse button takes the camera over. `--date` picks
+another day, and `--tour-from S` starts S seconds in. The Earth's place, size and turning are
+real; its continents are invented.
+
+A tour is a file, `assets/sandbox/tours/*.tour.json`: scenarios, and for each the camera's
+stops, with the frame to look at, the distance, the direction and the speed of time.
+`tools/scenes/make_cockpit_tour.py` makes this one, with its ship and its scenario.
+
+`python tools/scenes/check_tour_jitter.py` looks for jitter all along it, in pictures from the
+GPU (it needs Pillow, and takes about 25 seconds).
+
 ### Shader hot reload
 
 Shaders are written in [Slang](https://shader-slang.org) (`engine/render/shaders/`, shared
@@ -216,6 +235,7 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 | Space, R | Boost, reset the ship |
 | Tab | Fly the shuttle, then the tug, then the ship again: WASD forward, back and sideways, Space/Left Ctrl up/down, arrows pitch and yaw, Q/E roll, T holds its velocity, U undocks |
 | F | Camera follows the ship (or the shuttle, while flying it) |
+| J | Start the tour from a cockpit to the galaxies; the right mouse button ends it |
 | F1 | Show or hide the stats panel |
 | F2 | Show or hide the inspector: edit any entity's components or any loaded definition |
 | F3 | Debug drawing on or off (what it shows: the stats panel) |
@@ -306,6 +326,8 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--over LAT,LON,ALT[,HEADING[,PITCH]]` (start above a planet's ground),
                `--eye X,Y,Z,TOX,TOY,TOZ` (start at a place in the camera's frame),
                `--date UTC|now` (start a scenario of the real sky on this date),
+               `--tour [NAME]`, `--tour-from S` (fly the camera along a tour),
+               `--tour-record DIR,COUNT,STEP[,TICKS]` (save frames a step apart),
                `--near M` (nothing nearer is drawn), `--no-debug-draw`,
                `--show-levels` (tint each level of its detail),
                `--pilot NAME` (fly a craft, followed);
@@ -316,6 +338,7 @@ assets/        source assets, copied to <build>/bin/assets; with hot reload, app
                thrust and boost, sandbox/meshes/*.shape.json its meshes (asteroids and
                all), sandbox/materials/*.material.json their materials,
                sandbox/voxels/*.voxels.json the voxel asteroid,
+               sandbox/tours/*.tour.json the camera's tours,
                sandbox/models/ the station (station.glb, from tools/models/make_station.py,
                and its station.mesh.json); the scene's reference frames are the far moon,
                its turning surface with an outpost, a station a light-year out, and the

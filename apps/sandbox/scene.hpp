@@ -165,6 +165,14 @@ struct SunLight {
     bool enabled = true;
 };
 
+/// An orbit drawn as an ellipse: its plato.Orbit, or the one a body under gravity is on at
+/// this moment about its sibling `around`. It shows while the orbit's size suits the view: not from
+/// close to its middle, nor when it is a few pixels wide.
+struct OrbitLine {
+    std::string around;
+    vec3 color{0.45F, 0.6F, 0.85F};
+};
+
 /// A Traced entity's trail so far (added by "Record traces"; never saved). Cleared when
 /// the ship resets.
 struct TraceHistory {
@@ -330,6 +338,7 @@ struct DrawRequest {
     render::Lighting lighting;
     render::Sky sky;                           ///< from the Environment; the app may then tint it
     dquat sky_orientation{1.0, 0.0, 0.0, 0.0}; ///< the render frame's axes in the sky's
+    f32 fade = 0.0F;                           ///< to black, 0-1
     std::string environment_failed;            ///< the Environment last logged as failing
     std::optional<Error> error;                ///< Set by Draw if the renderer failed.
 };

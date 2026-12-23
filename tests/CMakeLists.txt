@@ -127,6 +127,7 @@ add_test(NAME plato_patch_tree_tests COMMAND plato_terrain_tests -sf=*test_patch
 add_executable(plato_render_tests
     main.cpp
     render/test_camera.cpp
+    render/test_camera_path.cpp
     render/test_debug_draw.cpp
     render/test_mesh.cpp
     render/test_particles.cpp
@@ -246,6 +247,9 @@ add_test(NAME plato_astro_tests COMMAND plato_astro_tests)
 add_test(NAME simrun_cluster_collision
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/cluster_collision.scenario.json
                  --duration 0.25 --quiet)
+add_test(NAME simrun_cockpit
+         COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/cockpit.scenario.json
+                 --duration 86400 --quiet --assets ${PROJECT_SOURCE_DIR}/assets)
 add_test(NAME simrun_depth_range
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/depth_range.scenario.json
                  --duration 0.25 --quiet)

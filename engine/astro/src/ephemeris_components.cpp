@@ -31,6 +31,7 @@ struct Placement {
     ecs::Entity entity = ecs::null_entity;
     sim::StateVector state;
     std::optional<Spin> spin;
+    std::optional<dquat> facing;
     std::optional<sim::OrbitalElements> elements; ///< if it has a plato.Orbit
 };
 
@@ -46,13 +47,28 @@ Result<Placement> placement_of(const ecs::Registry& registry, ecs::Entity entity
     if (!state) {
         return std::unexpected(state.error());
     }
-    Placement placement{.entity = entity, .state = *state, .spin = {}, .elements = {}};
+    Placement placement{
+        .entity = entity, .state = *state, .spin = {}, .facing = {}, .elements = {}};
     if (from.spin) {
         const auto spin = ephemeris.spin(from.body, tdb);
         if (!spin) {
             return std::unexpected(spin.error());
         }
         placement.spin = *spin;
+    }
+    if (!from.facing.empty()) {
+        const auto there = ephemeris.state(from.facing, from.body, tdb);
+        if (!there) {
+            return std::unexpected(there.error());
+        }
+        const dvec3 across = glm::cross(there->position, dvec3(0.0, 1.0, 0.0));
+        if (!(glm::length(across) > 0.0)) {
+            return fail(ErrorCode::InvalidData, "facing: '{}' is not beside '{}'", from.facing,
+                        from.body);
+        }
+        const dvec3 x = glm::normalize(there->position);
+        const dvec3 z = glm::normalize(across);
+        placement.facing = glm::normalize(glm::quat_cast(dmat3(x, glm::cross(z, x), z)));
     }
     if (registry.all_of<sim::Orbit>(entity) &&
         !registry.any_of<sim::GravityAffected, sim::Coast>(entity)) {
@@ -92,6 +108,9 @@ void place(ecs::World& world, const Placement& placement, f64 time) {
             frame->angular_velocity = placement.spin->angular_velocity;
         }
     }
+    if (placement.facing) {
+        local.rotation = *placement.facing;
+    }
     registry.remove<InitialEphemeris>(entity);
     ecs::teleport(world, entity, local); // no streak from where the file had it
 }
@@ -108,6 +127,9 @@ Result<> Epoch::validate() const {
 Result<> InitialEphemeris::validate() const {
     if (body.empty()) {
         return fail(ErrorCode::InvalidData, "body must name one of the ephemeris's");
+    }
+    if (spin && !facing.empty()) {
+        return fail(ErrorCode::InvalidData, "spin or facing, not both");
     }
     return {};
 }

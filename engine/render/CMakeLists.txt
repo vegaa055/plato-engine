@@ -5,6 +5,7 @@
 
 add_library(plato_render
     src/camera.cpp
+    src/camera_path.cpp
     src/debug_draw.cpp
     src/debug_pass.cpp
     src/environment.cpp
@@ -30,8 +31,8 @@ plato_set_compile_options(plato_render)
 # Engine shaders, compiled to <build>/bin/shaders/*.spv. Apps that render depend on
 # this target so the shaders are always up to date.
 plato_add_shaders(plato_render_shaders
-    SOURCES      shaders/background.slang shaders/debug.slang shaders/particles.slang
-                 shaders/sky_bake.slang shaders/stars.slang
+    SOURCES      shaders/background.slang shaders/debug.slang shaders/fade.slang
+                 shaders/particles.slang shaders/sky_bake.slang shaders/stars.slang
     INCLUDE_DIRS shaders/lib
 )
 # These add large numbers that cancel, in an order that matters: vertices would jitter, and

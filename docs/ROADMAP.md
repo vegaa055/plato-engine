@@ -148,8 +148,10 @@ flies from the station to the orbiting moonlet (ADR 0032).
 | 6.4 ✅ | Extreme depth range | Precision test scene (1 mm to 1 AU); it showed that reverse-Z needs neither logarithmic depth nor several frusta, only a nearer near plane (0.1 mm) and mesh vertices that do not jitter beside large meshes (ADR 0036) |
 | 6.5 ✅ | Real data | The Sun, Moon and planets on any date from 1849 to 2150, from JPL's DE440 through CSPICE; TDB/UTC time scales; the 8,920 naked-eye stars of the HYG catalogue; our own gravity stays within 100 km of JPL over a year (ADR 0037) |
 
-**Milestone 6:** start in a cockpit, zoom out to the real solar system on the correct date, then
-switch to a 100k-particle galaxy collision, with no visible jitter at any scale.
+**Milestone 6 ✅:** start in a cockpit, zoom out to the real solar system on the correct date, then
+switch to a 100k-particle galaxy collision, with no visible jitter at any scale. `sandbox --tour`
+flies it: from buttons a few millimetres wide to 4,000 AU, then 136,000 particles; the largest
+wobble measured in its pictures is a thousandth of a pixel (ADR 0038).
 
 ---
 

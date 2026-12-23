@@ -1,0 +1,408 @@
+{
+  "$type": "plato.Scenario@1",
+  "$id": "scenarios.cockpit",
+  "duration": 86400,
+  "tick": 60,
+  "record": {
+    "every": 3600,
+    "bodies": [
+      "Sun",
+      "Mercury",
+      "Venus",
+      "Earth",
+      "Moon",
+      "Mars",
+      "Jupiter",
+      "Saturn",
+      "Uranus",
+      "Neptune",
+      "Pluto",
+      "ship"
+    ],
+    "systems": ["solar system"]
+  },
+  "world": {
+    "entities": [
+      {
+        "name": "Environment",
+        "components": {"sandbox.Environment": {"def": "sandbox.cockpit_sky"}}
+      },
+      {
+        "name": "solar system",
+        "components": {
+          "plato.Transform": {},
+          "plato.ReferenceFrame": {"extent": 20000000000000.0},
+          "plato.Epoch": {"utc": "2026-12-22T18:00:00Z"},
+          "plato.GravitySystem": {
+            "integrator": {"method": "yoshida4", "max_step": 600},
+            "warp_integrator": {"method": "yoshida4", "max_step": 3600}
+          },
+          "plato.GravityProbe": {"every_s": 86400}
+        },
+        "children": [
+          {
+            "name": "Sun",
+            "components": {
+              "plato.Transform": {"scale": [1391400000.0, 1391400000.0, 1391400000.0]},
+              "plato.GravitySource": {"gm": 1.32712440041279e+20, "radius": 695700000.0},
+              "plato.GravityAffected": {},
+              "plato.InitialEphemeris": {"body": "Sun"},
+              "sandbox.SunLight": {},
+              "sandbox.Model": {
+                "mesh": "sandbox.meshes.planet",
+                "material": "sandbox.materials.signal",
+                "tint": [1, 0.95, 0.86]
+              }
+            }
+          },
+          {
+            "name": "Mercury",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {"extent": 150000000.0},
+              "plato.GravitySource": {"gm": 22031868551400.0, "radius": 2439700.0},
+              "plato.GravityAffected": {},
+              "plato.InitialEphemeris": {"body": "Mercury"},
+              "sandbox.OrbitLine": {"around": "Sun", "color": [0.62, 0.6, 0.57]}
+            },
+            "children": [
+              {
+                "name": "Mercury's ground",
+                "components": {
+                  "plato.Transform": {"scale": [4879400.0, 4879400.0, 4879400.0]},
+                  "plato.ReferenceFrame": {},
+                  "plato.InitialEphemeris": {
+                    "body": "Mercury",
+                    "relative_to": "Mercury",
+                    "spin": true
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.planet",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.62, 0.58, 0.54],
+                    "min_pixels": 2.5
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Venus",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {"extent": 360000000.0},
+              "plato.GravitySource": {"gm": 324858592000000.0, "radius": 6051800.0},
+              "plato.GravityAffected": {},
+              "plato.InitialEphemeris": {"body": "Venus"},
+              "sandbox.OrbitLine": {"around": "Sun", "color": [0.82, 0.76, 0.62]}
+            },
+            "children": [
+              {
+                "name": "Venus's ground",
+                "components": {
+                  "plato.Transform": {"scale": [12103600.0, 12103600.0, 12103600.0]},
+                  "plato.ReferenceFrame": {},
+                  "plato.InitialEphemeris": {
+                    "body": "Venus",
+                    "relative_to": "Venus",
+                    "spin": true
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.planet",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.95, 0.85, 0.62],
+                    "min_pixels": 2.5
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Earth",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {"extent": 380000000.0},
+              "plato.GravitySource": {"gm": 398600435507023.0, "radius": 6371000.0},
+              "plato.GravityAffected": {},
+              "plato.InitialEphemeris": {"body": "Earth"},
+              "sandbox.OrbitLine": {"around": "Sun", "color": [0.46, 0.58, 0.85]}
+            },
+            "children": [
+              {
+                "name": "Earth's ground",
+                "components": {
+                  "plato.Transform": {},
+                  "plato.ReferenceFrame": {},
+                  "plato.InitialEphemeris": {
+                    "body": "Earth",
+                    "relative_to": "Earth",
+                    "spin": true
+                  },
+                  "sandbox.Terrain": {"terrain": "terrain.terra"}
+                }
+              },
+              {
+                "name": "Earth from afar",
+                "components": {
+                  "plato.Transform": {"scale": [12600000.0, 12600000.0, 12600000.0]},
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.planet",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.35, 0.55, 1],
+                    "min_pixels": 2.5
+                  }
+                }
+              },
+              {
+                "name": "Earth, noon ahead",
+                "components": {
+                  "plato.Transform": {},
+                  "plato.ReferenceFrame": {},
+                  "plato.InitialEphemeris": {
+                    "body": "Earth",
+                    "relative_to": "Earth",
+                    "facing": "Sun"
+                  }
+                },
+                "children": [
+                  {
+                    "name": "ship",
+                    "prefab": "sandbox.prefabs.cockpit",
+                    "components": {
+                      "plato.Transform": {
+                        "rotation": [0.54167522, -0.454519478, 0.454519478, -0.54167522]
+                      },
+                      "plato.ReferenceFrame": {"extent": 1000},
+                      "sandbox.OrbitLine": {"color": [0.95, 0.75, 0.4]},
+                      "plato.Orbit": {
+                        "gm": 398600435507000.0,
+                        "elements": {"semi_major_axis": 6771000.0, "mean_anomaly": 0.872664626}
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "Moon",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {"extent": 26000000.0},
+              "plato.GravitySource": {"gm": 4902800118457.55, "radius": 1737400.0},
+              "plato.GravityAffected": {},
+              "plato.InitialEphemeris": {"body": "Moon"},
+              "sandbox.OrbitLine": {"around": "Earth", "color": [0.5, 0.5, 0.55]}
+            },
+            "children": [
+              {
+                "name": "Moon's ground",
+                "components": {
+                  "plato.Transform": {"scale": [3474800.0, 3474800.0, 3474800.0]},
+                  "plato.ReferenceFrame": {},
+                  "plato.InitialEphemeris": {"body": "Moon", "relative_to": "Moon", "spin": true},
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.planet",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.6, 0.6, 0.62],
+                    "min_pixels": 1.5
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Mars",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {"extent": 200000000.0},
+              "plato.GravitySource": {"gm": 42828375815756.1, "radius": 3389500.0},
+              "plato.GravityAffected": {},
+              "plato.InitialEphemeris": {"body": "Mars"},
+              "sandbox.OrbitLine": {"around": "Sun", "color": [0.79, 0.52, 0.4]}
+            },
+            "children": [
+              {
+                "name": "Mars's ground",
+                "components": {
+                  "plato.Transform": {"scale": [6779000.0, 6779000.0, 6779000.0]},
+                  "plato.ReferenceFrame": {},
+                  "plato.InitialEphemeris": {"body": "Mars", "relative_to": "Mars", "spin": true},
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.planet",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.9, 0.45, 0.25],
+                    "min_pixels": 2.5
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Jupiter",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {"extent": 4200000000.0},
+              "plato.GravitySource": {"gm": 1.267127641e+17, "radius": 69911000.0},
+              "plato.GravityAffected": {},
+              "plato.InitialEphemeris": {"body": "Jupiter"},
+              "sandbox.OrbitLine": {"around": "Sun", "color": [0.76, 0.68, 0.6]}
+            },
+            "children": [
+              {
+                "name": "Jupiter's ground",
+                "components": {
+                  "plato.Transform": {"scale": [139822000.0, 139822000.0, 139822000.0]},
+                  "plato.ReferenceFrame": {},
+                  "plato.InitialEphemeris": {
+                    "body": "Jupiter",
+                    "relative_to": "Jupiter",
+                    "spin": true
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.planet",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.85, 0.72, 0.58],
+                    "min_pixels": 2.5
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Saturn",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {"extent": 3500000000.0},
+              "plato.GravitySource": {"gm": 3.79405848418e+16, "radius": 58232000.0},
+              "plato.GravityAffected": {},
+              "plato.InitialEphemeris": {"body": "Saturn"},
+              "sandbox.OrbitLine": {"around": "Sun", "color": [0.79, 0.73, 0.61]}
+            },
+            "children": [
+              {
+                "name": "Saturn's ground",
+                "components": {
+                  "plato.Transform": {"scale": [116464000.0, 116464000.0, 116464000.0]},
+                  "plato.ReferenceFrame": {},
+                  "plato.InitialEphemeris": {
+                    "body": "Saturn",
+                    "relative_to": "Saturn",
+                    "spin": true
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.planet",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.9, 0.8, 0.6],
+                    "min_pixels": 2.5
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Uranus",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {"extent": 1500000000.0},
+              "plato.GravitySource": {"gm": 5794556400000000.0, "radius": 25362000.0},
+              "plato.GravityAffected": {},
+              "plato.InitialEphemeris": {"body": "Uranus"},
+              "sandbox.OrbitLine": {"around": "Sun", "color": [0.61, 0.76, 0.79]}
+            },
+            "children": [
+              {
+                "name": "Uranus's ground",
+                "components": {
+                  "plato.Transform": {"scale": [50724000.0, 50724000.0, 50724000.0]},
+                  "plato.ReferenceFrame": {},
+                  "plato.InitialEphemeris": {
+                    "body": "Uranus",
+                    "relative_to": "Uranus",
+                    "spin": true
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.planet",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.6, 0.85, 0.9],
+                    "min_pixels": 2.5
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Neptune",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {"extent": 1500000000.0},
+              "plato.GravitySource": {"gm": 6836527100580400.0, "radius": 24622000.0},
+              "plato.GravityAffected": {},
+              "plato.InitialEphemeris": {"body": "Neptune"},
+              "sandbox.OrbitLine": {"around": "Sun", "color": [0.46, 0.55, 0.82]}
+            },
+            "children": [
+              {
+                "name": "Neptune's ground",
+                "components": {
+                  "plato.Transform": {"scale": [49244000.0, 49244000.0, 49244000.0]},
+                  "plato.ReferenceFrame": {},
+                  "plato.InitialEphemeris": {
+                    "body": "Neptune",
+                    "relative_to": "Neptune",
+                    "spin": true
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.planet",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.35, 0.5, 0.95],
+                    "min_pixels": 2.5
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Pluto",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {"extent": 71000000.0},
+              "plato.GravitySource": {"gm": 975500000000.0, "radius": 1188300.0},
+              "plato.GravityAffected": {},
+              "plato.InitialEphemeris": {"body": "Pluto"},
+              "sandbox.OrbitLine": {"around": "Sun", "color": [0.73, 0.67, 0.61]}
+            },
+            "children": [
+              {
+                "name": "Pluto's ground",
+                "components": {
+                  "plato.Transform": {"scale": [2376600.0, 2376600.0, 2376600.0]},
+                  "plato.ReferenceFrame": {},
+                  "plato.InitialEphemeris": {
+                    "body": "Pluto",
+                    "relative_to": "Pluto",
+                    "spin": true
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.planet",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.8, 0.7, 0.6],
+                    "min_pixels": 2.5
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Sun, Earth ahead",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {},
+              "plato.InitialEphemeris": {"body": "Sun", "facing": "Earth"}
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

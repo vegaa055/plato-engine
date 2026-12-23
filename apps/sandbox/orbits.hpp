@@ -15,7 +15,8 @@ namespace sandbox {
 
 using namespace plato;
 
-/// "Orbit drawing". After "Debug shapes", into the same DebugDraw.
+/// "Orbit drawing", and "Orbit lines" (sandbox.OrbitLine), which debug drawing does not
+/// switch. After "Debug shapes", into the same DebugDraw.
 void add_orbit_drawing(ecs::Schedule& schedule);
 /// The stats panel's "Orbits" section, at simulated time `time`: each craft's orbit, what
 /// its path meets next and buttons to burn; each body's orbit. Nothing without either.

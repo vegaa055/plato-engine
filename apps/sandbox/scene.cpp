@@ -20,6 +20,7 @@
 #include "orbits.hpp"
 #include "particles.hpp"
 #include "terrain.hpp"
+#include "tour.hpp"
 #include "voxels.hpp"
 
 namespace sandbox {
@@ -489,6 +490,7 @@ void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
          .terrain = world.resources().get<TerrainRendering>().views,
          .particles = world.resources().get<ParticleClouds>().views,
          .debug = &world.resources().get<render::DebugDraw>(),
+         .fade = request.fade,
          .overlay = request.overlay});
     // Immediate mode: what was drawn this frame is forgotten.
     world.resources().get<render::DebugDraw>().clear();
@@ -751,7 +753,7 @@ Result<> register_types(reflect::TypeRegistry& types) {
           types.add<Spin>("sandbox.Spin"), types.add<Model>("sandbox.Model", 2),
           types.add<ShipTuning>("sandbox.ShipTuning"), types.add<Lifetime>("sandbox.Lifetime"),
           types.add<Traced>("sandbox.Traced"), types.add<Environment>("sandbox.Environment"),
-          types.add<SunLight>("sandbox.SunLight")}) {
+          types.add<SunLight>("sandbox.SunLight"), types.add<OrbitLine>("sandbox.OrbitLine")}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }
@@ -780,6 +782,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto registered = register_damage_types(types); !registered) {
         return registered;
     }
+    if (auto registered = register_tour_types(types); !registered) {
+        return registered;
+    }
     if (auto registered = register_terrain_types(types); !registered) {
         return registered;
     }
@@ -791,10 +796,11 @@ Result<> add_components(ecs::ComponentTypes& components) {
          {components.add<ecs::Transform>(), components.add<Velocity>(), components.add<Spin>(),
           components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
           components.add<Traced>(), components.add<Environment>(), components.add<SunLight>(),
-          add_voxel_components(components), add_terrain_components(components),
-          sim::add_components(components), sim::add_scenario_components(components),
-          astro::add_components(components), physics::add_components(components),
-          add_orbit_lab_components(components), add_damage_components(components)}) {
+          components.add<OrbitLine>(), add_voxel_components(components),
+          add_terrain_components(components), sim::add_components(components),
+          sim::add_scenario_components(components), astro::add_components(components),
+          physics::add_components(components), add_orbit_lab_components(components),
+          add_damage_components(components)}) {
         if (!added) {
             return added;
         }

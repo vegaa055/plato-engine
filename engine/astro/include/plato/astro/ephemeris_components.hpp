@@ -54,6 +54,10 @@ struct InitialEphemeris {
     /// Turn the entity as the body is turned at that moment, and its plato.ReferenceFrame at
     /// the rate it turns. For the ground: a child of the body, relative to that same body.
     bool spin = false;
+    /// Or turn it so that its +x points from `body` at this one at that moment, its +y as near
+    /// the ecliptic's north as that allows. "Sun": a child of a planet that starts with +x over
+    /// the middle of the planet's day. It does not go on turning.
+    std::string facing;
 
     [[nodiscard]] Result<> validate() const;
     bool operator==(const InitialEphemeris&) const = default;

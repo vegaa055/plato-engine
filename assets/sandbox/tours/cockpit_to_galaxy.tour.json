@@ -1,0 +1,153 @@
+{
+  "$type": "sandbox.Tour@1",
+  "$id": "sandbox.tours.cockpit_to_galaxy",
+  "stages": [
+    {
+      "scenario": "scenarios.cockpit",
+      "today": true,
+      "fade_in": 1,
+      "fade_out": 2,
+      "stops": [
+        {
+          "at": 0,
+          "frame": "ship",
+          "distance": 0.9,
+          "heading": 0,
+          "pitch": -12,
+          "time_scale": 1,
+          "caption": "A cockpit, 400 km over the Earth",
+          "look_at": [0, 0.9629, -0.5803]
+        },
+        {
+          "at": 4,
+          "frame": "ship",
+          "distance": 0.9,
+          "heading": 0,
+          "pitch": -12,
+          "time_scale": 1,
+          "caption": "A cockpit, 400 km over the Earth",
+          "look_at": [0, 0.9629, -0.5803]
+        },
+        {
+          "at": 11,
+          "frame": "ship",
+          "distance": 28,
+          "heading": -28,
+          "pitch": -14,
+          "time_scale": 1,
+          "caption": "The ship",
+          "look_at": [0, 0.4, 3]
+        },
+        {
+          "at": 18,
+          "frame": "ship",
+          "distance": 6000,
+          "heading": -28,
+          "pitch": -16,
+          "time_scale": 1,
+          "caption": "Its orbit",
+          "look_at": [0, 0.4, 3]
+        },
+        {
+          "at": 27,
+          "frame": "Earth, noon ahead",
+          "distance": 50000000.0,
+          "heading": 215,
+          "pitch": -24,
+          "time_scale": 60,
+          "caption": "The Earth"
+        },
+        {
+          "at": 34,
+          "frame": "Earth, noon ahead",
+          "distance": 1600000000.0,
+          "heading": 220,
+          "pitch": -35,
+          "time_scale": 40000,
+          "caption": "The Moon's orbit"
+        },
+        {
+          "at": 36,
+          "frame": "Earth, noon ahead",
+          "distance": 8000000000.0,
+          "heading": 222,
+          "pitch": -36,
+          "time_scale": 100000,
+          "caption": "On to the Sun"
+        },
+        {
+          "at": 41,
+          "frame": "Sun, Earth ahead",
+          "distance": 900000000000.0,
+          "heading": 50,
+          "pitch": -48,
+          "time_scale": 250000,
+          "caption": "The Sun and the planets"
+        },
+        {
+          "at": 48,
+          "frame": "Sun, Earth ahead",
+          "distance": 15000000000000.0,
+          "heading": 60,
+          "pitch": -52,
+          "time_scale": 1000000,
+          "caption": "The solar system"
+        },
+        {
+          "at": 55,
+          "frame": "Sun, Earth ahead",
+          "distance": 600000000000000.0,
+          "heading": 65,
+          "pitch": -50,
+          "time_scale": 1000000,
+          "caption": "The Sun, a star among others"
+        }
+      ]
+    },
+    {
+      "scenario": "scenarios.galaxy_collision",
+      "fade_in": 2.5,
+      "measured": false,
+      "stops": [
+        {
+          "at": 0,
+          "frame": "galaxies",
+          "distance": 5,
+          "heading": 30,
+          "pitch": -14,
+          "time_scale": 1,
+          "caption": "Two galaxies, 136,000 particles",
+          "look_at": [-65, 0, 18]
+        },
+        {
+          "at": 5,
+          "frame": "galaxies",
+          "distance": 30,
+          "heading": 20,
+          "pitch": -20,
+          "time_scale": 1,
+          "caption": "Two galaxies, 136,000 particles",
+          "look_at": [-55, 0, 15]
+        },
+        {
+          "at": 16,
+          "frame": "galaxies",
+          "distance": 230,
+          "heading": 0,
+          "pitch": -32,
+          "time_scale": 3,
+          "caption": "Colliding"
+        },
+        {
+          "at": 45,
+          "frame": "galaxies",
+          "distance": 330,
+          "heading": -50,
+          "pitch": -28,
+          "time_scale": 4,
+          "caption": "One galaxy"
+        }
+      ]
+    }
+  ]
+}

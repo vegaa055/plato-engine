@@ -116,6 +116,24 @@ TEST_CASE("entities start where the ephemeris has them, moving as it says") {
     CHECK(*epoch_of(world) == at);
 }
 
+TEST_CASE("facing turns an entity's +x towards a body, its +y to the north") {
+    const Types t;
+    ecs::World world = t.world(std::string(dated) + R"(
+        {"name": "noon ahead", "components": {"plato.Transform": {}, "plato.ReferenceFrame": {},
+            "plato.InitialEphemeris": {"body": "Earth", "relative_to": "Earth",
+                                       "facing": "Sun"}}})");
+    REQUIRE(apply_initial_ephemerides(world, 0.0, PLATO_KERNELS));
+    const ecs::Entity entity = *sim::find_named(world, "noon ahead");
+    const dquat turn = world.registry().get<ecs::Transform>(entity).rotation;
+    const dvec3 sun = glm::normalize(known("Sun", "Earth", tdb("2026-12-22T18:00:00Z")).position);
+    CHECK(glm::length(turn * dvec3(1.0, 0.0, 0.0) - sun) < 1e-12);
+    CHECK((turn * dvec3(0.0, 1.0, 0.0)).y > 0.999); // the Sun is near the ecliptic
+    CHECK(glm::length(world.registry().get<sim::ReferenceFrame>(entity).angular_velocity) == 0.0);
+
+    CHECK(!InitialEphemeris{.body = "Earth", .relative_to = {}, .spin = true, .facing = "Sun"}
+               .validate());
+}
+
 TEST_CASE("a world starts on another date when asked to") {
     const Types t;
     const std::string entities = std::string(dated) + R"(
@@ -154,6 +172,10 @@ TEST_CASE("what cannot be placed is an error that names it") {
     fails(std::string(dated) + R"({"name": "lost", "components": {"plato.Transform": {},
         "plato.GravityAffected": {}, "plato.InitialEphemeris": {"body": "Vulcan"}}})",
           "lost");
+    fails(std::string(dated) + R"({"name": "dizzy", "components": {"plato.Transform": {},
+        "plato.InitialEphemeris": {"body": "Earth", "relative_to": "Earth",
+                                   "facing": "Earth"}}})",
+          "dizzy");
     CHECK(!Epoch{.utc = "soon"}.validate());
     CHECK(!InitialEphemeris{}.validate());
 }

@@ -31,6 +31,11 @@
 namespace plato::render {
 namespace {
 
+/// The push constants of shaders/fade.slang.
+struct FadeConstants {
+    f32 amount = 0.0F;
+};
+
 constexpr u32 max_frames_in_flight = 4;
 
 /// 32-bit float depth: every desktop GPU renders to it, and reverse-Z needs the float.
@@ -97,6 +102,7 @@ struct Renderer::Impl {
     std::optional<TerrainPass> terrain_pass; ///< needs the shadow pass too
     std::optional<ParticlePass> particle_pass;
     std::optional<DebugPass> debug_pass;
+    std::optional<ShaderPipeline> fade; ///< FrameView::fade
     MeshStore meshes;
     TerrainStore terrain;
     MaterialStore materials;
@@ -147,6 +153,7 @@ struct Renderer::Impl {
         depth.reset();
         profiler = {};
         debug_pass.reset();
+        fade.reset();
         particle_pass.reset();
         terrain_pass.reset();
         mesh_pass.reset();
@@ -325,6 +332,9 @@ void Renderer::Impl::reload_shaders() {
         pipelines.push_back(&debug_pass->tested());
         pipelines.push_back(&debug_pass->overlay());
     }
+    if (fade) {
+        pipelines.push_back(&*fade);
+    }
     for (ShaderPipeline* pipeline : pipelines) {
         const bool shader_changed = std::ranges::contains(changed, pipeline->shader_name());
         const bool format_changed = pipeline->color_format() != swapchain->format();
@@ -497,6 +507,13 @@ void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const F
         } else {
             PLATO_LOG_ERROR("Debug lines not drawn: {}", lines.error());
         }
+    }
+    if (const FadeConstants constants{.amount = std::clamp(view.fade, 0.0F, 1.0F)};
+        fade && constants.amount > 0.0F) {
+        const rhi::GraphicsPipeline& pipeline = fade->pipeline();
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
+        pipeline.push(cmd, &constants, sizeof(constants));
+        vkCmdDraw(cmd, 3, 1, 0, 0);
     }
     vkCmdEndRendering(cmd);
 
@@ -749,6 +766,21 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
         impl->debug_pass.emplace(std::move(*debug_pass));
     } else {
         PLATO_LOG_WARN("No debug line pipeline ({}); debug drawing is off", debug_pass.error());
+    }
+    if (auto fade = ShaderPipeline::create(impl->device, *impl->shaders,
+                                           {.shader = "fade",
+                                            .name = "Fade to black",
+                                            .push_constant_size = sizeof(FadeConstants),
+                                            .vertex_stride = 0,
+                                            .vertex_attributes = {},
+                                            .depth_test = false,
+                                            .depth_write = false,
+                                            .cull_mode = VK_CULL_MODE_NONE,
+                                            .blend = rhi::BlendMode::Alpha},
+                                           color_format, depth_format)) {
+        impl->fade.emplace(std::move(*fade));
+    } else {
+        PLATO_LOG_WARN("No fade pipeline ({}); the picture will not fade", fade.error());
     }
     // The default material: white lambert, the look of meshes before materials.
     auto fallback = make_material({.shading = "lambert"}, "Default");

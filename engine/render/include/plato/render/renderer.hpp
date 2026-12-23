@@ -130,6 +130,8 @@ struct FrameView {
     std::span<const ParticleView> particles{};
     /// Lines, arrows and trails to draw over the scene. Null: none.
     const DebugDraw* debug = nullptr;
+    /// The scene faded to black: 0 not at all, 1 all the way. The overlay is not.
+    f32 fade = 0.0F;
     /// Drawn over the scene, last. Null: none.
     Overlay* overlay = nullptr;
 };

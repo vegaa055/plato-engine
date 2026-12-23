@@ -1,0 +1,9 @@
+{
+  "$type": "plato.Shape@1",
+  "$id": "sandbox.meshes.icosphere",
+  "kind": "icosphere",
+  "size": [1, 1, 1],
+  "detail": 3,
+  "flat": false,
+  "color": [1, 1, 1]
+}
