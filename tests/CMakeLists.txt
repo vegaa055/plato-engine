@@ -130,8 +130,10 @@ add_executable(plato_render_tests
     render/test_camera.cpp
     render/test_camera_path.cpp
     render/test_debug_draw.cpp
+    render/test_graph_plan.cpp
     render/test_mesh.cpp
     render/test_particles.cpp
+    render/test_render_graph.cpp
     render/test_shader_library.cpp
     render/test_space_look.cpp
     render/test_terrain.cpp

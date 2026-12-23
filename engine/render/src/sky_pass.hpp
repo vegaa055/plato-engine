@@ -1,7 +1,7 @@
 // SkyPass: everything at infinity. Internal to plato::render.
 //
-//   - Bake (sky_bake.slang): the nebula and the milky way into a cube map, outside
-//     rendering, whenever the bake settings or the bake shader change.
+//   - Bake (sky_bake.slang): the nebula and the milky way into a cube map, in a pass of
+//     its own, whenever the bake settings or the bake shader change.
 //   - Background (background.slang): one fullscreen triangle sampling the cube map, plus
 //     the deep-space colour and the sun's disc. Drawn first, without depth.
 //   - Stars (stars.slang): the starfield as point sprites, additive, at the far plane.
@@ -20,6 +20,7 @@
 
 #include <optional>
 
+#include "render_graph.hpp"
 #include "shader_pipeline.hpp"
 
 namespace plato::rhi {
@@ -89,8 +90,10 @@ public:
     /// they are generated from, changed (the old buffer is retired after `in_use_until`).
     [[nodiscard]] Result<> update_stars(const FrameView& view, rhi::StagingUploader& uploader,
                                         rhi::DeletionQueue& deletions, u64 in_use_until);
-    /// Outside rendering: bake the cube map if the sky or the bake shader changed.
-    void bake(VkCommandBuffer cmd, const Sky& sky);
+    /// The cube map, for the pass that draws the background to use (FragmentSampled); with a
+    /// pass that bakes it first, if the sky or the bake shader changed. `sky` must last until
+    /// the graph has executed, which it must be.
+    [[nodiscard]] GraphImage add_to(RenderGraph& graph, const Sky& sky);
     /// Inside rendering to an `extent`-sized target.
     void record_background(VkCommandBuffer cmd, VkExtent2D extent, const FrameView& view) const;
     void record_stars(VkCommandBuffer cmd, VkExtent2D extent, const FrameView& view) const;
@@ -112,6 +115,7 @@ private:
     ShaderPipeline stars_;
     ShaderPipeline bake_;
     rhi::Image cube_;
+    AccessState cube_state_;
     rhi::Sampler sampler_;
     rhi::DescriptorSetLayout set_layout_;
     rhi::DescriptorPool pool_;

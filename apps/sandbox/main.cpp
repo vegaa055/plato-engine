@@ -2290,6 +2290,10 @@ int main(int argc, char** argv) {
         PLATO_LOG_INFO("Shadows: {} cascades, {} caster draws in the last frame; {} stars, "
                        "sky baked {} times",
                        stats.shadow_cascades, stats.shadow_draws, stats.stars, stats.sky_bakes);
+        PLATO_LOG_INFO("Render graph: {} passes ({} dropped) and {} barriers in the last frame; "
+                       "{} images of its own in {} bytes",
+                       stats.passes, stats.dropped_passes, stats.barriers, stats.transient_images,
+                       stats.transient_bytes);
         app.report_particles();
         app.report_terrain();
         const VoxelRendering& voxels = app.voxels();

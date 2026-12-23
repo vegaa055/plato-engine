@@ -2,6 +2,7 @@
 #include <plato/rhi/device.hpp>
 
 #include <format>
+#include <string>
 #include <utility>
 
 #include "vma.hpp"
@@ -97,7 +98,9 @@ void Buffer::destroy() noexcept {
     }
 }
 
-Result<Image> Image::create(const Device& device, const ImageDesc& desc) {
+namespace {
+
+Result<VkImageCreateInfo> image_info(const ImageDesc& desc) {
     if (desc.extent.width == 0 || desc.extent.height == 0) {
         return fail(ErrorCode::InvalidArgument, "image '{}' has zero size", desc.name);
     }
@@ -121,7 +124,85 @@ Result<Image> Image::create(const Device& device, const ImageDesc& desc) {
     info.usage = desc.usage;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    return info;
+}
 
+} // namespace
+
+Result<ImageMemory> ImageMemory::create(const Device& device, std::string_view name,
+                                        const VkMemoryRequirements& needs) {
+    VmaAllocationCreateInfo alloc{};
+    alloc.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT | VMA_ALLOCATION_CREATE_CAN_ALIAS_BIT;
+    alloc.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    ImageMemory memory;
+    memory.allocator_ = device.allocator();
+    if (const VkResult r =
+            vmaAllocateMemory(memory.allocator_, &needs, &alloc, &memory.allocation_, nullptr);
+        r != VK_SUCCESS) {
+        return vk_fail("vmaAllocateMemory", r);
+    }
+    vmaSetAllocationName(memory.allocator_, memory.allocation_, std::string(name).c_str());
+    return memory;
+}
+
+ImageMemory::~ImageMemory() {
+    destroy();
+}
+
+ImageMemory::ImageMemory(ImageMemory&& other) noexcept
+    : allocator_(std::exchange(other.allocator_, nullptr))
+    , allocation_(std::exchange(other.allocation_, nullptr)) {}
+
+ImageMemory& ImageMemory::operator=(ImageMemory&& other) noexcept {
+    if (this != &other) {
+        destroy();
+        allocator_ = std::exchange(other.allocator_, nullptr);
+        allocation_ = std::exchange(other.allocation_, nullptr);
+    }
+    return *this;
+}
+
+void ImageMemory::destroy() noexcept {
+    if (allocation_ != nullptr) {
+        vmaFreeMemory(allocator_, allocation_);
+        allocation_ = nullptr;
+    }
+}
+
+Result<VkMemoryRequirements> Image::memory_needs(const Device& device, const ImageDesc& desc) {
+    const auto info = image_info(desc);
+    if (!info) {
+        return std::unexpected(info.error());
+    }
+    VkImage image = VK_NULL_HANDLE;
+    if (const VkResult r = vkCreateImage(device.device(), &*info, nullptr, &image);
+        r != VK_SUCCESS) {
+        return vk_fail("vkCreateImage", r);
+    }
+    VkMemoryRequirements needs{};
+    vkGetImageMemoryRequirements(device.device(), image, &needs);
+    vkDestroyImage(device.device(), image, nullptr);
+    return needs;
+}
+
+Result<Image> Image::create(const Device& device, const ImageDesc& desc) {
+    return make(device, desc, nullptr);
+}
+
+Result<Image> Image::create_in(const Device& device, const ImageDesc& desc,
+                               const ImageMemory& memory) {
+    if (!memory) {
+        return fail(ErrorCode::InvalidArgument, "image '{}' was given no memory", desc.name);
+    }
+    return make(device, desc, &memory);
+}
+
+Result<Image> Image::make(const Device& device, const ImageDesc& desc, const ImageMemory* memory) {
+    const auto info = image_info(desc);
+    if (!info) {
+        return std::unexpected(info.error());
+    }
+    const u32 layers = info->arrayLayers;
     VmaAllocationCreateInfo alloc{};
     alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     // Render targets are recreated on every resize; give them their own memory block.
@@ -133,9 +214,15 @@ Result<Image> Image::create(const Device& device, const ImageDesc& desc) {
     Image image;
     image.device_ = device.device();
     image.allocator_ = device.allocator();
-    if (const VkResult r = vmaCreateImage(image.allocator_, &info, &alloc, &image.image_,
-                                          &image.allocation_, nullptr);
-        r != VK_SUCCESS) {
+    if (memory != nullptr) {
+        if (const VkResult r =
+                vmaCreateAliasingImage(image.allocator_, memory->handle(), &*info, &image.image_);
+            r != VK_SUCCESS) {
+            return vk_fail("vmaCreateAliasingImage", r);
+        }
+    } else if (const VkResult r = vmaCreateImage(image.allocator_, &*info, &alloc, &image.image_,
+                                                 &image.allocation_, nullptr);
+               r != VK_SUCCESS) {
         return vk_fail("vmaCreateImage", r);
     }
     image.format_ = desc.format;

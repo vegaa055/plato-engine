@@ -67,7 +67,7 @@ plato-engine/
 │  ├─ terrain/    planets' ground: heights from definitions, patches of a cube-sphere
 │  │              made on worker threads, choosing which to draw (ADR 0035)
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
-│  ├─ render/     render graph, passes, materials, camera, debug draw
+│  ├─ render/     render graph (ADR 0040), passes, materials, camera, debug draw
 │  │  └─ shaders/ Slang sources (lib/ for shared modules), compiled at build time
 │  ├─ particles/  particle clouds moved by Vulkan compute (ADR 0034)
 │  └─ ui/         Dear ImGui integration, inspectors
@@ -159,6 +159,11 @@ Systems talk through components, resources and **events**: `Events<T>` queues in
 every reader sees every event once. Frame queues turn over at the start of each frame,
 tick queues at the end of each tick, so the simulation never misses input sent in a
 frame that ran no tick (ADR 0011).
+
+On the GPU the same idea holds: a frame is a **render graph** (ADR 0040), a list of passes
+that say what they do with each image and buffer. The barriers between them, which of them
+run, and the images made only for them follow from that. A pass records no barriers for what
+it declared.
 
 The loop itself runs on the main thread: an accumulator loop ("Fix Your Timestep"), with
 systems spreading onto the job system's workers within a phase. Because the boundary is

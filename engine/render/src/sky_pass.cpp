@@ -10,7 +10,7 @@
 #include <cstring>
 #include <span>
 
-#include "barriers.hpp"
+#include "rendering.hpp"
 
 namespace plato::render {
 namespace {
@@ -222,39 +222,33 @@ Result<> SkyPass::update_stars(const FrameView& view, rhi::StagingUploader& uplo
     return {};
 }
 
-void SkyPass::bake(VkCommandBuffer cmd, const Sky& sky) {
+GraphImage SkyPass::add_to(RenderGraph& graph, const Sky& sky) {
+    const GraphImage cube = graph.import_image("Sky", cube_, cube_state_);
     const u32 size = cube_.extent().width;
     const SkyBakeConstants wanted = make_bake_constants(sky, 0, size);
     const VkPipeline pipeline = bake_.pipeline().handle();
     if (baked_ && same_bake(*baked_, wanted) && baked_with_ == pipeline) {
-        return;
+        return cube;
     }
-    PLATO_PROFILE_ZONE("SkyPass::bake");
-    // Earlier frames may still be sampling the cube map: wait for their reads, then
-    // discard it.
-    transition_image(cmd, cube_.handle(), VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE,
-                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    const rhi::GraphicsPipeline& bake = bake_.pipeline();
-    for (u32 face = 0; face < 6; ++face) {
-        begin_rendering(cmd, cube_.extent(), cube_.layer_view(face), VK_NULL_HANDLE,
-                        VK_ATTACHMENT_LOAD_OP_DONT_CARE);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bake.handle());
-        const SkyBakeConstants constants = make_bake_constants(sky, face, size);
-        bake.push(cmd, &constants, sizeof(constants));
-        vkCmdDraw(cmd, 3, 1, 0, 0);
-        vkCmdEndRendering(cmd);
-    }
-    transition_image(
-        cmd, cube_.handle(), VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    graph.add_pass("Sky bake")
+        .uses(cube, Use::ColorAttachment, Before::Discard)
+        .record([this, &sky, size](const PassContext& pass) {
+            PLATO_PROFILE_ZONE("SkyPass bake");
+            const rhi::GraphicsPipeline& bake = bake_.pipeline();
+            for (u32 face = 0; face < 6; ++face) {
+                begin_rendering(pass.cmd, cube_.extent(), cube_.layer_view(face), VK_NULL_HANDLE,
+                                VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+                vkCmdBindPipeline(pass.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, bake.handle());
+                const SkyBakeConstants constants = make_bake_constants(sky, face, size);
+                bake.push(pass.cmd, &constants, sizeof(constants));
+                vkCmdDraw(pass.cmd, 3, 1, 0, 0);
+                vkCmdEndRendering(pass.cmd);
+            }
+        });
     baked_ = wanted;
     baked_with_ = pipeline;
     ++bakes_;
+    return cube;
 }
 
 void SkyPass::record_background(VkCommandBuffer cmd, VkExtent2D extent,

@@ -3,8 +3,8 @@
 // One depth image with a layer per cascade (shadow_cascades.hpp fits them), drawn each
 // frame before the scene from the mesh pass's prepared shadow casters, then read by the
 // mesh shaders through a comparison sampler (descriptor set 0; ShadowPass owns the set).
-// With shadows off it only readies the map for reading, so the mesh shaders' binding is
-// always valid.
+// With shadows off its pass draws nothing, and the map is still ready for reading, so the
+// mesh shaders' binding is always valid.
 #pragma once
 
 #include <plato/core/result.hpp>
@@ -12,6 +12,7 @@
 #include <plato/rhi/descriptors.hpp>
 
 #include "mesh_pass.hpp"
+#include "render_graph.hpp"
 #include "shader_pipeline.hpp"
 #include "shadow_cascades.hpp"
 
@@ -25,10 +26,11 @@ public:
     [[nodiscard]] static Result<ShadowPass> create(const rhi::Device& device,
                                                    ShaderLibrary& shaders, u32 map_size);
 
-    /// Outside rendering, after MeshPass::prepare: draw `cascades` and leave the map
-    /// ready for the mesh shaders. Returns the draws made.
-    u32 record(VkCommandBuffer cmd, const CascadeSet& cascades, const MeshPass& meshes,
-               const MeshStore& store) const;
+    /// The pass that draws `cascades`, after MeshPass::prepare. Passes that draw meshes are
+    /// to use the map it returns (FragmentSampled). `drawn` is set to the draws made. What it
+    /// is given must last until the graph has executed.
+    [[nodiscard]] GraphImage add_to(RenderGraph& graph, const CascadeSet& cascades,
+                                    const MeshPass& meshes, const MeshStore& store, u32& drawn);
 
     /// Set 0 of the mesh pipelines: the map and its comparison sampler.
     [[nodiscard]] VkDescriptorSet set() const noexcept { return set_; }
@@ -42,6 +44,7 @@ private:
 
     ShaderPipeline pipeline_;
     rhi::Image map_;
+    AccessState map_state_;
     rhi::Sampler sampler_;
     rhi::DescriptorSetLayout set_layout_;
     rhi::DescriptorPool pool_;

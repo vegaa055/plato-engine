@@ -79,11 +79,43 @@ struct ImageDesc {
     bool cube = false;
 };
 
+/// Device memory that images take turns in (Image::create_in): an image in it holds what was
+/// drawn into it only until another one in the same memory is written. It must outlive them.
+/// Move-only.
+class ImageMemory {
+public:
+    /// `needs`: as Image::memory_needs gives them, or the most of several images'.
+    [[nodiscard]] static Result<ImageMemory> create(const Device& device, std::string_view name,
+                                                    const VkMemoryRequirements& needs);
+
+    ImageMemory() = default;
+    ~ImageMemory();
+    ImageMemory(const ImageMemory&) = delete;
+    ImageMemory& operator=(const ImageMemory&) = delete;
+    ImageMemory(ImageMemory&& other) noexcept;
+    ImageMemory& operator=(ImageMemory&& other) noexcept;
+
+    [[nodiscard]] VmaAllocation_T* handle() const noexcept { return allocation_; }
+    [[nodiscard]] explicit operator bool() const noexcept { return allocation_ != nullptr; }
+
+private:
+    void destroy() noexcept;
+
+    VmaAllocator_T* allocator_ = nullptr;
+    VmaAllocation_T* allocation_ = nullptr;
+};
+
 /// A 2D device-local image (one mip; one layer, an array of them, or a cube) and views
 /// of it. Move-only.
 class Image {
 public:
     [[nodiscard]] static Result<Image> create(const Device& device, const ImageDesc& desc);
+    /// The same in `memory`, from its start, together with whatever else is there.
+    [[nodiscard]] static Result<Image> create_in(const Device& device, const ImageDesc& desc,
+                                                 const ImageMemory& memory);
+    /// The size, alignment and types of memory such an image needs.
+    [[nodiscard]] static Result<VkMemoryRequirements> memory_needs(const Device& device,
+                                                                   const ImageDesc& desc);
 
     Image() = default;
     ~Image();
@@ -106,11 +138,13 @@ public:
     [[nodiscard]] explicit operator bool() const noexcept { return image_ != VK_NULL_HANDLE; }
 
 private:
+    [[nodiscard]] static Result<Image> make(const Device& device, const ImageDesc& desc,
+                                            const ImageMemory* memory);
     void destroy() noexcept;
 
     VkDevice device_ = VK_NULL_HANDLE;
     VmaAllocator_T* allocator_ = nullptr;
-    VmaAllocation_T* allocation_ = nullptr;
+    VmaAllocation_T* allocation_ = nullptr; ///< null in an ImageMemory
     VkImage image_ = VK_NULL_HANDLE;
     VkImageView view_ = VK_NULL_HANDLE;
     VkFormat format_ = VK_FORMAT_UNDEFINED;

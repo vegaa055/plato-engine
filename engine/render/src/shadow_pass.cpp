@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <span>
 
-#include "barriers.hpp"
+#include "rendering.hpp"
 
 namespace plato::render {
 
@@ -94,32 +94,25 @@ Result<ShadowPass> ShadowPass::create(const rhi::Device& device, ShaderLibrary& 
     return pass;
 }
 
-u32 ShadowPass::record(VkCommandBuffer cmd, const CascadeSet& cascades, const MeshPass& meshes,
-                       const MeshStore& store) const {
-    PLATO_PROFILE_ZONE("ShadowPass::record");
-    // Earlier frames may still be reading the map: wait for them, then discard it.
-    transition_image(cmd, map_.handle(), VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE,
-                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
-                         VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-                         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-    u32 drawn = 0;
-    const u32 count = std::min(cascades.count, max_cascades);
-    for (u32 c = 0; c < count; ++c) {
-        // Cleared to the far side (0), then the casters that reach this cascade.
-        begin_rendering(cmd, map_.extent(), VK_NULL_HANDLE, map_.layer_view(c),
-                        VK_ATTACHMENT_LOAD_OP_CLEAR);
-        drawn += meshes.record_casters(cmd, pipeline_.pipeline(), store, c, cascades.cascades[c]);
-        vkCmdEndRendering(cmd);
-    }
-    transition_image(
-        cmd, map_.handle(), VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-        VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-        VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    return drawn;
+GraphImage ShadowPass::add_to(RenderGraph& graph, const CascadeSet& cascades,
+                              const MeshPass& meshes, const MeshStore& store, u32& drawn) {
+    const GraphImage map = graph.import_image("Shadow map", map_, map_state_);
+    graph.add_pass("Shadows")
+        .uses(map, Use::DepthAttachment, Before::Discard)
+        .record([this, &cascades, &meshes, &store, &drawn](const PassContext& pass) {
+            PLATO_PROFILE_ZONE("ShadowPass");
+            drawn = 0;
+            const u32 count = std::min(cascades.count, max_cascades);
+            for (u32 c = 0; c < count; ++c) {
+                // Cleared to the far side (0), then the casters that reach this cascade.
+                begin_rendering(pass.cmd, map_.extent(), VK_NULL_HANDLE, map_.layer_view(c),
+                                VK_ATTACHMENT_LOAD_OP_CLEAR);
+                drawn += meshes.record_casters(pass.cmd, pipeline_.pipeline(), store, c,
+                                               cascades.cascades[c]);
+                vkCmdEndRendering(pass.cmd);
+            }
+        });
+    return map;
 }
 
 } // namespace plato::render

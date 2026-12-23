@@ -1,7 +1,8 @@
 # plato::render: draws frames on top of plato::rhi: frame architecture, shader library
 # (hot reload), meshes with a reverse-Z depth buffer, camera, materials, debug lines,
 # sun shadows (cascaded shadow maps), a baked sky, point-sprite stars and
-# particle clouds from GPU buffers, and planet terrain in patches.
+# particle clouds from GPU buffers, planet terrain in patches, and the render graph that
+# orders and synchronises a frame's passes.
 
 add_library(plato_render
     src/camera.cpp
@@ -9,9 +10,11 @@ add_library(plato_render
     src/debug_draw.cpp
     src/debug_pass.cpp
     src/environment.cpp
+    src/graph_plan.cpp
     src/material.cpp
     src/mesh_pass.cpp
     src/particle_pass.cpp
+    src/render_graph.cpp
     src/renderer.cpp
     src/shader_library.cpp
     src/shader_pipeline.cpp

@@ -162,7 +162,7 @@ wobble measured in its pictures is a thousandth of a pixel (ADR 0038).
 
 | # | Sub-phase | Deliverables |
 |---|---|---|
-| 7.1 | Render graph | Pass/resource declarations with automatic barriers and transient resources |
+| 7.1 ✅ | Render graph | Passes say which images and buffers they use; the barriers between them, which of them run, and the images made only for them (which share memory) follow from that. The picture is the same in every pixel (ADR 0040) |
 | 7.2 | PBR | Metallic-roughness, image-based lighting, HDR, exposure, tonemapping, bloom |
 | 7.3 | GPU-driven | Bindless (descriptor indexing), indirect draws, GPU frustum and occlusion culling, meshlets (optional mesh shaders) |
 | 7.4 | Space effects | Atmospheric scattering, planetary rings with shadows, eclipse shadows, volumetric nebulae, engine plumes |

@@ -19,10 +19,10 @@
 #include <utility>
 #include <vector>
 
-#include "barriers.hpp"
 #include "debug_pass.hpp"
 #include "mesh_pass.hpp"
 #include "particle_pass.hpp"
+#include "render_graph.hpp"
 #include "shadow_cascades.hpp"
 #include "shadow_pass.hpp"
 #include "sky_pass.hpp"
@@ -107,10 +107,9 @@ struct Renderer::Impl {
     TerrainStore terrain;
     MaterialStore materials;
     MaterialHandle default_material;
-    /// One depth buffer, shared by the frames in flight (they run in order on one
-    /// queue, and each frame clears it). Resized with the swapchain; empty while the
-    /// swapchain is (the window has no area).
-    std::optional<rhi::Image> depth;
+    /// Each frame's passes. Its transient images (the depth buffer) are shared by the frames
+    /// in flight, which run in order on one queue, and follow the swapchain's size.
+    std::optional<RenderGraph> graph;
     rhi::GpuProfiler profiler;
     std::vector<FrameSlot> frames;
     /// One per swapchain image: presentation may hold an image's semaphore after the
@@ -150,7 +149,7 @@ struct Renderer::Impl {
             frame.terrain_data = {};
             frame.capture = {};
         }
-        depth.reset();
+        graph.reset();
         profiler = {};
         debug_pass.reset();
         fade.reset();
@@ -177,12 +176,16 @@ struct Renderer::Impl {
 
     [[nodiscard]] Result<void> create_frame_slots(u32 count);
     [[nodiscard]] Result<void> create_present_semaphores();
-    [[nodiscard]] Result<void> create_depth_buffer();
     [[nodiscard]] Result<void> rebuild_swapchain(ivec2 pixels);
     void reload_shaders();
-    void record(FrameSlot& frame, u32 slot, u32 image_index, const FrameView& view);
-    /// Copy the swapchain image into the slot's capture buffer (layout TRANSFER_SRC).
-    void record_capture(FrameSlot& frame, VkCommandBuffer cmd, VkImage image);
+    [[nodiscard]] Result<void> record(FrameSlot& frame, u32 slot, u32 image_index,
+                                      const FrameView& view);
+    /// The draws of the scene's pass, in order.
+    void draw_scene(FrameSlot& frame, const PassContext& pass, const FrameView& view,
+                    const CascadeSet& cascades, u32 map_size, const MeshPassStats& meshes_drawn);
+    /// A pass that copies the target into the slot's capture buffer. `buffer_state` must last
+    /// until the graph has executed.
+    void add_capture(FrameSlot& frame, GraphImage target, AccessState& buffer_state);
     /// A finished capture's pixels, out of the slot's buffer.
     void collect_capture(FrameSlot& frame);
     void collect_gpu_timings(u32 slot);
@@ -236,19 +239,6 @@ Result<void> Renderer::Impl::create_present_semaphores() {
     return {};
 }
 
-Result<void> Renderer::Impl::create_depth_buffer() {
-    auto image = rhi::Image::create(device, {.name = "Depth",
-                                             .extent = swapchain->extent(),
-                                             .format = depth_format,
-                                             .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                                             .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
-    if (!image) {
-        return std::unexpected(image.error());
-    }
-    depth.emplace(std::move(*image));
-    return {};
-}
-
 Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
     // Anything submitted so far may still use the old swapchain and its semaphores.
     // The extra frames of margin cover presentation, which the timeline does not track.
@@ -262,14 +252,6 @@ Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
     });
     render_finished.clear();
 
-    // The depth buffer follows the swapchain's size. Only submitted frames use the old
-    // one (presentation never touches it).
-    if (depth) {
-        deletions.push(timeline->last_submitted(),
-                       [old = std::move(*depth)]() mutable { old = {}; });
-        depth.reset();
-    }
-
     auto rebuilt = swapchain->recreate(
         {.width = static_cast<u32>(pixels.x), .height = static_cast<u32>(pixels.y), .vsync = vsync},
         deletions, safe_after);
@@ -282,9 +264,6 @@ Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
     ++stats.swapchain_rebuilds;
     swapchain_stale = false;
 
-    if (auto created = create_depth_buffer(); !created) {
-        return created;
-    }
     return create_present_semaphores();
 }
 
@@ -365,11 +344,10 @@ void Renderer::Impl::collect_gpu_timings(u32 slot) {
     PLATO_PROFILE_PLOT("GPU frame (ms)", stats.gpu_frame_ms);
 }
 
-void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const FrameView& view) {
+Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
+                                    const FrameView& view) {
     PLATO_PROFILE_ZONE("Renderer::record");
-    const vec3& color = view.sky.background_color;
     const VkCommandBuffer cmd = frame.command_buffer;
-    const VkImage image = swapchain->images()[image_index];
     const VkExtent2D extent = swapchain->extent();
 
     VkCommandBufferBeginInfo begin{};
@@ -386,14 +364,33 @@ void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const F
         }
         stats.stars = sky->star_count();
     }
+
+    graph->begin();
+    // What was in the swapchain's image is of no use. The wait on the acquire semaphore
+    // happens at COLOR_ATTACHMENT_OUTPUT (submit), so whatever comes first is ordered after
+    // that.
+    AccessState target_state{.write_stages = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT};
+    const GraphImage target = graph->import_image({.name = "Swapchain",
+                                                   .image = swapchain->images()[image_index],
+                                                   .view = swapchain->image_views()[image_index],
+                                                   .extent = extent},
+                                                  target_state);
+    const GraphImage depth = graph->create_image({.name = "Depth",
+                                                  .extent = extent,
+                                                  .format = depth_format,
+                                                  .aspect = VK_IMAGE_ASPECT_DEPTH_BIT});
+
     // New meshes' data first, so this frame can draw them. The staging buffers are
-    // freed once this submission (the next timeline value) completes.
+    // freed once this submission (the next timeline value) completes. The uploader makes
+    // everything after it wait for its copies: the graph need not know where they go.
     if (!uploader.empty()) {
-        const rhi::GpuScope scope(device, &profiler, cmd, "Uploads");
-        uploader.record(cmd, deletions, timeline->last_submitted() + 1);
+        graph->add_pass("Uploads").keep().record([this](const PassContext& pass) {
+            uploader.record(pass.cmd, deletions, timeline->last_submitted() + 1);
+        });
     }
+    std::optional<GraphImage> sky_cube;
     if (sky) {
-        sky->bake(cmd, view.sky);
+        sky_cube = sky->add_to(*graph, view.sky);
         stats.sky_bakes = sky->bakes();
     }
 
@@ -403,6 +400,7 @@ void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const F
     const CascadeSet cascades =
         shadow_size > 0 ? fit_cascades(view.camera, aspect, view.lighting, map_size) : CascadeSet{};
     MeshPassStats drawn;
+    std::optional<GraphImage> shadow_map;
     stats.shadow_draws = 0;
     stats.shadow_cascades = cascades.count;
     if (mesh_pass) {
@@ -413,73 +411,65 @@ void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const F
         } else {
             PLATO_LOG_ERROR("Meshes not drawn: {}", prepared.error());
         }
-        const rhi::GpuScope scope(device, &profiler, cmd, "Shadows");
-        stats.shadow_draws = shadow_pass->record(cmd, cascades, *mesh_pass, meshes);
+        shadow_map = shadow_pass->add_to(*graph, cascades, *mesh_pass, meshes, stats.shadow_draws);
     }
 
-    // The previous contents are discarded (UNDEFINED). The wait on the acquire semaphore
-    // happens at COLOR_ATTACHMENT_OUTPUT, so the transition is ordered after it.
-    transition_image(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_NONE,
-                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    // The depth buffer is cleared each frame, but the previous frame may still be
-    // writing it: wait for those writes, then discard.
-    constexpr VkPipelineStageFlags2 depth_stages =
-        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-    transition_image(cmd, depth->handle(), VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                     VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, depth_stages,
-                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, depth_stages,
-                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-                         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    RenderPass& scene = graph->add_pass("Scene")
+                            .color(target, vec4(view.sky.background_color, 1.0F))
+                            .depth(depth, 0.0F) // reverse-Z: far
+                            .untimed();         // its parts are
+    if (sky_cube) {
+        scene.uses(*sky_cube, Use::FragmentSampled);
+    }
+    if (shadow_map) {
+        scene.uses(*shadow_map, Use::FragmentSampled);
+    }
+    scene.record([&](const PassContext& pass) {
+        draw_scene(frame, pass, view, cascades, cascades.count > 0 ? map_size : 0, drawn);
+    });
+    // The overlay draws over the finished scene in a pass of its own, colour only.
+    if (view.overlay != nullptr) {
+        graph->add_pass("Overlay").color(target).record([&](const PassContext& pass) {
+            view.overlay->record(
+                {.cmd = pass.cmd, .extent = pass.extent, .format = swapchain->format()});
+        });
+    }
+    AccessState capture_state;
+    if (capture_requested) {
+        add_capture(frame, target, capture_state);
+    }
+    graph->finish(target, Use::Presented);
 
-    VkRenderingAttachmentInfo color_attachment{};
-    color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    color_attachment.imageView = swapchain->image_views()[image_index];
-    color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    color_attachment.clearValue.color = {{color.r, color.g, color.b, 1.0F}};
+    if (auto done = graph->execute(cmd, &profiler, deletions, timeline->last_submitted()); !done) {
+        return done;
+    }
+    const GraphStats& passes = graph->stats();
+    stats.passes = passes.passes;
+    stats.dropped_passes = passes.dropped;
+    stats.barriers = passes.barriers;
+    stats.transient_images = passes.transient_images;
+    stats.transient_bytes = passes.transient_bytes;
 
-    VkRenderingAttachmentInfo depth_attachment{};
-    depth_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    depth_attachment.imageView = depth->view();
-    depth_attachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    depth_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    depth_attachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    depth_attachment.clearValue.depthStencil = {.depth = 0.0F, .stencil = 0}; // reverse-Z: far
+    profiler.end_frame(cmd);
+    PLATO_VK_VERIFY(vkEndCommandBuffer(cmd));
+    return {};
+}
 
-    VkRenderingInfo rendering{};
-    rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    rendering.renderArea = {.offset = {0, 0}, .extent = extent};
-    rendering.layerCount = 1;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachments = &color_attachment;
-    rendering.pDepthAttachment = &depth_attachment;
-    vkCmdBeginRendering(cmd, &rendering);
-
-    const VkViewport viewport{.x = 0.0F,
-                              .y = 0.0F,
-                              .width = static_cast<f32>(extent.width),
-                              .height = static_cast<f32>(extent.height),
-                              .minDepth = 0.0F,
-                              .maxDepth = 1.0F};
-    const VkRect2D scissor{.offset = {0, 0}, .extent = extent};
-    vkCmdSetViewport(cmd, 0, 1, &viewport);
-    vkCmdSetScissor(cmd, 0, 1, &scissor);
-
+void Renderer::Impl::draw_scene(FrameSlot& frame, const PassContext& pass, const FrameView& view,
+                                const CascadeSet& cascades, u32 map_size,
+                                const MeshPassStats& meshes_drawn) {
+    const VkCommandBuffer cmd = pass.cmd;
+    const VkExtent2D extent = pass.extent;
     if (sky) {
-        const rhi::GpuScope scope(device, &profiler, cmd, "Sky");
+        const rhi::GpuScope scope = pass.part("Sky");
         sky->record_background(cmd, extent, view);
         sky->record_stars(cmd, extent, view);
     }
     stats.terrain_patches = 0;
     stats.terrain_triangles = 0;
     if (terrain_pass && !view.terrain.empty()) {
-        const rhi::GpuScope scope(device, &profiler, cmd, "Terrain");
-        if (auto patches = terrain_pass->record(cmd, extent, view, terrain, cascades,
-                                                cascades.count > 0 ? map_size : 0,
+        const rhi::GpuScope scope = pass.part("Terrain");
+        if (auto patches = terrain_pass->record(cmd, extent, view, terrain, cascades, map_size,
                                                 shadow_pass->set(), frame.terrain_data)) {
             stats.terrain_patches = patches->patches;
             stats.terrain_triangles = patches->triangles;
@@ -487,21 +477,21 @@ void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const F
             PLATO_LOG_ERROR("Terrain not drawn: {}", patches.error());
         }
     }
-    if (mesh_pass && drawn.draws > 0) {
-        const rhi::GpuScope scope(device, &profiler, cmd, "Meshes");
+    if (mesh_pass && meshes_drawn.draws > 0) {
+        const rhi::GpuScope scope = pass.part("Meshes");
         mesh_pass->record(cmd, meshes, shadow_pass->set());
     }
-    stats.draws = drawn.draws;
-    stats.triangles = drawn.triangles;
-    stats.pipeline_binds = drawn.pipeline_binds;
+    stats.draws = meshes_drawn.draws;
+    stats.triangles = meshes_drawn.triangles;
+    stats.pipeline_binds = meshes_drawn.pipeline_binds;
     stats.particles = 0;
     if (particle_pass && !view.particles.empty()) {
-        const rhi::GpuScope scope(device, &profiler, cmd, "Particles");
+        const rhi::GpuScope scope = pass.part("Particles");
         stats.particles = particle_pass->record(cmd, extent, view);
     }
     stats.debug_lines = 0;
     if (debug_pass && view.debug != nullptr) {
-        const rhi::GpuScope scope(device, &profiler, cmd, "Debug lines");
+        const rhi::GpuScope scope = pass.part("Debug lines");
         if (auto lines = debug_pass->record(cmd, extent, view, frame.debug_data)) {
             stats.debug_lines = *lines;
         } else {
@@ -515,42 +505,10 @@ void Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index, const F
         pipeline.push(cmd, &constants, sizeof(constants));
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }
-    vkCmdEndRendering(cmd);
-
-    // The overlay draws over the finished scene in a pass of its own: colour only,
-    // loading what the scene drew. The barrier orders its blending after those writes.
-    if (view.overlay != nullptr) {
-        const rhi::GpuScope scope(device, &profiler, cmd, "Overlay");
-        transition_image(
-            cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-        VkRenderingAttachmentInfo overlay_attachment = color_attachment;
-        overlay_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        VkRenderingInfo overlay_rendering = rendering;
-        overlay_rendering.pColorAttachments = &overlay_attachment;
-        overlay_rendering.pDepthAttachment = nullptr;
-        vkCmdBeginRendering(cmd, &overlay_rendering);
-        view.overlay->record({.cmd = cmd, .extent = extent, .format = swapchain->format()});
-        vkCmdEndRendering(cmd);
-    }
-
-    if (capture_requested) {
-        record_capture(frame, cmd, image);
-    } else {
-        transition_image(
-            cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-            VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
-    }
-
-    profiler.end_frame(cmd);
-    PLATO_VK_VERIFY(vkEndCommandBuffer(cmd));
 }
 
-void Renderer::Impl::record_capture(FrameSlot& frame, VkCommandBuffer cmd, VkImage image) {
+void Renderer::Impl::add_capture(FrameSlot& frame, GraphImage target, AccessState& buffer_state) {
+    capture_requested = false;
     const VkExtent2D extent = swapchain->extent();
     const u64 size = u64{extent.width} * extent.height * 4;
     if (frame.capture.size() < size) {
@@ -560,52 +518,36 @@ void Renderer::Impl::record_capture(FrameSlot& frame, VkCommandBuffer cmd, VkIma
                                                    .memory = rhi::MemoryUsage::Readback});
         if (!buffer) {
             PLATO_LOG_ERROR("No capture: {}", buffer.error());
-            capture_requested = false;
-            transition_image(
-                cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
             return;
         }
         frame.capture = std::move(*buffer); // the slot's GPU work is done: safe to replace
     }
-    transition_image(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT,
-                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
-                     VK_ACCESS_2_TRANSFER_READ_BIT);
-    const VkBufferImageCopy region{.bufferOffset = 0,
-                                   .bufferRowLength = 0, // tightly packed
-                                   .bufferImageHeight = 0,
-                                   .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                                                        .mipLevel = 0,
-                                                        .baseArrayLayer = 0,
-                                                        .layerCount = 1},
-                                   .imageOffset = {0, 0, 0},
-                                   .imageExtent = {extent.width, extent.height, 1}};
-    vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, frame.capture.handle(),
-                           1, &region);
-    transition_image(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                     VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COPY_BIT,
-                     VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
-    // The copy's writes become visible to the host when the submission's timeline
-    // value is reached, which collect_capture waits for.
-    VkMemoryBarrier2 to_host{};
-    to_host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-    to_host.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-    to_host.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    to_host.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-    to_host.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-    VkDependencyInfo dependency{};
-    dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    dependency.memoryBarrierCount = 1;
-    dependency.pMemoryBarriers = &to_host;
-    vkCmdPipelineBarrier2(cmd, &dependency);
+    const GraphBuffer pixels = graph->import_buffer("Capture", buffer_state);
+    graph->add_pass("Capture")
+        .uses(target, Use::CopySource)
+        .uses(pixels, Use::CopyTarget, Before::Discard)
+        .record([&frame, target, extent](const PassContext& pass) {
+            const VkBufferImageCopy region{
+                .bufferOffset = 0,
+                .bufferRowLength = 0, // tightly packed
+                .bufferImageHeight = 0,
+                .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                     .mipLevel = 0,
+                                     .baseArrayLayer = 0,
+                                     .layerCount = 1},
+                .imageOffset = {0, 0, 0},
+                .imageExtent = {extent.width, extent.height, 1}};
+            vkCmdCopyImageToBuffer(pass.cmd, pass.graph->image(target),
+                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, frame.capture.handle(), 1,
+                                   &region);
+        });
+    // The host sees it when the submission's timeline value is reached, which
+    // collect_capture waits for.
+    graph->finish(pixels, Use::HostRead);
 
     frame.capture_pending = true;
     frame.capture_extent = extent;
     frame.capture_bgra = capture_bgra(swapchain->format()).value_or(true);
-    capture_requested = false;
 }
 
 void Renderer::Impl::collect_capture(FrameSlot& frame) {
@@ -699,13 +641,9 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
         return std::unexpected(created.error());
     }
     // A window that starts minimized has no swapchain yet: the first frame drawn after
-    // it gets a size builds the swapchain, its semaphores and the depth buffer, as after
-    // any minimize.
+    // it gets a size builds the swapchain and its semaphores, as after any minimize.
     if (impl->swapchain->ready()) {
         if (auto created = impl->create_present_semaphores(); !created) {
-            return std::unexpected(created.error());
-        }
-        if (auto created = impl->create_depth_buffer(); !created) {
             return std::unexpected(created.error());
         }
     } else {
@@ -716,6 +654,7 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
         return std::unexpected(profiler.error());
     }
     impl->profiler = std::move(*profiler);
+    impl->graph.emplace(impl->device);
     if (!impl->profiler.enabled()) {
         PLATO_LOG_WARN("This GPU cannot time its graphics queue; GPU timings are off");
     }
@@ -1010,7 +949,9 @@ Result<FrameStatus> Renderer::draw(const FrameView& view) {
 
     // 6. Record into this slot's pool (the GPU is done with it) and submit.
     PLATO_VK_VERIFY(vkResetCommandPool(r.device.device(), frame.command_pool, 0));
-    r.record(frame, slot, index, view);
+    if (auto recorded = r.record(frame, slot, index, view); !recorded) {
+        return std::unexpected(recorded.error());
+    }
     if (auto submitted = r.submit(frame, index); !submitted) {
         return std::unexpected(submitted.error());
     }

@@ -232,8 +232,9 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   versions must match). The client records only while a profiler is connected and listens
   on localhost only. Other presets compile the zones out.
 - **RenderDoc (GPU):** launch the sandbox from RenderDoc and capture a frame. Each pass
-  (`Uploads`, `Shadows`, `Sky`, `Meshes`, `Debug lines`, `Overlay`) is a labelled region, and every buffer, image and
-  pipeline has a debug name.
+  (`Uploads`, `Sky bake`, `Shadows`, `Scene`, `Overlay`, `Capture`) and each part of the scene
+  (`Sky`, `Terrain`, `Meshes`, ...) is a labelled region, and every buffer, image and pipeline
+  has a debug name.
 
 ### Sandbox controls
 
@@ -317,7 +318,8 @@ engine/render/    renderer: frames in flight, swapchain rebuilds, shader library
                   meshes, materials (unlit, lambert, Blinn-Phong, PBR; a pipeline per
                   kind), reverse-Z depth, camera and free-fly controller, procedural sky,
                   planet terrain, debug drawing (lines, arrows, spheres, grids, trails), GPU pass
-                  timings, overlay pass
+                  timings, overlay pass; a frame is a render graph, whose passes say what they
+                  use and get their barriers from that (ADR 0040)
 engine/particles/ particle clouds of 10^5 to 10^6 (rings, galaxies: plato.ParticleSystem), moved
                   by Vulkan compute and drawn from the same buffers
 engine/ui/        Dear ImGui on the platform layer and renderer: debug UI, stats panels,

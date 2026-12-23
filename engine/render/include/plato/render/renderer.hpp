@@ -13,11 +13,14 @@
 //   - Swapchain rebuilds (resize, vsync change, out-of-date) never stall the GPU: the
 //     old swapchain is retired through the deletion queue. A minimized window draws
 //     nothing and rebuilds nothing. A window that starts minimized has no swapchain
-//     (nor depth buffer) until it first has a size; the colour format is known before.
+//     until it first has a size; the colour format is known before.
 //
 // Per frame: wait for the slot -> collect deletions -> reload changed shaders ->
-// rebuild if needed -> acquire -> record (barrier, dynamic rendering, barrier) ->
-// submit -> present.
+// rebuild if needed -> acquire -> record -> submit -> present.
+//
+// Render graph (Phase 7.1, ADR 0040): recording is a list of passes that say which images
+// and buffers they use: uploads, the sky's bake, shadows, the scene, the overlay, a capture.
+// The barriers between them, and the depth buffer, come from that.
 //
 // Shaders (Phase 1.3): compiled from Slang at build time and loaded through a
 // ShaderLibrary, which recompiles them while the program runs when their sources
@@ -169,6 +172,13 @@ struct RendererStats {
     /// Meshes alive, and bytes uploaded to the GPU so far.
     usize meshes = 0;
     u64 uploaded_bytes = 0;
+    /// The last frame's passes that ran and that nothing needed, and the barriers between
+    /// them; the images made for passes only, and the GPU memory they take.
+    u32 passes = 0;
+    u32 dropped_passes = 0;
+    u32 barriers = 0;
+    u32 transient_images = 0;
+    u64 transient_bytes = 0;
     /// Terrain patches alive, and the GPU memory set aside for them.
     usize terrain_patches_alive = 0;
     u64 terrain_bytes = 0;
