@@ -110,6 +110,15 @@ Result<> RigidBodyDef::validate() const {
     return {};
 }
 
+Result<> GroundCollider::validate() const {
+    if (!not_negative(friction) || !not_negative(restitution) || restitution > 1.0) {
+        return fail(ErrorCode::InvalidData,
+                    "friction must be 0 or more and restitution 0 to 1, not {} and {}", friction,
+                    restitution);
+    }
+    return {};
+}
+
 Result<> register_types(reflect::TypeRegistry& types) {
     for (auto added :
          {types.add<ColliderDef>("plato.ColliderDef"),
@@ -118,7 +127,8 @@ Result<> register_types(reflect::TypeRegistry& types) {
           types.add<FlightAssistDef>("plato.FlightAssistDef"),
           types.add<CraftDef>("plato.CraftDef"), types.add<Craft>("plato.Craft"),
           types.add<CraftControls>("plato.CraftControls"), types.add<Joint>("plato.Joint"),
-          types.add<DockingPort>("plato.DockingPort")}) {
+          types.add<DockingPort>("plato.DockingPort"),
+          types.add<GroundCollider>("plato.GroundCollider")}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }
@@ -129,7 +139,8 @@ Result<> register_types(reflect::TypeRegistry& types) {
 Result<> add_components(ecs::ComponentTypes& components) {
     for (auto added :
          {components.add<RigidBody>(), components.add<Craft>(), components.add<CraftControls>(),
-          components.add<Joint>(), components.add<DockingPort>(), components.add<ecs::Key>()}) {
+          components.add<Joint>(), components.add<DockingPort>(), components.add<GroundCollider>(),
+          components.add<ecs::Key>()}) {
         if (!added) {
             return std::unexpected(std::move(added.error()));
         }

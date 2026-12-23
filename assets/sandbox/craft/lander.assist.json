@@ -1,0 +1,8 @@
+{
+  "$type": "plato.FlightAssistDef@1",
+  "$id": "sandbox.assist.lander",
+  "max_rate": [0.5, 0.5, 0.5],
+  "max_speed": [15, 40, 15],
+  "rotation": {"kp": 3},
+  "translation": {"kp": 1}
+}

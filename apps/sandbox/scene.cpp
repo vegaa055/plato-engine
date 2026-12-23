@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "damage.hpp"
+#include "landing.hpp"
 #include "orbit_lab.hpp"
 #include "orbits.hpp"
 #include "particles.hpp"
@@ -788,6 +789,9 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto registered = register_terrain_types(types); !registered) {
         return registered;
     }
+    if (auto registered = register_landing_types(types); !registered) {
+        return registered;
+    }
     return register_voxel_types(types);
 }
 
@@ -800,7 +804,7 @@ Result<> add_components(ecs::ComponentTypes& components) {
           add_terrain_components(components), sim::add_components(components),
           sim::add_scenario_components(components), astro::add_components(components),
           physics::add_components(components), add_orbit_lab_components(components),
-          add_damage_components(components)}) {
+          add_damage_components(components), add_landing_components(components)}) {
         if (!added) {
             return added;
         }
@@ -847,7 +851,8 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
     world.resources().emplace<RenderFrame>();
     sim::init_frames(world);
     sim::init_gravity(world);
-    physics::init_physics(world, {.assets = world.resources().get<SceneServices>().assets});
+    const SceneServices& shared = world.resources().get<SceneServices>();
+    physics::init_physics(world, {.assets = shared.assets, .surfaces = shared.surfaces.get()});
     world.resources().emplace<DrawRequest>();
     world.resources().emplace<DebugView>();
     world.resources().emplace<render::DebugDraw>();
@@ -881,6 +886,10 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
         if (auto placed = sim::apply_initial_orbits(trial); !placed) {
             return std::unexpected(std::move(placed.error()));
         }
+        trial.resources().emplace<SceneServices>(services); // for the terrains
+        if (auto placed = place_on_ground(trial); !placed) {
+            return std::unexpected(std::move(placed.error()));
+        }
         const auto ships = trial.registry().view<ShipTuning>();
         if (ships.size() > 1) {
             return fail(ErrorCode::InvalidData, "the scene can have one ship, not {}",
@@ -912,6 +921,9 @@ Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
     }
     sim::place_on_rails(world, scene.time);
     if (auto placed = sim::apply_initial_orbits(world); !placed) {
+        return std::unexpected(std::move(placed.error()));
+    }
+    if (auto placed = place_on_ground(world); !placed) {
         return std::unexpected(std::move(placed.error()));
     }
     ecs::Entity ship = ecs::null_entity;
@@ -951,6 +963,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
     sim::add_frame_systems(schedule); // after the transform systems: it reads them
     sim::add_rail_systems(schedule);
     sim::add_gravity_systems(schedule);
+    add_landing_systems(schedule);
     physics::add_physics_systems(schedule);
     add_voxel_generation(schedule);
     if (scripted) {

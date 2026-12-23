@@ -29,7 +29,8 @@
 //
 // Components of types a program does not know (the sandbox's models, in simrun) can be
 // skipped on loading: rendering only observes the simulation. Unknown plato.* types are
-// still an error: a typo, or a newer file.
+// still an error (a typo, a newer file, or something the program would have to simulate),
+// but for those it names as harmless to leave out.
 #pragma once
 
 #include <plato/core/result.hpp>
@@ -145,6 +146,9 @@ struct RunContext {
     std::function<Result<>(ecs::World& world, f64 time)> prepare = {};
     /// Skip components of unknown types other than plato.*, naming them in skipped().
     bool skip_unknown = false;
+    /// The plato.* types that may be skipped too: ones that change nothing this program
+    /// simulates. Any other is refused, since leaving it out would change the result.
+    std::vector<std::string> harmless = {};
 };
 
 /// A scenario being run, a tick at a time.

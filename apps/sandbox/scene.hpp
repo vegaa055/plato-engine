@@ -73,9 +73,11 @@
 #include <plato/sim/nbody.hpp>
 #include <plato/sim/rails.hpp>
 #include <plato/sim/scenario.hpp>
+#include <plato/terrain/surface_library.hpp>
 
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -259,6 +261,8 @@ struct SceneServices {
     const ecs::ComponentTypes* components = nullptr;
     std::filesystem::path kernels; ///< the ephemeris's data files (plato::astro)
     std::optional<f64> date;       ///< start the real sky's worlds then instead: TDB from J2000
+    /// Planets' surfaces, shared by what draws them and what lands on them.
+    std::shared_ptr<terrain::SurfaceLibrary> surfaces = std::make_shared<terrain::SurfaceLibrary>();
     assets::AssetHandle<ecs::PrefabDef> puff; ///< left by a boost; none if it failed to load
 
     [[nodiscard]] ecs::SpawnContext spawn_context() const {

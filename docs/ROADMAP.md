@@ -147,6 +147,7 @@ flies from the station to the orbiting moonlet (ADR 0032).
 | 6.3 ✅ | Planet LOD | Cube-sphere quadtree terrain, noise or heightmap elevation, cracks fixed between LOD levels; from orbit to standing on it, on whole-number vertices, blending from level to level (ADR 0035) |
 | 6.4 ✅ | Extreme depth range | Precision test scene (1 mm to 1 AU); it showed that reverse-Z needs neither logarithmic depth nor several frusta, only a nearer near plane (0.1 mm) and mesh vertices that do not jitter beside large meshes (ADR 0036) |
 | 6.5 ✅ | Real data | The Sun, Moon and planets on any date from 1849 to 2150, from JPL's DE440 through CSPICE; TDB/UTC time scales; the 8,920 naked-eye stars of the HYG catalogue; our own gravity stays within 100 km of JPL over a year (ADR 0037) |
+| 6.6 ✅ | Ground collision | Planets' ground is solid: collision patches made under each body in the tick that needs them, the same bit for bit on any number of threads; nothing falls through at up to 50 km/s; a lander that lands itself on the moon (ADR 0039) |
 
 **Milestone 6 ✅:** start in a cockpit, zoom out to the real solar system on the correct date, then
 switch to a 100k-particle galaxy collision, with no visible jitter at any scale. `sandbox --tour`

@@ -1,8 +1,9 @@
 // The world's rigid bodies in Jolt: one space per reference frame, kept in step with the
 // entities (ADR 0026), with gravity (ADR 0027) and craft (ADR 0028). The only file that
-// sees Jolt, apart from the job adapter.
+// sees Jolt, apart from the job adapter and the ground's shapes.
 #include <plato/assets/asset_registry.hpp>
 #include <plato/core/log.hpp>
+#include <plato/core/time.hpp>
 #include <plato/ecs/hierarchy.hpp>
 #include <plato/ecs/key.hpp>
 #include <plato/ecs/transform.hpp>
@@ -12,6 +13,8 @@
 #include <plato/sim/frames.hpp>
 #include <plato/sim/nbody.hpp>
 #include <plato/sim/rails.hpp>
+#include <plato/terrain/patch.hpp>
+#include <plato/terrain/surface_library.hpp>
 #include <plato/voxel/boxes.hpp>
 
 // clang-format off
@@ -24,6 +27,7 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -55,6 +59,7 @@
 #include <unordered_map>
 
 #include "craft_model.hpp"
+#include "ground_shape.hpp"
 #include "jolt_jobs.hpp"
 
 namespace plato::physics {
@@ -361,6 +366,10 @@ u64 entity_data(ecs::Entity entity) {
     return static_cast<u64>(entt::to_integral(entity));
 }
 
+/// Set in the user data of a body that is a patch of ground (ADR 0039); the rest is the
+/// ground's entity, so impacts name it.
+constexpr u64 ground_bit = u64{1} << 32U;
+
 ecs::Entity entity_of(const JPH::Body& body) {
     return static_cast<ecs::Entity>(static_cast<entt::id_type>(body.GetUserData()));
 }
@@ -369,6 +378,19 @@ ecs::Entity entity_of(const JPH::Body& body) {
 /// worker threads.
 class ImpactListener final : public JPH::ContactListener {
 public:
+    /// Nothing touches the rim of a patch of ground: its neighbour is there for that.
+    JPH::ValidateResult OnContactValidate(const JPH::Body& one, const JPH::Body& two,
+                                          JPH::RVec3Arg /*base*/,
+                                          const JPH::CollideShapeResult& hit) override {
+        const bool first = (one.GetUserData() & ground_bit) != 0;
+        if (!first && (two.GetUserData() & ground_bit) == 0) {
+            return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+        }
+        const bool rim = first ? detail::on_rim(*one.GetShape(), hit.mSubShapeID1)
+                               : detail::on_rim(*two.GetShape(), hit.mSubShapeID2);
+        return rim ? JPH::ValidateResult::RejectContact : JPH::ValidateResult::AcceptContact;
+    }
+
     void OnContactAdded(const JPH::Body& one, const JPH::Body& two,
                         const JPH::ContactManifold& manifold,
                         JPH::ContactSettings& /*settings*/) override {
@@ -603,13 +625,34 @@ struct VoxelLink {
     f64 density = 1000.0; ///< kg/m^3
 };
 
+/// What a body has of the ground near it (ADR 0039).
+struct GroundLink {
+    ecs::Entity ground = ecs::null_entity; ///< whose patches these are; null: none
+    std::vector<u64> patches;              ///< packed keys
+    /// While its centre of mass stays within `free` metres of the way from `from` to
+    /// `from + ahead`, those will do. Negative: look now.
+    dvec3 from{0.0};
+    dvec3 ahead{0.0};
+    f64 free = -1.0;
+
+    /// How far a place is from that way, m.
+    [[nodiscard]] f64 outside(const dvec3& x) const {
+        const dvec3 d = x - from;
+        const f64 length2 = glm::dot(ahead, ahead);
+        const f64 t = length2 > 0.0 ? std::clamp(glm::dot(d, ahead) / length2, 0.0, 1.0) : 0.0;
+        return glm::length(d - t * ahead);
+    }
+};
+
 struct Link {
     ecs::Entity space = ecs::null_entity;
     JPH::BodyID body;
     bool dynamic = false;
-    bool moves = false; ///< dynamic or kinematic
-    f64 mass = 0.0;     ///< kg, if dynamic
-    dvec3 gravity{0.0}; ///< the latest step's acceleration from Pull
+    bool moves = false;      ///< dynamic or kinematic
+    bool continuous = false; ///< swept through its steps, by its definition
+    bool swept = false;      ///< and as it is now: near the ground too (ADR 0039)
+    f64 mass = 0.0;          ///< kg, if dynamic
+    dvec3 gravity{0.0};      ///< the latest step's acceleration from Pull
     u32 def_version = 0;
     u32 collider_version = 0;
     dvec3 scale{1.0};
@@ -619,6 +662,45 @@ struct Link {
     dvec3 angular_velocity{0.0};
     std::optional<CraftLink> craft;  ///< if it is a craft
     std::optional<VoxelLink> voxels; ///< if it is a voxel body
+    GroundLink ground;
+};
+
+/// One patch of ground: a static body, there while bodies need it.
+struct GroundPatch {
+    terrain::PatchKey key;
+    JPH::BodyID body; ///< invalid: not made yet
+    u32 users = 0;    ///< bodies whose GroundLink has it
+};
+
+/// A plato.GroundCollider as physics keeps it (ADR 0039).
+struct Ground {
+    std::string name; ///< of its terrain
+    u32 version = 0;  ///< of its definition
+    std::shared_ptr<const terrain::Surface> surface;
+    u32 level = 0; ///< its patches'
+    ecs::Entity space = ecs::null_entity;
+    dvec3 position{0.0}; ///< the planet's centre and axes, in the space
+    dquat rotation{1.0, 0.0, 0.0, 0.0};
+    f64 friction = 0.8;
+    f64 restitution = 0.0;
+    std::map<u64, GroundPatch> patches; ///< by packed key: made in the same order, every run
+
+    /// m from the centre: nothing is higher.
+    [[nodiscard]] f64 top() const { return surface->def().radius + surface->highest(); }
+
+    /// A place over (or under) the ground, in the space.
+    struct Over {
+        dvec3 up{0.0, 1.0, 0.0};
+        f64 altitude = 0.0;
+    };
+    [[nodiscard]] Over over(const dvec3& place) const {
+        const dvec3 out = place - position;
+        const f64 distance = glm::length(out);
+        const dvec3 up = distance > 0.0 ? out / distance : dvec3(0.0, 1.0, 0.0);
+        return {.up = up,
+                .altitude = distance - surface->def().radius -
+                            surface->height(glm::conjugate(rotation) * up)};
+    }
 };
 
 /// A joint as physics keeps it (ADR 0031).
@@ -662,6 +744,12 @@ struct PhysicsWorld::Impl {
     /// Voxel bodies found to have no solid voxel, and the volume's revision then: not
     /// built again until it changes.
     std::map<ecs::Entity, std::pair<const voxel::VoxelVolume*, u64>> empty_voxels;
+    std::map<ecs::Entity, Ground> grounds; ///< by entity
+    std::map<ecs::Entity, std::string> ground_refusals;
+    terrain::SurfaceLibrary own_surfaces; ///< unless PhysicsDesc gives one
+    u32 ground_made = 0;                  ///< the latest tick's
+    f64 ground_ms = 0.0;                  ///< likewise
+    u32 dug_out = 0;
     u32 last_steps = 0;
     sim::Frames frames; ///< as they are this tick (sync_in)
 
@@ -675,6 +763,9 @@ struct PhysicsWorld::Impl {
         joints.clear();
         for (auto& [entity, link] : links) {
             remove_body(link);
+        }
+        for (auto& [entity, ground] : grounds) {
+            clear_patches(ground);
         }
     }
     Impl(const Impl&) = delete;
@@ -720,6 +811,7 @@ struct PhysicsWorld::Impl {
         if (link.body.IsInvalid()) {
             return;
         }
+        leave_ground(link);
         // Its joints first: Jolt's hold the body. They are made again with it.
         for (auto it = joints.begin(); it != joints.end();) {
             if (it->second.space == link.space &&
@@ -1056,6 +1148,7 @@ struct PhysicsWorld::Impl {
             return {};
         }
         std::sort(stale.begin(), stale.end(), chunk_less);
+        link.ground.free = -1.0; // it may reach farther now
         const JPH::Vec3 previous_center = v.shape->GetCenterOfMass();
         dvec3 low(std::numeric_limits<f64>::infinity());
         dvec3 high(-std::numeric_limits<f64>::infinity());
@@ -1187,6 +1280,8 @@ struct PhysicsWorld::Impl {
             .body = made->GetID(),
             .dynamic = motion == JPH::EMotionType::Dynamic,
             .moves = motion != JPH::EMotionType::Static,
+            .continuous = def.quality == "continuous",
+            .swept = def.quality == "continuous",
             .mass = motion == JPH::EMotionType::Dynamic
                         ? 1.0 / static_cast<f64>(made->GetMotionProperties()->GetInverseMass())
                         : 0.0,
@@ -1199,6 +1294,7 @@ struct PhysicsWorld::Impl {
             .angular_velocity = body.angular_velocity,
             .craft = std::nullopt,
             .voxels = std::move(voxel_link),
+            .ground = {},
         };
         refusals.erase(entity);
         waiting.erase(entity);
@@ -1794,6 +1890,380 @@ struct PhysicsWorld::Impl {
         }
     }
 
+    // --- Solid ground (ADR 0039) ----------------------------------------------------------
+
+    /// Takes a ground's patches out of its space. Bodies that had any look again, awake.
+    void clear_patches(Ground& ground) {
+        const auto space = spaces.find(ground.space);
+        for (auto& [packed, patch] : ground.patches) {
+            if (!patch.body.IsInvalid() && space != spaces.end()) {
+                JPH::BodyInterface& bodies = space->second.system->GetBodyInterface();
+                bodies.RemoveBody(patch.body);
+                bodies.DestroyBody(patch.body);
+            }
+        }
+        ground.patches.clear();
+    }
+
+    void forget_ground(ecs::Entity entity, Ground& ground) {
+        clear_patches(ground);
+        for (auto& [each, link] : links) {
+            link.ground.free = -1.0;
+            if (link.ground.ground == entity) {
+                link.ground.ground = ecs::null_entity;
+                link.ground.patches.clear();
+                spaces.at(link.space).system->GetBodyInterface().ActivateBody(link.body);
+            }
+        }
+    }
+
+    /// Gives back the patches a body had; those nobody else has go before the next step.
+    void leave_ground(Link& link) {
+        if (const auto found = grounds.find(link.ground.ground); found != grounds.end()) {
+            for (const u64 packed : link.ground.patches) {
+                --found->second.patches.at(packed).users;
+            }
+        }
+        link.ground = {};
+    }
+
+    /// Why a plato.GroundCollider cannot be solid; empty if it can. Puts where it is and
+    /// what it is made of in `now`.
+    std::string check_ground(const ecs::Registry& registry, ecs::Entity entity,
+                             GroundCollider& collider, Ground& now) {
+        if (registry.all_of<sim::ReferenceFrame>(entity)) {
+            now.space = entity;
+        } else {
+            now.space = ecs::parent_of(registry, entity);
+            if (now.space != ecs::null_entity && !registry.all_of<sim::ReferenceFrame>(now.space)) {
+                return std::format("neither it nor its parent {} is a reference frame",
+                                   describe(registry, now.space));
+            }
+            if (const auto* transform = registry.try_get<ecs::Transform>(entity)) {
+                now.position = transform->position;
+                now.rotation = glm::normalize(transform->rotation);
+            }
+        }
+        if (auto valid = collider.validate(); !valid) {
+            return valid.error().message;
+        }
+        now.friction = collider.friction;
+        now.restitution = collider.restitution;
+        if (desc.assets == nullptr) {
+            return "physics has no asset registry to find its terrain in";
+        }
+        now.name = collider.terrain.name;
+        if (auto resolved = collider.terrain.resolve_now(*desc.assets); !resolved) {
+            return std::format("its terrain '{}': {}", now.name, resolved.error().message);
+        }
+        now.version = collider.terrain.handle.version();
+        return {};
+    }
+
+    /// Brings the grounds up to date with their entities.
+    void sync_grounds(ecs::Registry& registry) {
+        for (auto it = grounds.begin(); it != grounds.end();) {
+            if (!registry.valid(it->first) || !registry.all_of<GroundCollider>(it->first)) {
+                forget_ground(it->first, it->second);
+                it = grounds.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        std::erase_if(ground_refusals, [&](const auto& each) {
+            return !registry.valid(each.first) || !registry.all_of<GroundCollider>(each.first);
+        });
+        std::vector<ecs::Entity> entities;
+        for (const ecs::Entity entity : registry.view<GroundCollider>()) {
+            entities.push_back(entity);
+        }
+        std::sort(entities.begin(), entities.end()); // the same order every run
+        for (const ecs::Entity entity : entities) {
+            Ground now;
+            std::string reason =
+                check_ground(registry, entity, registry.get<GroundCollider>(entity), now);
+            const auto found = grounds.find(entity);
+            if (reason.empty() && found != grounds.end()) {
+                const Ground& kept = found->second;
+                if (kept.name == now.name && kept.version == now.version &&
+                    kept.space == now.space && kept.position == now.position &&
+                    kept.rotation == now.rotation && kept.friction == now.friction &&
+                    kept.restitution == now.restitution) {
+                    continue;
+                }
+            }
+            if (reason.empty()) {
+                const GroundCollider& collider = registry.get<GroundCollider>(entity);
+                const assets::AssetInfo* info = desc.assets->find(collider.terrain.handle.id());
+                terrain::SurfaceLibrary& library =
+                    desc.surfaces != nullptr ? *desc.surfaces : own_surfaces;
+                auto surface = library.get(now.name, now.version, *collider.terrain,
+                                           info != nullptr ? info->path : std::filesystem::path());
+                if (surface) {
+                    now.surface = std::move(*surface);
+                    now.level = terrain::finest_level(now.surface->def());
+                } else if (found != grounds.end() && found->second.name == now.name) {
+                    // A bad edit: the ground there was stays, as it does on screen.
+                    if (found->second.version != now.version) {
+                        PLATO_LOG_ERROR("Ground: {} keeps its last good terrain: {}",
+                                        describe(registry, entity), surface.error());
+                        found->second.version = now.version;
+                    }
+                    continue;
+                } else {
+                    reason = std::format("its terrain '{}': {}", now.name, surface.error().message);
+                }
+            }
+            if (found != grounds.end()) {
+                forget_ground(entity, found->second);
+                grounds.erase(found);
+            }
+            if (reason.empty()) {
+                ground_refusals.erase(entity);
+                grounds.emplace(entity, std::move(now));
+                for (auto& [each, link] : links) {
+                    link.ground.free = -1.0; // there is new ground to look for
+                }
+            } else if (std::string& kept = ground_refusals[entity]; kept != reason) {
+                PLATO_LOG_WARN("Ground: {} is not solid: {}", describe(registry, entity), reason);
+                kept = std::move(reason);
+            }
+        }
+    }
+
+    /// The ground in `space` that `position` is least high above: over its highest place,
+    /// which is `clear` metres below (negative: it is among the mountains). Null: none.
+    std::pair<const ecs::Entity, Ground>* nearest_ground(ecs::Entity space, const dvec3& position,
+                                                         f64& clear, f64& next_clear) {
+        std::pair<const ecs::Entity, Ground>* nearest = nullptr;
+        clear = next_clear = std::numeric_limits<f64>::infinity();
+        for (auto& each : grounds) {
+            if (each.second.space != space) {
+                continue;
+            }
+            const f64 above = glm::length(position - each.second.position) - each.second.top();
+            if (nearest == nullptr || above < clear) {
+                next_clear = clear;
+                clear = above;
+                nearest = &each;
+            } else {
+                next_clear = std::min(next_clear, above);
+            }
+        }
+        return nearest;
+    }
+
+    /// Before a step of `h`: gives each dynamic body the patches of ground it could touch in
+    /// it, makes those that are new, and takes away those no body has. What there is depends
+    /// on where the bodies are and how they move alone, never on how long making it takes.
+    void update_grounds(const ecs::Registry& registry, f64 h, JobSystem* jobs) {
+        if (grounds.empty()) {
+            return;
+        }
+        const Stopwatch timer;
+        for (auto& [entity, link] : links) {
+            if (link.dynamic) {
+                look_for_ground(registry, entity, link, h);
+            }
+        }
+        for (auto& [entity, ground] : grounds) {
+            const auto space = spaces.find(ground.space);
+            if (space == spaces.end()) {
+                continue;
+            }
+            JPH::BodyInterface& bodies = space->second.system->GetBodyInterface();
+            std::vector<GroundPatch*> missing;
+            for (auto it = ground.patches.begin(); it != ground.patches.end();) {
+                GroundPatch& patch = it->second;
+                if (patch.users == 0) {
+                    if (!patch.body.IsInvalid()) {
+                        bodies.RemoveBody(patch.body);
+                        bodies.DestroyBody(patch.body);
+                    }
+                    it = ground.patches.erase(it);
+                    continue;
+                }
+                if (patch.body.IsInvalid()) {
+                    missing.push_back(&patch);
+                }
+                ++it;
+            }
+            make_patches(registry, entity, ground, bodies, missing, jobs);
+        }
+        ground_ms += timer.elapsed_seconds() * 1000.0;
+    }
+
+    void make_patches(const ecs::Registry& registry, ecs::Entity entity, const Ground& ground,
+                      JPH::BodyInterface& bodies, const std::vector<GroundPatch*>& missing,
+                      JobSystem* jobs) {
+        if (missing.empty()) {
+            return;
+        }
+        std::vector<std::optional<Result<detail::GroundShape>>> shapes(missing.size());
+        auto make = [&](u32 begin, u32 end, u32 /*thread*/) {
+            for (u32 i = begin; i < end; ++i) {
+                shapes[i] = detail::make_ground_shape(*ground.surface, missing[i]->key, jobs);
+            }
+        };
+        const auto count = static_cast<u32>(missing.size());
+        if (jobs != nullptr && count > 1) {
+            jobs->parallel_for(count, 1, make);
+        } else {
+            make(0, count, 0);
+        }
+        // Into the space in order, on this thread: Jolt numbers bodies as they come.
+        for (usize i = 0; i < missing.size(); ++i) {
+            const Result<detail::GroundShape>& made = *shapes[i];
+            if (!made) {
+                PLATO_LOG_ERROR("Ground: {}: {}", describe(registry, entity), made.error());
+                continue;
+            }
+            JPH::BodyCreationSettings settings(
+                made->shape.GetPtr(),
+                to_jolt_position(ground.position + ground.rotation * made->origin),
+                to_jolt(ground.rotation), JPH::EMotionType::Static, object_layers::still);
+            settings.mUserData = entity_data(entity) | ground_bit;
+            // A ball coming down on flat ground would otherwise be kicked by the edges
+            // between its triangles.
+            settings.mEnhancedInternalEdgeRemoval = true;
+            settings.mFriction = static_cast<float>(ground.friction);
+            settings.mRestitution = static_cast<float>(ground.restitution);
+            const JPH::Body* body = bodies.CreateBody(settings);
+            if (body == nullptr) {
+                PLATO_LOG_ERROR("Ground: no room for a patch of {}: its space is full ({} bodies)",
+                                describe(registry, entity), desc.max_bodies);
+                continue;
+            }
+            bodies.AddBody(body->GetID(), JPH::EActivation::DontActivate);
+            missing[i]->body = body->GetID();
+            ++ground_made;
+        }
+    }
+
+    /// Which patches a body needs for a step of `h`, unless what it has will do.
+    void look_for_ground(const ecs::Registry& registry, ecs::Entity entity, Link& link, f64 h) {
+        JPH::BodyInterface& bodies = spaces.at(link.space).system->GetBodyInterface();
+        if (link.ground.free >= 0.0 && !bodies.IsActive(link.body)) {
+            return; // asleep where it was
+        }
+        dvec3 x = from_jolt(bodies.GetCenterOfMassPosition(link.body));
+        dvec3 v = from_jolt(bodies.GetLinearVelocity(link.body));
+        constexpr f64 pushed = 0.05; // m: what gravity and contacts may add in the step
+        if (link.ground.outside(x) <= link.ground.free &&
+            link.ground.outside(x + h * v) + pushed <= link.ground.free) {
+            return;
+        }
+        GroundLink now{.ground = ecs::null_entity,
+                       .patches = {},
+                       .from = x,
+                       .ahead = dvec3(0.0),
+                       .free = std::numeric_limits<f64>::infinity()}; // no ground here
+        const f64 travel = glm::length(v) * h + pushed;
+        f64 clear = 0.0;
+        f64 next_clear = 0.0;
+        if (auto* nearest = nearest_ground(link.space, x, clear, next_clear); nearest != nullptr) {
+            const JPH::AABox box = bodies.GetShape(link.body)->GetLocalBounds(); // about its centre
+            const f64 bound =
+                static_cast<f64>(JPH::Vec3::sMax(box.mMin.Abs(), box.mMax.Abs()).Length());
+            now.free = clear - bound;
+            if (now.free < travel) {
+                Ground& ground = nearest->second;
+                f64 gap = ground.over(x).altitude - bound;
+                if (gap < -2.0 * bound) {
+                    const dvec3 up = ground.over(x).up;
+                    dig_out(registry, entity, link, -gap, up);
+                    x -= gap * up;
+                    v -= std::min(glm::dot(v, up), 0.0) * up;
+                    now.from = x;
+                    gap = 0.0;
+                }
+                // How far it is sure to be free, any way it goes: as far as the ground,
+                // however steep, cannot have risen to it.
+                const f64 least = std::max(1.0, 2.0 * travel);
+                now.free = 0.9 * gap;
+                while (now.free >= least &&
+                       gap - now.free <= ground.surface->rise(bound + now.free)) {
+                    now.free *= 0.7;
+                }
+                if (now.free < least) {
+                    // Along its way instead, for this step or, if it is slow, some more.
+                    const f64 speed = glm::length(v);
+                    now.free = std::max(1.0, 0.1 * bound);
+                    now.ahead = v * std::max(h, std::min(0.25, 8.0 / std::max(speed, 1e-3)));
+                    if (!patches_along(ground, now, bound) &&
+                        link.ground.patches.size() < desc.max_ground_patches) {
+                        PLATO_LOG_WARN("Ground: {} reaches over more than {} patches: it has the "
+                                       "nearest only",
+                                       describe(registry, entity), desc.max_ground_patches);
+                    }
+                }
+            }
+            if (now.ahead == dvec3(0.0)) {
+                now.free = std::min(now.free, std::max(next_clear - bound, travel));
+            }
+            for (const u64 packed : now.patches) {
+                ++nearest->second.patches.at(packed).users;
+            }
+            now.ground = now.patches.empty() ? ecs::null_entity : nearest->first;
+        }
+        if (const bool sweep = link.continuous || !now.patches.empty(); sweep != link.swept) {
+            bodies.SetMotionQuality(link.body, sweep ? JPH::EMotionQuality::LinearCast
+                                                     : JPH::EMotionQuality::Discrete);
+            link.swept = sweep;
+        }
+        leave_ground(link); // after the new ones are held, so what stays is not made again
+        link.ground = std::move(now);
+    }
+
+    /// The patches a body reaching `bound` metres may touch along its way: into `link`, and
+    /// into the ground's if they are new to it. False if that is more than it may have.
+    bool patches_along(Ground& ground, GroundLink& link, f64 bound) const {
+        const f64 length = glm::length(link.ahead);
+        const f64 stride = std::max(terrain::patch_size(*ground.surface, ground.level), bound);
+        const auto parts = static_cast<u32>(std::clamp(std::ceil(length / stride), 1.0, 4096.0));
+        const f64 reach = bound + link.free + 0.5 * length / parts;
+        std::set<u64> found;
+        std::vector<terrain::PatchKey> keys;
+        for (u32 part = 0; part < parts; ++part) {
+            const dvec3 at = link.from + link.ahead * ((part + 0.5) / parts);
+            const Ground::Over over = ground.over(at);
+            if (over.altitude - reach > ground.surface->rise(reach)) {
+                continue; // too high there
+            }
+            const usize room = desc.max_ground_patches - found.size();
+            const bool all =
+                terrain::patches_near(*ground.surface, glm::conjugate(ground.rotation) * over.up,
+                                      reach, ground.level, std::max(room, usize{1}), keys);
+            for (const terrain::PatchKey& key : keys) {
+                if (found.insert(key.packed()).second) {
+                    ground.patches[key.packed()].key = key;
+                    link.patches.push_back(key.packed());
+                }
+            }
+            if (!all || found.size() >= desc.max_ground_patches) {
+                return false;
+            }
+            if (over.altitude < -reach) {
+                break; // under the ground by then: it is stopped before
+            }
+        }
+        return true;
+    }
+
+    /// Raises a body found wholly under the ground by `lift` metres, onto it, no longer
+    /// falling.
+    void dig_out(const ecs::Registry& registry, ecs::Entity entity, const Link& link, f64 lift,
+                 const dvec3& up) {
+        JPH::BodyInterface& bodies = spaces.at(link.space).system->GetBodyInterface();
+        const dvec3 v = from_jolt(bodies.GetLinearVelocity(link.body));
+        bodies.SetPosition(link.body, bodies.GetPosition(link.body) + to_jolt_position(lift * up),
+                           JPH::EActivation::Activate);
+        bodies.SetLinearVelocity(link.body, to_jolt(v - std::min(glm::dot(v, up), 0.0) * up));
+        ++dug_out;
+        PLATO_LOG_WARN("Ground: {} was {:.1f} m under the ground: set back on it",
+                       describe(registry, entity), lift);
+    }
+
     // --- Across frames (ADR 0032) ---------------------------------------------------------
 
     /// Moves each dynamic body that has left its frame, or come within another's extent,
@@ -1877,6 +2347,7 @@ struct PhysicsWorld::Impl {
     void sync_in(ecs::World& world) {
         ecs::Registry& registry = world.registry();
         frames = sim::Frames::now(registry);
+        sync_grounds(registry);
         // Bodies whose entity, or its plato.RigidBody, is gone.
         for (auto it = links.begin(); it != links.end();) {
             if (!registry.valid(it->first) ||
@@ -2039,10 +2510,13 @@ void PhysicsWorld::step(ecs::World& world, f64 dt, f64 normal_dt, JobSystem* job
     impl.last_steps = 0;
     impl.impacts.clear();
     impl.broken.clear();
+    impl.ground_made = 0;
+    impl.ground_ms = 0.0;
     if (dt > 0.0) {
         impl.prepare_gravity(world.registry());
         JPH::JobSystem& jolt_jobs = impl.jolt_jobs_for(jobs);
         for (u32 i = 0; i < steps; ++i) {
+            impl.update_grounds(world.registry(), step, jobs);
             impl.apply_craft(step);
             impl.apply_gravity(step);
             for (auto& [frame, space] : impl.spaces) {
@@ -2083,11 +2557,36 @@ PhysicsStats PhysicsWorld::stats() const {
     for (const auto& [frame, space] : impl_->spaces) {
         spaces += space.bodies > 0 ? 1 : 0;
     }
+    u32 patches = 0;
+    for (const auto& [entity, ground] : impl_->grounds) {
+        patches += static_cast<u32>(ground.patches.size());
+    }
     return {.spaces = spaces,
             .bodies = bodies,
             .awake = impl_->awake(),
             .steps = impl_->last_steps,
-            .joints = static_cast<u32>(impl_->joints.size())};
+            .joints = static_cast<u32>(impl_->joints.size()),
+            .ground_patches = patches,
+            .ground_made = impl_->ground_made,
+            .ground_ms = impl_->ground_ms,
+            .dug_out = impl_->dug_out};
+}
+
+std::optional<GroundBelow> PhysicsWorld::ground_below(ecs::Entity frame, const dvec3& position,
+                                                      f64 within) const {
+    f64 clear = 0.0;
+    f64 next_clear = 0.0;
+    const auto* nearest = impl_->nearest_ground(frame, position, clear, next_clear);
+    if (nearest == nullptr || clear > within) {
+        return std::nullopt;
+    }
+    const Ground::Over over = nearest->second.over(position);
+    return GroundBelow{.ground = nearest->first, .up = over.up, .altitude = over.altitude};
+}
+
+std::string PhysicsWorld::ground_refusal(ecs::Entity ground) const {
+    const auto found = impl_->ground_refusals.find(ground);
+    return found != impl_->ground_refusals.end() ? found->second : std::string();
 }
 
 std::optional<MassProperties> PhysicsWorld::mass_of(ecs::Entity entity) const {

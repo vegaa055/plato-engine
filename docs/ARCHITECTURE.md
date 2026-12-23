@@ -61,7 +61,8 @@ plato-engine/
 │  ├─ physics/    Jolt bridge: rigid bodies and colliders, one space per frame,
 │  │              gravity in falling bubbles (tides, turning frames), craft:
 │  │              thrusters, fuel, reaction wheels, flight assist; voxel bodies
-│  │              (chunks as boxes, rebuilt on edit), impact events
+│  │              (chunks as boxes, rebuilt on edit), solid ground (ADR 0039), impact
+│  │              events
 │  ├─ voxel/      chunk storage, meshing, generation, chunks as boxes for colliders
 │  ├─ terrain/    planets' ground: heights from definitions, patches of a cube-sphere
 │  │              made on worker threads, choosing which to draw (ADR 0035)
@@ -93,17 +94,18 @@ ui ──► render ──► rhi ──► platform ──► core
  └──► ecs (world and schedule panels)
 physics ──► sim ──► ecs ──► assets ──► reflect ──► core
 physics ──► voxel   (voxel bodies' colliders; ADR 0029)
+physics ──► terrain   (planets' solid ground; ADR 0039)
 voxel  ──► geometry, reflect, core   (apps own volumes and upload the meshes; ADR 0016)
 terrain ──► geometry, reflect, core   (apps upload the patches and draw them with render; ADR 0035)
 cook   ──► geometry, assets, reflect, core   (tools and development builds; ADR 0018)
 sim    ──► ecs, reflect, core   (frames are entities; ADR 0019. Integrators: ADR 0020. N-body: ADR 0021. Probes: ADR 0022. Orbits: ADR 0023. Time warp: ADR 0024. Scenarios: ADR 0025)
 particles ──► render (a particle's layout), rhi, sim, core   (ADR 0034)
-physics ──► sim, voxel, ecs, assets, reflect, core; Jolt privately   (ADR 0026. Gravity: ADR
+physics ──► sim, voxel, terrain, ecs, assets, reflect, core; Jolt privately   (ADR 0026. Gravity: ADR
                                                               0027. Craft: ADR 0028. Collision:
                                                               ADR 0029. On rails and off:
                                                               ADR 0030. Joints and docking:
                                                               ADR 0031. Across frames:
-                                                              ADR 0032)
+                                                              ADR 0032. Ground: ADR 0039)
 ```
 
 - `sim` **never** depends on `render`, `rhi`, `platform` or `ui`.

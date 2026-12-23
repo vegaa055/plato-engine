@@ -51,10 +51,12 @@
 #include <plato/ecs/world.hpp>
 #include <plato/physics/collision.hpp>
 #include <plato/physics/craft.hpp>
+#include <plato/physics/ground.hpp>
 #include <plato/physics/joints.hpp>
 #include <plato/reflect/registry.hpp>
 #include <plato/sim/time_warp.hpp>
 
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -65,6 +67,9 @@
 
 namespace plato::assets {
 class AssetRegistry;
+}
+namespace plato::terrain {
+class SurfaceLibrary;
 }
 
 namespace plato::physics {
@@ -124,10 +129,12 @@ struct RigidBody {
 
 /// Registers plato.ColliderDef, plato.RigidBodyDef and plato.RigidBody, the craft types
 /// (craft.hpp): plato.ThrusterDef, plato.FlightAssistDef, plato.CraftDef, plato.Craft and
-/// plato.CraftControls, and plato.Joint and plato.DockingPort (joints.hpp).
+/// plato.CraftControls, plato.Joint and plato.DockingPort (joints.hpp), and
+/// plato.GroundCollider (ground.hpp), whose definitions need terrain::register_types too.
 [[nodiscard]] Result<> register_types(reflect::TypeRegistry& types);
 /// Lets world files hold plato.RigidBody, plato.Craft, plato.CraftControls, plato.Joint,
-/// plato.DockingPort and plato.Key (ecs/key.hpp, which joints name bodies by).
+/// plato.DockingPort, plato.GroundCollider and plato.Key (ecs/key.hpp, which joints name
+/// bodies by).
 [[nodiscard]] Result<> add_components(ecs::ComponentTypes& components);
 
 struct PhysicsDesc {
@@ -140,6 +147,12 @@ struct PhysicsDesc {
     /// Body-steps a tick may take before time warp is held back: an awake body in a
     /// normal tick is one.
     u32 work_per_tick = 20'000;
+    /// Where the ground's surfaces are found, shared with whatever else uses them (draws
+    /// them, say); null: physics has its own.
+    terrain::SurfaceLibrary* surfaces = nullptr;
+    /// The most patches of ground one body is given: a body hundreds of metres across, or
+    /// very fast, has only those nearest to it.
+    u32 max_ground_patches = 1024;
 };
 
 /// Adds the PhysicsWorld and RailStats resources, and the Impact, JointBroken and Docking
@@ -171,8 +184,12 @@ struct PhysicsStats {
     u32 spaces = 0;
     u32 bodies = 0;
     u32 awake = 0;
-    u32 steps = 0;  ///< normal steps the latest tick took
-    u32 joints = 0; ///< simulated
+    u32 steps = 0;          ///< normal steps the latest tick took
+    u32 joints = 0;         ///< simulated
+    u32 ground_patches = 0; ///< of ground, there for the bodies near it (ADR 0039)
+    u32 ground_made = 0;    ///< patches the latest tick made
+    f64 ground_ms = 0.0;    ///< that the latest tick took to choose and make them
+    u32 dug_out = 0;        ///< bodies found under the ground and set back on it, ever
 };
 
 /// The world's physics, behind Jolt.
@@ -215,6 +232,13 @@ public:
     [[nodiscard]] std::optional<dvec3> gravity_of(ecs::Entity entity) const;
     /// What a craft did in its latest step; nullopt if it is not a simulated craft.
     [[nodiscard]] std::optional<CraftStatus> craft_of(ecs::Entity entity) const;
+    /// The ground nearest to `position` in `frame`; nullopt if that frame has none, or its
+    /// highest mountain is more than `within` metres below. As of the latest step or sync().
+    [[nodiscard]] std::optional<GroundBelow>
+    ground_below(ecs::Entity frame, const dvec3& position,
+                 f64 within = std::numeric_limits<f64>::infinity()) const;
+    /// Why a plato.GroundCollider is not solid; empty if it is.
+    [[nodiscard]] std::string ground_refusal(ecs::Entity ground) const;
     /// The latest tick's impacts, step by step, each step's in entity order.
     [[nodiscard]] std::span<const Impact> impacts() const;
     /// The longest tick the bodies can take without more than work_per_tick body-steps.

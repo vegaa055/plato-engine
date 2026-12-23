@@ -334,6 +334,12 @@ TEST_CASE("components a program does not know: skipped and named, unless they ar
                                             {.components = &t.components, .skip_unknown = true});
     REQUIRE(!unknown_plato);
     CHECK(unknown_plato.error().message.find("plato.Nonsense") != std::string::npos);
+    auto harmless = ScenarioRun::start(
+        with(R"("plato.Nonsense": {})"),
+        {.components = &t.components, .skip_unknown = true, .harmless = {"plato.Nonsense"}});
+    REQUIRE(harmless);
+    CHECK((*harmless)->skipped() ==
+          std::vector<std::string>{"plato.Nonsense", "sandbox.Model", "sandbox.Spin"});
 }
 
 TEST_CASE("record names: missing, repeated, or not a gravity system") {

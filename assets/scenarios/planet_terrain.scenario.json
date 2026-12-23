@@ -23,6 +23,7 @@
             "components": {
               "plato.Transform": {},
               "plato.ReferenceFrame": { "angular_velocity": [0, 7.292115e-5, 0], "extent": 2.5e7 },
+              "plato.GroundCollider": { "terrain": "terrain.terra" },
               "sandbox.Terrain": { "terrain": "terrain.terra" } } },
           { "name": "Selene",
             "components": {
@@ -31,6 +32,7 @@
               "plato.GravitySource": { "gm": 4.9048695e12, "radius": 1.7374e6 },
               "plato.Orbit": { "elements": { "semi_major_axis": 3.84399e8, "eccentricity": 0.0549,
                                              "inclination": 0.0898, "mean_anomaly": 1.2 } },
+              "plato.GroundCollider": { "terrain": "terrain.selene" },
               "sandbox.Terrain": { "terrain": "terrain.selene" } } }
         ]
       }

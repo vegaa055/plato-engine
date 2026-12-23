@@ -114,6 +114,7 @@ add_test(NAME plato_voxel_tests COMMAND plato_voxel_tests)
 # --- plato::terrain: cube-sphere, surfaces, patches, choosing them, no cracks --------
 add_executable(plato_terrain_tests
     main.cpp
+    terrain/test_ground.cpp
     terrain/test_patch_tree.cpp
     terrain/test_terrain.cpp
 )
@@ -218,6 +219,7 @@ add_executable(plato_physics_tests
     physics/test_craft.cpp
     physics/test_crossing.cpp
     physics/test_gravity.cpp
+    physics/test_ground.cpp
     physics/test_joints.cpp
     physics/test_physics.cpp
     physics/test_rails.cpp

@@ -992,6 +992,16 @@ public:
                 toggle_pilot(); // through the craft in turn, the logging and resets with it
             }
             set_follow(true);
+            // Following keeps the camera's distance: from out of sight, come up behind it.
+            constexpr f64 in_sight = 200.0; // m
+            if (glm::length(camera_.position) > in_sight) {
+                const dquat turned =
+                    ecs::compute_world_transform(world_.registry(), entity).rotation;
+                camera_frame_ = ecs::frame_of(world_.registry(), entity);
+                camera_.position = turned * dvec3(5.0, 4.0, 14.0);
+                controller_.set_up(camera_, turned * dvec3(0.0, 1.0, 0.0), false);
+                controller_.look_at(camera_, dvec3(0.0));
+            }
             return true;
         }
         return false;

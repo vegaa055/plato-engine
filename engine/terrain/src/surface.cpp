@@ -295,6 +295,37 @@ f64 Surface::unresolved(f64 spacing) const noexcept {
     return sum;
 }
 
+f64 Surface::rise(f64 distance) const noexcept {
+    // A feature of height a and length l is no steeper than about 5 a / l, craters (whose
+    // bowls overlap) 10 a / l; and it rises by no more than its whole height, up and down.
+    const auto climb = [&](f64 amplitude, f64 length, f64 steepest) {
+        return amplitude * std::min(steepest * distance / length, 2.0);
+    };
+    f64 sum = 0.0;
+    if (heightmap_.width > 0) {
+        // Its steps are one sample long, in longitude shorter towards the poles.
+        sum = climb(1.6 * (def_.heightmap.high - def_.heightmap.low),
+                    pi * def_.radius / static_cast<f64>(heightmap_.height), 5.0);
+    }
+    for (usize i = 0; i < kinds_.size(); ++i) {
+        const TerrainLayer& layer = def_.layers[i];
+        f64 rises = 0.0;
+        f64 amplitude = layer.height;
+        f64 length = layer.feature;
+        for (u32 octave = 0; octave < layer.octaves; ++octave) {
+            rises += climb(amplitude, length, kinds_[i] == Kind::Craters ? 10.0 : 5.0);
+            amplitude *= layer.gain;
+            length *= 0.5;
+        }
+        if (layer.fade_to > layer.fade_from) {
+            // It also comes in as the ground below it rises: smoothstep's steepest is 1.5.
+            rises += layer.height * std::min(1.5 * sum / (layer.fade_to - layer.fade_from), 1.0);
+        }
+        sum += rises;
+    }
+    return std::min(sum, highest_ - lowest_);
+}
+
 Result<std::shared_ptr<const Surface>> load_surface(const TerrainDef& def,
                                                     const std::filesystem::path& definition_file) {
     Heightmap map;

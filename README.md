@@ -94,6 +94,16 @@ build\release\bin\sandbox.exe --scenario assets\scenarios\planet_terrain.scenari
 `assets/terrain/*.terrain.json`: edit one while the sandbox runs and the planet is made
 again.
 
+`landing.scenario.json` shows that ground being solid (ADR 0039). A lander comes down on the
+moon by itself, beside a heap of crates, and more crates tumble down a hill on the planet:
+
+```powershell
+build\release\bin\sandbox.exe --scenario assets\scenarios\landing.scenario.json --camera-frame Selene --over 8.53315,30.1202,6,50,-4
+```
+
+To land it yourself, give `--pilot lander` in place of the two camera options: the stats panel's
+Rigid bodies section has the height over the ground and the speed towards it.
+
 `depth_range.scenario.json` tests drawing from 1 mm to 1 AU in one picture (ADR 0036): a red
 plate behind every green one, and no red may show.
 
@@ -297,7 +307,8 @@ engine/voxel/     voxel bodies: palette-compressed 32^3 chunks in a hash map, ed
                   plato.VoxelBody definitions
 engine/terrain/   planets' ground: plato.Terrain definitions (noise, ridges, craters, a
                   heightmap, colours by height), a cube-sphere's patches made on worker
-                  threads, and the quadtree that chooses which to draw, without cracks
+                  threads, and the quadtree that chooses which to draw, without cracks;
+                  the same patches as meshes to collide with
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
                   GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
                   graphics and compute pipelines whose layouts come from reflection, buffers

@@ -1,0 +1,235 @@
+{
+  "$type": "plato.Scenario@1",
+  "$id": "scenarios.landing",
+  "duration": 86400,
+  "tick": 60,
+  "record": {"every": 3600, "bodies": ["Selene"], "relative_to": "Terra"},
+  "world": {
+    "entities": [
+      {
+        "name": "Environment",
+        "components": {"sandbox.Environment": {"def": "sandbox.environment"}}
+      },
+      {
+        "name": "Terra",
+        "components": {
+          "plato.Transform": {},
+          "plato.ReferenceFrame": {"extent": 1000000000.0},
+          "plato.GravitySource": {"gm": 398600441800000.0, "radius": 6371000.0}
+        },
+        "children": [
+          {
+            "name": "Terra's ground",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {"angular_velocity": [0, 7.292115e-05, 0], "extent": 25000000.0},
+              "plato.GroundCollider": {"terrain": "terrain.terra"},
+              "sandbox.Terrain": {"terrain": "terrain.terra"}
+            },
+            "children": [
+              {
+                "name": "hillside crate 1",
+                "components": {
+                  "plato.Transform": {"scale": [1.0, 1.0, 1.0]},
+                  "plato.RigidBody": {"def": "sandbox.bodies.crate"},
+                  "sandbox.OnGround": {"latitude": 2.0, "longitude": 59.0, "altitude": 6},
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.box",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.75, 0.5, 0.25]
+                  }
+                }
+              },
+              {
+                "name": "hillside crate 2",
+                "components": {
+                  "plato.Transform": {"scale": [1.3, 1.3, 1.3]},
+                  "plato.RigidBody": {"def": "sandbox.bodies.crate"},
+                  "sandbox.OnGround": {
+                    "latitude": 2.000036,
+                    "longitude": 59.000018,
+                    "altitude": 9,
+                    "heading": 35
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.box",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.75, 0.5, 0.25]
+                  }
+                }
+              },
+              {
+                "name": "hillside crate 3",
+                "components": {
+                  "plato.Transform": {"scale": [1.6, 1.6, 1.6]},
+                  "plato.RigidBody": {"def": "sandbox.bodies.crate"},
+                  "sandbox.OnGround": {
+                    "latitude": 2.000072,
+                    "longitude": 59.000036,
+                    "altitude": 12,
+                    "heading": 70
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.box",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.75, 0.5, 0.25]
+                  }
+                }
+              },
+              {
+                "name": "hillside ball",
+                "components": {
+                  "plato.Transform": {"scale": [1.0, 1.0, 1.0]},
+                  "plato.RigidBody": {"def": "sandbox.bodies.ball"},
+                  "sandbox.OnGround": {"latitude": 1.999946, "longitude": 59, "altitude": 3},
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.icosphere",
+                    "material": "sandbox.materials.plastic",
+                    "tint": [0.7, 0.12, 0.08]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Selene",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {},
+              "plato.GravitySource": {"gm": 4904869500000.0, "radius": 1737400.0},
+              "plato.Orbit": {
+                "elements": {
+                  "semi_major_axis": 384399000.0,
+                  "eccentricity": 0.0549,
+                  "inclination": 0.0898,
+                  "mean_anomaly": 1.2
+                }
+              },
+              "plato.GroundCollider": {"terrain": "terrain.selene"},
+              "sandbox.Terrain": {"terrain": "terrain.selene"}
+            },
+            "children": [
+              {
+                "name": "lander",
+                "prefab": "sandbox.prefabs.lander",
+                "components": {
+                  "sandbox.OnGround": {
+                    "latitude": 8.5333,
+                    "longitude": 30.12,
+                    "altitude": 150,
+                    "heading": 30,
+                    "velocity": [6, -15, -4]
+                  },
+                  "plato.Focus": {}
+                }
+              },
+              {
+                "name": "supply crate 1",
+                "components": {
+                  "plato.Transform": {"scale": [1.2, 1.2, 1.2]},
+                  "plato.RigidBody": {"def": "sandbox.bodies.crate"},
+                  "sandbox.OnGround": {"latitude": 8.533762, "longitude": 30.1204, "altitude": 3},
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.box",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.75, 0.5, 0.25]
+                  }
+                }
+              },
+              {
+                "name": "supply crate 2",
+                "components": {
+                  "plato.Transform": {"scale": [1.2, 1.2, 1.2]},
+                  "plato.RigidBody": {"def": "sandbox.bodies.crate"},
+                  "sandbox.OnGround": {
+                    "latitude": 8.533795,
+                    "longitude": 30.120414,
+                    "altitude": 5,
+                    "heading": 20
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.box",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.75, 0.5, 0.25]
+                  }
+                }
+              },
+              {
+                "name": "supply crate 3",
+                "components": {
+                  "plato.Transform": {"scale": [1.6, 1.6, 1.6]},
+                  "plato.RigidBody": {"def": "sandbox.bodies.crate"},
+                  "sandbox.OnGround": {
+                    "latitude": 8.533768,
+                    "longitude": 30.120484,
+                    "altitude": 4,
+                    "heading": 40
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.box",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.75, 0.5, 0.25]
+                  }
+                }
+              },
+              {
+                "name": "supply crate 4",
+                "components": {
+                  "plato.Transform": {"scale": [0.8, 0.8, 0.8]},
+                  "plato.RigidBody": {"def": "sandbox.bodies.crate"},
+                  "sandbox.OnGround": {
+                    "latitude": 8.533861,
+                    "longitude": 30.1203,
+                    "altitude": 8,
+                    "heading": 60
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.box",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.75, 0.5, 0.25]
+                  }
+                }
+              },
+              {
+                "name": "supply crate 5",
+                "components": {
+                  "plato.Transform": {"scale": [0.8, 0.8, 0.8]},
+                  "plato.RigidBody": {"def": "sandbox.bodies.crate"},
+                  "sandbox.OnGround": {
+                    "latitude": 8.533854,
+                    "longitude": 30.12031,
+                    "altitude": 10,
+                    "heading": 80
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.box",
+                    "material": "sandbox.materials.chalk",
+                    "tint": [0.75, 0.5, 0.25]
+                  }
+                }
+              },
+              {
+                "name": "ball",
+                "components": {
+                  "plato.Transform": {"scale": [1.0, 1.0, 1.0]},
+                  "plato.RigidBody": {"def": "sandbox.bodies.ball"},
+                  "sandbox.OnGround": {
+                    "latitude": 8.53396,
+                    "longitude": 30.1208,
+                    "altitude": 2,
+                    "velocity": [0, 3, -6]
+                  },
+                  "sandbox.Model": {
+                    "mesh": "sandbox.meshes.icosphere",
+                    "material": "sandbox.materials.plastic",
+                    "tint": [0.7, 0.12, 0.08]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

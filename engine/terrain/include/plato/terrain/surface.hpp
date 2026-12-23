@@ -52,6 +52,9 @@ public:
     [[nodiscard]] f64 highest() const noexcept { return highest_; }
     /// About how far the surface may stray from vertices `spacing` metres apart.
     [[nodiscard]] f64 unresolved(f64 spacing) const noexcept;
+    /// More than the surface rises over `distance` metres along it, anywhere: from the
+    /// steepest each layer can be, so usually several times more.
+    [[nodiscard]] f64 rise(f64 distance) const noexcept;
 
 private:
     enum class Kind : u8 { Fbm, Ridged, Craters };

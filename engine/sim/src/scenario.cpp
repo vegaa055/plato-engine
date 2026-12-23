@@ -394,8 +394,9 @@ Result<std::unique_ptr<ScenarioRun>> ScenarioRun::start(const ScenarioDef& scena
     std::vector<std::string>& skipped = run->skipped_;
     ecs::SpawnContext spawning{.components = context.components, .assets = context.assets};
     if (context.skip_unknown) {
-        spawning.skip_unknown = [&skipped](std::string_view type) {
-            if (type.starts_with("plato.")) {
+        spawning.skip_unknown = [&skipped, &context](std::string_view type) {
+            if (type.starts_with("plato.") &&
+                std::ranges::find(context.harmless, type) == context.harmless.end()) {
                 return false;
             }
             if (std::find(skipped.begin(), skipped.end(), type) == skipped.end()) {

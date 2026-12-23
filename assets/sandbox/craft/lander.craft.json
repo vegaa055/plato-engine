@@ -1,0 +1,131 @@
+{
+  "$type": "plato.CraftDef@1",
+  "$id": "sandbox.craft.lander",
+  "dry_mass": 4500,
+  "fuel": 1500,
+  "thrusters": [
+    {"def": "sandbox.thrusters.main", "position": [0, -0.7, 0], "direction": [0, 1, 0]},
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [-1.3, 0.0, 0.0],
+      "direction": [0, -1, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [-1.3, 0.0, 0.0],
+      "direction": [0, 1, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [1.3, 0.0, 0.0],
+      "direction": [0, -1, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [1.3, 0.0, 0.0],
+      "direction": [0, 1, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [-1.3, 0.0, 0.0],
+      "direction": [0, 0, -1]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [-1.3, 0.0, 0.0],
+      "direction": [0, 0, 1]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [1.3, 0.0, 0.0],
+      "direction": [0, 0, -1]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [1.3, 0.0, 0.0],
+      "direction": [0, 0, 1]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, -1.3, 0.0],
+      "direction": [-1, 0, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, -1.3, 0.0],
+      "direction": [1, 0, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 1.3, 0.0],
+      "direction": [-1, 0, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 1.3, 0.0],
+      "direction": [1, 0, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, -1.3, 0.0],
+      "direction": [0, 0, -1]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, -1.3, 0.0],
+      "direction": [0, 0, 1]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 1.3, 0.0],
+      "direction": [0, 0, -1]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 1.3, 0.0],
+      "direction": [0, 0, 1]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 0.0, -1.3],
+      "direction": [-1, 0, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 0.0, -1.3],
+      "direction": [1, 0, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 0.0, 1.3],
+      "direction": [-1, 0, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 0.0, 1.3],
+      "direction": [1, 0, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 0.0, -1.3],
+      "direction": [0, -1, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 0.0, -1.3],
+      "direction": [0, 1, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 0.0, 1.3],
+      "direction": [0, -1, 0]
+    },
+    {
+      "def": "sandbox.thrusters.rcs",
+      "position": [0.0, 0.0, 1.3],
+      "direction": [0, 1, 0]
+    }
+  ],
+  "wheels": {"torque": [6000, 6000, 6000], "momentum": 20000},
+  "assist": "sandbox.assist.lander"
+}

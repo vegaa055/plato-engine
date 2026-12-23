@@ -1,0 +1,73 @@
+{
+  "$type": "plato.ColliderDef@1",
+  "$id": "sandbox.colliders.lander",
+  "shapes": [
+    {"kind": "box", "half_extents": [1.2, 0.6, 1.2]},
+    {
+      "kind": "box",
+      "half_extents": [0.8, 0.55, 0.8],
+      "position": [0, 1.15, 0],
+      "density": 250
+    },
+    {
+      "kind": "capsule",
+      "radius": 0.07,
+      "half_height": 0.896117,
+      "position": [-1.5, -0.995, -1.5],
+      "rotation": [0.9422230882655594, 0.2368709057053142, 0.0, -0.2368709057053142],
+      "density": 400
+    },
+    {
+      "kind": "cylinder",
+      "radius": 0.35,
+      "half_height": 0.06,
+      "position": [-1.9, -1.74, -1.9],
+      "density": 400
+    },
+    {
+      "kind": "capsule",
+      "radius": 0.07,
+      "half_height": 0.896117,
+      "position": [-1.5, -0.995, 1.5],
+      "rotation": [0.9422230882655594, -0.2368709057053142, 0.0, -0.2368709057053142],
+      "density": 400
+    },
+    {
+      "kind": "cylinder",
+      "radius": 0.35,
+      "half_height": 0.06,
+      "position": [-1.9, -1.74, 1.9],
+      "density": 400
+    },
+    {
+      "kind": "capsule",
+      "radius": 0.07,
+      "half_height": 0.896117,
+      "position": [1.5, -0.995, -1.5],
+      "rotation": [0.9422230882655594, 0.2368709057053142, 0.0, 0.2368709057053142],
+      "density": 400
+    },
+    {
+      "kind": "cylinder",
+      "radius": 0.35,
+      "half_height": 0.06,
+      "position": [1.9, -1.74, -1.9],
+      "density": 400
+    },
+    {
+      "kind": "capsule",
+      "radius": 0.07,
+      "half_height": 0.896117,
+      "position": [1.5, -0.995, 1.5],
+      "rotation": [0.9422230882655594, -0.2368709057053142, 0.0, 0.2368709057053142],
+      "density": 400
+    },
+    {
+      "kind": "cylinder",
+      "radius": 0.35,
+      "half_height": 0.06,
+      "position": [1.9, -1.74, 1.9],
+      "density": 400
+    }
+  ]
+}

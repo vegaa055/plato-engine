@@ -7,6 +7,8 @@
 //     this time), and physics makes its body there next tick;
 //   - demoted: its Coast's velocity becomes the body's, or its Orbit's elements are worked
 //     out from where it is and how it moves, with this time as their epoch.
+// A body close to solid ground (ADR 0039), or about to be, is off its rails wherever the
+// foci are: rails go through the ground, and a craft that has landed is to stay landed.
 // Its position is its Transform's either way, and its rotation and angular velocity stay
 // in its Transform and RigidBody: on rails it turns at that angular velocity.
 #include "rail_switch.hpp"
@@ -17,6 +19,7 @@
 #include <plato/ecs/world_file.hpp>
 #include <plato/physics/bodies.hpp>
 #include <plato/sim/frames.hpp>
+#include <plato/sim/nbody.hpp>
 #include <plato/sim/orbit.hpp>
 #include <plato/sim/rails.hpp>
 
@@ -45,19 +48,75 @@ struct Placed {
     f64 reach = 1.0;
 };
 
-void promote(ecs::Registry& registry, ecs::Entity entity, f64 now, RailStats& stats) {
-    auto& rails = registry.get<sim::RailSwitch>(entity);
-    auto& body = registry.get<RigidBody>(entity);
+/// How a body on its rails moves now.
+dvec3 rail_velocity(const ecs::Registry& registry, ecs::Entity entity, f64 now) {
     if (const auto* coast = registry.try_get<sim::Coast>(entity)) {
-        body.velocity = coast->velocity;
-    } else if (const auto* orbit = registry.try_get<sim::Orbit>(entity)) {
-        const f64 gm = sim::orbit_gm(registry, entity);
-        body.velocity =
-            gm > 0.0 ? sim::state_of(orbit->elements, gm, now - orbit->epoch).velocity : dvec3(0.0);
+        return coast->velocity;
     }
+    if (const auto* orbit = registry.try_get<sim::Orbit>(entity)) {
+        const f64 gm = sim::orbit_gm(registry, entity);
+        if (gm > 0.0) {
+            return sim::state_of(orbit->elements, gm, now - orbit->epoch).velocity;
+        }
+    }
+    return dvec3(0.0);
+}
+
+/// What a body on its rails goes round: its orbit's gravitational parameter, or its
+/// parent's. 0 if nothing pulls it.
+f64 rail_gm(const ecs::Registry& registry, ecs::Entity entity) {
+    if (registry.all_of<sim::Orbit>(entity)) {
+        return sim::orbit_gm(registry, entity);
+    }
+    const ecs::Entity parent = ecs::parent_of(registry, entity);
+    const auto* source =
+        parent != ecs::null_entity ? registry.try_get<sim::GravitySource>(parent) : nullptr;
+    return source != nullptr ? source->gm : 0.0;
+}
+
+/// Whether a body falling freely comes within `margin` metres of the ground in the next
+/// `dt` seconds. By its path, not its speed: at a high time warp a tick is long, and an
+/// orbit that only comes lower in it is not a landing.
+bool meets_ground(const PhysicsWorld* physics, ecs::Entity frame, const sim::StateVector& state,
+                  f64 gm, f64 margin, f64 dt) {
+    if (physics == nullptr) {
+        return false;
+    }
+    const auto below = physics->ground_below(frame, state.position);
+    if (!below) {
+        return false; // no ground in its frame
+    }
+    if (below->altitude < margin) {
+        return true;
+    }
+    const sim::Conic path = gm > 0.0 ? sim::Conic(state, gm) : sim::Conic();
+    constexpr int looks = 16;
+    for (int look = 1; look <= looks; ++look) {
+        const f64 later = dt * look / looks;
+        const dvec3 there =
+            gm > 0.0 ? path.at(later).position : state.position + later * state.velocity;
+        if (!std::isfinite(glm::dot(there, there))) {
+            return true; // a straight fall, all the way to the centre
+        }
+        const auto then = physics->ground_below(frame, there, margin);
+        if (then && then->altitude < margin) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// m: taken off its rails under the first, and not put back on them under the second.
+constexpr f64 close_to_ground = 1000.0;
+constexpr f64 clear_of_ground = 1500.0;
+
+void promote(ecs::Registry& registry, ecs::Entity entity, f64 now, RailStats& stats,
+             std::string_view why) {
+    auto& rails = registry.get<sim::RailSwitch>(entity);
+    registry.get<RigidBody>(entity).velocity = rail_velocity(registry, entity, now);
     rails.off_rails = true;
     ++stats.promotions;
-    PLATO_LOG_INFO("Rails: {} leaves its rails, near the action", name_of(registry, entity));
+    PLATO_LOG_INFO("Rails: {} leaves its rails, {}", name_of(registry, entity), why);
 }
 
 /// Puts a body back on its rails; false (with why) if its orbit cannot be worked out.
@@ -146,6 +205,12 @@ void switch_rails(ecs::World& world, const ecs::SystemContext& context) {
                 demote(registry, entity, now, stats, "as physics will not take it");
             } else if (nearest > rails.demote && physics != nullptr && physics->joined(entity)) {
                 // Held to other bodies: off its rails until it is free (ADR 0031).
+            } else if (nearest > rails.demote &&
+                       meets_ground(physics, frame,
+                                    {.position = transform.position,
+                                     .velocity = registry.get<RigidBody>(entity).velocity},
+                                    rail_gm(registry, entity), clear_of_ground, context.dt)) {
+                // Landed, or about to.
             } else if (nearest > rails.demote) {
                 demote(registry, entity, now, stats, "far from the action");
             }
@@ -157,8 +222,15 @@ void switch_rails(ecs::World& world, const ecs::SystemContext& context) {
                 transform.rotation = glm::normalize(glm::angleAxis(rate * context.dt, spin / rate) *
                                                     transform.rotation);
             }
-            if (nearest < rails.promote && !stats.held.contains(entity)) {
-                promote(registry, entity, now, stats);
+            if (stats.held.contains(entity)) {
+                // Physics will not take it.
+            } else if (nearest < rails.promote) {
+                promote(registry, entity, now, stats, "near the action");
+            } else if (meets_ground(physics, frame,
+                                    {.position = transform.position,
+                                     .velocity = rail_velocity(registry, entity, now)},
+                                    rail_gm(registry, entity), close_to_ground, context.dt)) {
+                promote(registry, entity, now, stats, "close to the ground");
             }
         }
         ++(registry.get<sim::RailSwitch>(entity).off_rails ? stats.off_rails : stats.on_rails);

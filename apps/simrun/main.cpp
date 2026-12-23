@@ -155,7 +155,10 @@ int run(const Options& options) {
                                                        .assets = &*registry,
                                                        .jobs = options.parallel ? &*jobs : nullptr,
                                                        .prepare = prepare,
-                                                       .skip_unknown = true});
+                                                       .skip_unknown = true,
+                                                       // Only rigid bodies meet the ground, and
+                                                       // a scenario with any is refused here.
+                                                       .harmless = {"plato.GroundCollider"}});
     if (!started) {
         eprintln("simrun: {}: {}", options.scenario.string(), started.error().message);
         return EXIT_FAILURE;

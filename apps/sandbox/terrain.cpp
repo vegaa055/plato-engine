@@ -70,11 +70,12 @@ void take_in(TerrainPlanet& planet, render::Renderer& renderer, const terrain::P
 /// Makes the planet's ground from its definition as it is now: the surface, and the six
 /// whole faces, so there is something to draw at once.
 void make_planet(TerrainRendering& rendering, TerrainPlanet& planet, render::Renderer& renderer,
-                 const std::filesystem::path& definition, f64 detail, JobSystem* jobs) {
+                 terrain::SurfaceLibrary& surfaces, const std::filesystem::path& definition,
+                 f64 detail, JobSystem* jobs) {
     const Stopwatch timer;
     const terrain::TerrainDef& def = *planet.def;
     planet.version = planet.def.version();
-    auto surface = terrain::load_surface(def, definition);
+    auto surface = surfaces.get(planet.name, planet.version, def, definition);
     if (!surface) {
         // The ground there was, if any, stays.
         PLATO_LOG_ERROR("Terrain {}: {}", planet.name, surface.error());
@@ -135,9 +136,9 @@ void update_planets(ecs::World& world, TerrainRendering& rendering, render::Rend
         }
         if (planet.def.ready() && planet.def.version() != planet.version) {
             const assets::AssetInfo* info = assets.find(planet.def.id());
-            make_planet(rendering, planet, renderer,
-                        info != nullptr ? info->path : std::filesystem::path(), terrain.detail,
-                        jobs);
+            make_planet(
+                rendering, planet, renderer, *world.resources().get<SceneServices>().surfaces,
+                info != nullptr ? info->path : std::filesystem::path(), terrain.detail, jobs);
         }
         if (planet.tree) {
             planet.tree->set_detail(terrain.detail);

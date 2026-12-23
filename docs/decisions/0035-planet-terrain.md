@@ -80,8 +80,8 @@ after a jump from nowhere; the coarse ones come first.
 
 ## Consequences
 
-- **Nothing collides with it yet.** Craft pass through the ground; only the camera is held
-  above it.
+- **By itself it is only drawn.** Rigid bodies land on it where the planet has a
+  `plato.GroundCollider` (ADR 0039).
 - **It receives shadows and casts none.** Slopes are shaded and the planet has a night side,
   but a mountain throws no shadow on the valley.
 - **There is no air** (atmospheric scattering is Phase 7.4), so horizons are hard and black.

@@ -250,6 +250,12 @@ void rigid_body_ui(ecs::World& world) {
     }
     text(std::format("{} bodies in {} spaces, {} awake, {} joints; {} steps last tick",
                      stats.bodies, stats.spaces, stats.awake, stats.joints, stats.steps));
+    if (stats.ground_patches > 0 || stats.dug_out > 0) {
+        text(std::format("ground: {} patches; {} made last tick, in {:.2f} ms{}",
+                         stats.ground_patches, stats.ground_made, stats.ground_ms,
+                         stats.dug_out > 0 ? std::format("; {} bodies dug out", stats.dug_out)
+                                           : std::string()));
+    }
     const auto space = [&](ecs::Entity frame, std::string_view name) {
         const physics::BodyTotals totals = physics->totals(frame);
         if (totals.bodies > 0) {
@@ -279,6 +285,15 @@ void rigid_body_ui(ecs::World& world) {
         ImGui::SeparatorText(name != nullptr ? name->value.c_str() : "craft");
         text(std::format("{:.0f} kg, {:.1f} kg of fuel: {:.1f} m/s of delta-v left", status->mass,
                          status->fuel, status->delta_v));
+        if (const auto* at = world.registry().try_get<ecs::Transform>(entity)) {
+            if (const auto below =
+                    physics->ground_below(ecs::parent_of(world.registry(), entity), at->position)) {
+                const dvec3 v = world.registry().get<physics::RigidBody>(entity).velocity;
+                const f64 climb = glm::dot(v, below->up);
+                text(std::format("{:.1f} m over the ground, {:+.1f} m/s up, {:.1f} m/s across",
+                                 below->altitude, climb, glm::length(v - climb * below->up)));
+            }
+        }
         if (status->carried > 0.0) {
             text(std::format("carrying {:.0f} kg fixed to it", status->carried));
         }

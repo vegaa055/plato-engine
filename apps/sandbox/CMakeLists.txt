@@ -1,4 +1,4 @@
-add_executable(plato_sandbox main.cpp damage.cpp diagnostics.cpp orbit_lab.cpp orbits.cpp particles.cpp scene.cpp screenshot.cpp terrain.cpp tour.cpp voxels.cpp)
+add_executable(plato_sandbox main.cpp damage.cpp diagnostics.cpp landing.cpp orbit_lab.cpp orbits.cpp particles.cpp scene.cpp screenshot.cpp terrain.cpp tour.cpp voxels.cpp)
 set_target_properties(plato_sandbox PROPERTIES OUTPUT_NAME sandbox)
 target_link_libraries(plato_sandbox PRIVATE plato::core plato::platform plato::runtime plato::ecs plato::reflect plato::assets plato::render plato::ui plato::voxel plato::terrain plato::cook plato::sim plato::astro plato::physics plato::particles)
 plato_set_compile_options(plato_sandbox)
