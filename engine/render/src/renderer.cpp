@@ -25,12 +25,14 @@
 #include "exposure.hpp"
 #include "film_pass.hpp"
 #include "lit_set.hpp"
+#include "media_pass.hpp"
 #include "mesh_pass.hpp"
 #include "particle_pass.hpp"
 #include "render_graph.hpp"
 #include "shadow_cascades.hpp"
 #include "shadow_pass.hpp"
 #include "sky_pass.hpp"
+#include "space_data.hpp"
 #include "terrain_pass.hpp"
 
 namespace plato::render {
@@ -66,6 +68,7 @@ struct FrameSlot {
     rhi::Buffer mesh_data;
     rhi::Buffer debug_data;   ///< this frame's debug line vertices
     rhi::Buffer terrain_data; ///< this frame's terrain: which patches, seen from where
+    rhi::Buffer space_data;   ///< and what is in space, and its particle clouds
     /// A capture's pixels, copied from the swapchain image by this slot's last frame.
     rhi::Buffer capture;
     bool capture_pending = false;
@@ -76,7 +79,8 @@ struct FrameSlot {
     rhi::DescriptorPool pass_sets; ///< for the images of this frame's passes
 };
 
-/// The images a frame's passes read, with room to spare: bloom's, twice, and the film's.
+/// The images a frame's passes read, with room to spare: bloom's, twice, the film's, and the
+/// depth for each planet's air and each nebula.
 constexpr u32 max_pass_sets = 64;
 
 /// Whether a swapchain format can be captured, and whether it is BGRA (else RGBA).
@@ -111,6 +115,8 @@ struct Renderer::Impl {
     std::optional<ParticlePass> particle_pass;
     std::optional<DebugPass> debug_pass;
     std::optional<FilmPass> film; ///< without it a frame is a plain clear
+    std::optional<MediaPass> media_pass;
+    SpaceData space;
     ExposureControl exposure;
     rhi::BufferHeap mesh_heap; ///< the meshes' vertices, meshlets and indices
     MeshStore meshes;
@@ -138,6 +144,7 @@ struct Renderer::Impl {
     explicit Impl(rhi::Device&& created) noexcept
         : device(std::move(created))
         , uploader(device)
+        , space(device)
         , mesh_heap(device, {.name = "Meshes",
                              .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                                       VK_BUFFER_USAGE_INDEX_BUFFER_BIT}) {}
@@ -161,6 +168,7 @@ struct Renderer::Impl {
             frame.mesh_data = {};
             frame.debug_data = {};
             frame.terrain_data = {};
+            frame.space_data = {};
             frame.capture = {};
             frame.meter = {};
             frame.cull_counts = {};
@@ -170,6 +178,8 @@ struct Renderer::Impl {
         profiler = {};
         debug_pass.reset();
         film.reset();
+        media_pass.reset();
+        space.clear();
         particle_pass.reset();
         terrain_pass.reset();
         cull_pass.reset();
@@ -247,10 +257,12 @@ Result<void> Renderer::Impl::create_frame_slots(u32 count) {
         }
         frame.image_acquired = *semaphore;
 
-        const VkDescriptorPoolSize size{.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                        .descriptorCount = 2 * max_pass_sets};
+        const VkDescriptorPoolSize sizes[]{
+            {.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+             .descriptorCount = 2 * max_pass_sets},
+            {.type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .descriptorCount = max_pass_sets}};
         auto sets = rhi::DescriptorPool::create(device, std::format("Frame {} pass sets", i),
-                                                max_pass_sets, std::span(&size, 1));
+                                                max_pass_sets, sizes);
         if (!sets) {
             return std::unexpected(sets.error());
         }
@@ -329,6 +341,11 @@ void Renderer::Impl::reload_shaders() {
     if (particle_pass) {
         fixed(particle_pass->pipeline());
     }
+    if (media_pass) {
+        for (ShaderPipeline* pipeline : media_pass->pipelines()) {
+            fixed(*pipeline);
+        }
+    }
     if (film) {
         fixed(film->down());
         fixed(film->up());
@@ -338,18 +355,23 @@ void Renderer::Impl::reload_shaders() {
         shown(debug_pass->tested());
         shown(debug_pass->overlay());
     }
+    std::vector<ComputeShader*> compute;
     if (cull_pass) {
-        for (ComputeShader* shader : cull_pass->shaders()) {
-            if (!std::ranges::contains(changed, shader->shader_name())) {
-                continue;
-            }
-            if (auto rebuilt = shader->rebuild(deletions, timeline->last_submitted()); !rebuilt) {
-                ++stats.failed_shader_reloads;
-                PLATO_LOG_ERROR("Pipeline for '{}' not rebuilt; keeping the previous one: {}",
-                                shader->shader_name(), rebuilt.error());
-            } else {
-                ++stats.shader_reloads;
-            }
+        std::ranges::copy(cull_pass->shaders(), std::back_inserter(compute));
+    }
+    if (media_pass) {
+        std::ranges::copy(media_pass->shaders(), std::back_inserter(compute));
+    }
+    for (ComputeShader* shader : compute) {
+        if (!std::ranges::contains(changed, shader->shader_name())) {
+            continue;
+        }
+        if (auto rebuilt = shader->rebuild(deletions, timeline->last_submitted()); !rebuilt) {
+            ++stats.failed_shader_reloads;
+            PLATO_LOG_ERROR("Pipeline for '{}' not rebuilt; keeping the previous one: {}",
+                            shader->shader_name(), rebuilt.error());
+        } else {
+            ++stats.shader_reloads;
         }
     }
     for (const auto& [pipeline, format] : pipelines) {
@@ -401,6 +423,15 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
         }
         stats.stars = sky->star_count();
     }
+    // So do the tables of new atmospheres and rings.
+    if (auto ready = space.prepare(view, extent, uploader, deletions, timeline->last_submitted(),
+                                   frame.space_data);
+        !ready) {
+        PLATO_LOG_ERROR("Nothing in space: {}", ready.error());
+    }
+    if (media_pass) {
+        media_pass->begin_frame(deletions, timeline->last_submitted());
+    }
 
     graph->begin();
     // What was in the swapchain's image is of no use. The wait on the acquire semaphore
@@ -443,20 +474,21 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
     bool culled = false; // there are meshes, and the GPU chooses which of them are drawn
     if (mesh_pass) {
         const u64 in_use_until = timeline->last_submitted();
-        auto ready = cull_pass->begin(view, extent, cascades, deletions, in_use_until)
-                         .and_then([&](const CullViews& views) {
-                             return mesh_pass->prepare(
-                                 extent, view, meshes, materials, default_material, cascades,
-                                 cascades.count > 0 ? map_size : 0, views, frame.mesh_data);
-                         })
-                         .and_then([&]() -> Result<> {
-                             if (mesh_pass->meshlets() == 0) {
-                                 return {};
-                             }
-                             culled = true;
-                             return cull_pass->add_first(*graph, mesh_pass->to_cull(),
-                                                         cascades.count, deletions, in_use_until);
-                         });
+        auto ready =
+            cull_pass->begin(view, extent, cascades, deletions, in_use_until)
+                .and_then([&](const CullViews& views) {
+                    return mesh_pass->prepare(extent, view, meshes, materials, default_material,
+                                              cascades, cascades.count > 0 ? map_size : 0, views,
+                                              space.space(), frame.mesh_data);
+                })
+                .and_then([&]() -> Result<> {
+                    if (mesh_pass->meshlets() == 0) {
+                        return {};
+                    }
+                    culled = true;
+                    return cull_pass->add_first(*graph, mesh_pass->to_cull(), cascades.count,
+                                                deletions, in_use_until);
+                });
         if (!ready) {
             culled = false;
             PLATO_LOG_ERROR("Meshes not drawn: {}", ready.error());
@@ -471,8 +503,18 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
     stats.particles = 0;
 
     // The scene, in two passes if meshes may be hidden: what is nearest first, as far as the
-    // last frame tells, and then what turns out not to be behind that.
+    // last frame tells, and then what turns out not to be behind that. What is transparent
+    // comes last: after the air, rings and so on between things, if there are any.
     const bool twice = culled && cull_pass->twice();
+    const bool media = media_pass && (!space.air().empty() || space.plume_count() > 0 ||
+                                      !view.space.nebulae.empty());
+    const auto transparent = [&, culled](const PassContext& pass) {
+        if (culled && !mesh_pass->blended().empty()) {
+            const rhi::GpuScope scope = pass.part("Meshes");
+            draw_meshes(pass.cmd, mesh_pass->blended(), cull_pass->blended());
+        }
+        draw_particles(pass, view);
+    };
     const auto reads = [&](RenderPass& pass) {
         pass.untimed(); // its parts are
         if (sky_maps) {
@@ -490,31 +532,37 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
                             .color(light, vec4(view.sky.background_color, 1.0F))
                             .depth(depth, 0.0F); // reverse-Z: far
     reads(scene);
-    scene.record([&, culled, twice](const PassContext& pass) {
+    scene.record([&, culled, last = !twice && !media](const PassContext& pass) {
         draw_scene(frame, pass, view, cascades, cascades.count > 0 ? map_size : 0);
         if (culled) {
             const rhi::GpuScope scope = pass.part("Meshes");
             draw_meshes(pass.cmd, mesh_pass->opaque(), cull_pass->first());
-            if (!twice) {
-                draw_meshes(pass.cmd, mesh_pass->blended(), cull_pass->blended());
-            }
         }
-        if (!twice) {
-            draw_particles(pass, view);
+        if (last) {
+            transparent(pass);
         }
     });
     if (twice) {
         cull_pass->add_again(*graph, depth);
         RenderPass& rest = graph->add_pass("Scene, rest").color(light).depth(depth);
         reads(rest);
-        rest.record([&](const PassContext& pass) {
+        rest.record([&, last = !media](const PassContext& pass) {
             {
                 const rhi::GpuScope scope = pass.part("Meshes");
                 draw_meshes(pass.cmd, mesh_pass->opaque(), cull_pass->again());
-                draw_meshes(pass.cmd, mesh_pass->blended(), cull_pass->blended());
             }
-            draw_particles(pass, view);
+            if (last) {
+                transparent(pass);
+            }
         });
+    }
+    if (media) {
+        media_pass->add_to(*graph, light, depth, view, extent, space);
+        if ((culled && !mesh_pass->blended().empty()) || !view.particles.empty()) {
+            RenderPass& after = graph->add_pass("Scene, transparent").color(light).depth(depth);
+            reads(after);
+            after.record(transparent);
+        }
     }
     if (culled) {
         cull_pass->add_readback(*graph, frame.cull_counts);
@@ -592,7 +640,7 @@ void Renderer::Impl::draw_scene(FrameSlot& frame, const PassContext& pass, const
     if (terrain_pass && !view.terrain.empty()) {
         const rhi::GpuScope scope = pass.part("Terrain");
         if (auto patches = terrain_pass->record(cmd, extent, view, terrain, cascades, map_size,
-                                                lit->handle(), frame.terrain_data)) {
+                                                lit->handle(), space, frame.terrain_data)) {
             stats.terrain_patches = patches->patches;
             stats.terrain_triangles = patches->triangles;
         } else {
@@ -608,9 +656,9 @@ void Renderer::Impl::draw_meshes(VkCommandBuffer cmd, std::span<const DrawBatch>
 }
 
 void Renderer::Impl::draw_particles(const PassContext& pass, const FrameView& view) {
-    if (particle_pass && !view.particles.empty()) {
+    if (particle_pass && !view.particles.empty() && space.particles() != 0) {
         const rhi::GpuScope scope = pass.part("Particles");
-        stats.particles = particle_pass->record(pass.cmd, pass.extent, view);
+        stats.particles = particle_pass->record(pass.cmd, view, space.particles());
     }
 }
 
@@ -825,6 +873,11 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     } else {
         PLATO_LOG_WARN("No particle pipeline ({}); particles will not be drawn",
                        particle_pass.error());
+    }
+    if (auto media_pass = MediaPass::create(impl->device, *impl->shaders, light_format)) {
+        impl->media_pass.emplace(std::move(*media_pass));
+    } else {
+        PLATO_LOG_WARN("No pipelines for air, rings, nebulae and plumes ({})", media_pass.error());
     }
     if (auto debug_pass = DebugPass::create(impl->device, *impl->shaders, impl->swapchain->format(),
                                             depth_format)) {

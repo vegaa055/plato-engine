@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "mesh_pass.hpp"
+#include "space_data.hpp"
 
 namespace plato::render {
 
@@ -133,7 +134,8 @@ Result<TerrainPass> TerrainPass::create(const rhi::Device& device, ShaderLibrary
 Result<TerrainPassStats> TerrainPass::record(VkCommandBuffer cmd, VkExtent2D extent,
                                              const FrameView& view, const TerrainStore& store,
                                              const CascadeSet& cascades, u32 shadow_map_size,
-                                             VkDescriptorSet lit, rhi::Buffer& frame_buffer) const {
+                                             VkDescriptorSet lit, const SpaceData& space,
+                                             rhi::Buffer& frame_buffer) const {
     TerrainPassStats stats;
     usize most = 0;
     for (const TerrainView& terrain : view.terrain) {
@@ -162,6 +164,8 @@ Result<TerrainPassStats> TerrainPass::record(VkCommandBuffer cmd, VkExtent2D ext
     const VkDeviceAddress base = frame_buffer.device_address();
     GpuFrame frame = make_frame(view.lighting, cascades, shadow_map_size);
     set_sky_light(frame, view);
+    frame.space = space.space();
+    frame.in_space = frame.space != 0 ? 1 : 0;
     std::memcpy(bytes, &frame, sizeof(frame));
 
     const rhi::GraphicsPipeline& pipeline = pipeline_.pipeline();
@@ -189,6 +193,7 @@ Result<TerrainPassStats> TerrainPass::record(VkCommandBuffer cmd, VkExtent2D ext
             continue;
         }
         GpuTerrain gpu = make_terrain(terrain, view.camera, projection);
+        gpu.steep.z = space.shades(terrain.position, view) ? 1.0F : 0.0F;
         gpu.patches = base + first;
         gpu.frame = base;
         const u64 at = terrains_at + t * sizeof(GpuTerrain);

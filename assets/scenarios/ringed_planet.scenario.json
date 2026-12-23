@@ -1,0 +1,38 @@
+{
+  "$type": "plato.Scenario@1",
+  "$id": "scenarios.ringed_planet",
+  "duration": 2592000,
+  "tick": 60,
+  "world": {
+    "entities": [
+      { "name": "Environment",
+        "components": { "sandbox.Environment": { "def": "sandbox.environment" } } },
+      { "name": "Terra",
+        "components": {
+          "plato.Transform": { "rotation": [0.9744, 0.1987, 0, 0.1052] },
+          "plato.ReferenceFrame": { "extent": 1e9 },
+          "plato.GravitySource": { "gm": 3.986004418e14, "radius": 6.371e6 },
+          "sandbox.Rings": { "def": "rings.terra" }
+        },
+        "children": [
+          { "name": "Terra's ground",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": { "angular_velocity": [0, 7.292115e-5, 0], "extent": 2.5e7 },
+              "plato.GroundCollider": { "terrain": "terrain.terra" },
+              "sandbox.Terrain": { "terrain": "terrain.terra" },
+              "sandbox.Atmosphere": { "def": "atmosphere.earth" } } },
+          { "name": "Selene",
+            "components": {
+              "plato.Transform": {},
+              "plato.ReferenceFrame": {},
+              "plato.GravitySource": { "gm": 4.9048695e12, "radius": 1.7374e6 },
+              "plato.Orbit": { "elements": { "semi_major_axis": 6e7, "eccentricity": 0.01,
+                                             "inclination": 0.09, "mean_anomaly": 1.2 } },
+              "plato.GroundCollider": { "terrain": "terrain.selene" },
+              "sandbox.Terrain": { "terrain": "terrain.selene" } } }
+        ]
+      }
+    ]
+  }
+}

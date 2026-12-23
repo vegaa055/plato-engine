@@ -48,6 +48,7 @@ inline constexpr f64 standard_gravity = 9.80665;
 struct ThrusterDef {
     f64 thrust = 1000.0; ///< N, at full throttle
     f64 isp = 300.0;     ///< s, specific impulse
+    std::string plume;   ///< what its exhaust looks like, for whoever draws it (a plato.Plume)
 
     [[nodiscard]] Result<> validate() const;
 };

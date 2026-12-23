@@ -104,6 +104,7 @@ struct ParticleSystem {
     f64 softening = 0.0;    ///< of the particles' pull, m (Plummer)
     f32 size = 1.5F;        ///< of a particle on the screen, pixels
     f32 brightness = 0.25F; ///< of a particle's middle; overlapping ones add up
+    bool sunlit = false;    ///< they shine by the sun's light, and go out in a planet's shadow
 
     /// At least one particle and at most max_particles, and no more pairs in a step than
     /// max_particle_pairs; every number finite and in its range.

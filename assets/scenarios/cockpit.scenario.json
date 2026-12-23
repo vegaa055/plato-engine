@@ -107,6 +107,7 @@
                     "relative_to": "Venus",
                     "spin": true
                   },
+                  "sandbox.Atmosphere": {"def": "atmosphere.venus"},
                   "sandbox.Model": {
                     "mesh": "sandbox.meshes.planet",
                     "material": "sandbox.materials.chalk",
@@ -138,6 +139,7 @@
                     "relative_to": "Earth",
                     "spin": true
                   },
+                  "sandbox.Atmosphere": {"def": "atmosphere.earth"},
                   "sandbox.Terrain": {"terrain": "terrain.terra"}
                 }
               },
@@ -148,7 +150,7 @@
                   "sandbox.Model": {
                     "mesh": "sandbox.meshes.planet",
                     "material": "sandbox.materials.chalk",
-                    "tint": [0.35, 0.55, 1],
+                    "tint": [0.16, 0.24, 0.4],
                     "min_pixels": 2.5
                   }
                 }
@@ -228,6 +230,7 @@
                   "plato.Transform": {"scale": [6779000.0, 6779000.0, 6779000.0]},
                   "plato.ReferenceFrame": {},
                   "plato.InitialEphemeris": {"body": "Mars", "relative_to": "Mars", "spin": true},
+                  "sandbox.Atmosphere": {"def": "atmosphere.mars"},
                   "sandbox.Model": {
                     "mesh": "sandbox.meshes.planet",
                     "material": "sandbox.materials.chalk",
@@ -290,6 +293,7 @@
                     "relative_to": "Saturn",
                     "spin": true
                   },
+                  "sandbox.Rings": {"def": "rings.saturn"},
                   "sandbox.Model": {
                     "mesh": "sandbox.meshes.planet",
                     "material": "sandbox.materials.chalk",

@@ -12,7 +12,7 @@
 
 namespace plato::render {
 
-/// The push constants (128 bytes, all that Vulkan promises; checked through reflection).
+/// How one cloud is shown.
 struct ParticleConstants {
     mat4 clip_from_cloud{1.0F};
     VkDeviceAddress places = 0;
@@ -27,18 +27,37 @@ struct ParticleConstants {
 };
 static_assert(sizeof(ParticleConstants) == 128);
 
+/// Mirrors ParticleCloud in particles.slang.
+struct GpuParticleCloud {
+    ParticleConstants shown;
+    vec4 axis_x{1.0F, 0.0F, 0.0F, 0.0F}; ///< the cloud's axes in the world
+    vec4 axis_y{0.0F, 1.0F, 0.0F, 0.0F};
+    vec4 axis_z{0.0F, 0.0F, 1.0F, 0.0F};
+    VkDeviceAddress space = 0; ///< what the sun's light comes past
+    u32 sunlit = 0;            ///< whether there is one
+    u32 reserved = 0;
+};
+static_assert(sizeof(GpuParticleCloud) == 192);
+
+/// The push constants (8 bytes, checked through reflection).
+struct ParticlePush {
+    VkDeviceAddress cloud = 0;
+};
+
 /// The constants that show `cloud` to `camera` on a `resolution`-pixel target.
 [[nodiscard]] ParticleConstants
 make_particle_constants(const ParticleView& cloud, const Camera& camera, vec2 resolution) noexcept;
+[[nodiscard]] GpuParticleCloud make_particle_cloud(const ParticleView& cloud, const Camera& camera,
+                                                   vec2 resolution, VkDeviceAddress space) noexcept;
 
 class ParticlePass {
 public:
     [[nodiscard]] static Result<ParticlePass>
     create(const rhi::Device& device, ShaderLibrary& shaders, VkFormat color, VkFormat depth);
 
-    /// Inside dynamic rendering with the depth the meshes drew into. Returns how many
-    /// particles were drawn.
-    u32 record(VkCommandBuffer cmd, VkExtent2D extent, const FrameView& view) const;
+    /// Inside dynamic rendering with the depth the meshes drew into. `clouds`: a
+    /// GpuParticleCloud for each of the view's. Returns how many particles were drawn.
+    u32 record(VkCommandBuffer cmd, const FrameView& view, VkDeviceAddress clouds) const;
 
     [[nodiscard]] ShaderPipeline& pipeline() noexcept { return pipeline_; }
 

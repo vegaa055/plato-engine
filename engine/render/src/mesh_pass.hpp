@@ -90,9 +90,12 @@ struct GpuFrame {
     vec4 sky_x{1.0F, 0.0F, 0.0F, 0.0F}; ///< xyz: rows of the sky's axes from the world's
     vec4 sky_y{0.0F, 1.0F, 0.0F, 0.0F};
     vec4 sky_z{0.0F, 0.0F, 1.0F, 0.0F};
-    vec4 sky_light{0.0F}; ///< rgb: the deep-space colour's light, a: scale of the baked sky's
+    vec4 sky_light{0.0F};      ///< rgb: the deep-space colour's light, a: scale of the baked sky's
+    VkDeviceAddress space = 0; ///< SpaceData::space()
+    u32 in_space = 0;          ///< whether there is one
+    u32 reserved = 0;
 };
-static_assert(sizeof(GpuFrame) == 512);
+static_assert(sizeof(GpuFrame) == 528);
 
 struct GpuMaterial {
     vec4 base_color;
@@ -219,12 +222,13 @@ public:
 
     /// Writes the frame's data into `frame_buffer` (grown if needed: the GPU must be done
     /// with it) and lists the draws; records nothing. Instances whose mesh is gone are
-    /// skipped; a missing material means `default_material`. `views`: CullPass::begin's.
+    /// skipped; a missing material means `default_material`. `views`: CullPass::begin's;
+    /// `space`: SpaceData's.
     [[nodiscard]] Result<> prepare(VkExtent2D extent, const FrameView& view,
                                    const MeshStore& meshes, const MaterialStore& materials,
                                    MaterialHandle default_material, const CascadeSet& cascades,
                                    u32 shadow_map_size, const CullViews& views,
-                                   rhi::Buffer& frame_buffer);
+                                   VkDeviceAddress space, rhi::Buffer& frame_buffer);
     /// What prepare() listed; nothing if it failed.
     [[nodiscard]] const CullInput& to_cull() const noexcept { return to_cull_; }
     [[nodiscard]] std::span<const DrawBatch> opaque() const noexcept { return opaque_.batches(); }

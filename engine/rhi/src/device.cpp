@@ -240,6 +240,7 @@ Result<void> Device::Impl::choose_physical_device(const DeviceDesc& desc) {
     features10.drawIndirectFirstInstance = VK_TRUE;
     // An image's mips as an array of images, by number (the depth pyramid).
     features10.shaderStorageImageArrayDynamicIndexing = VK_TRUE;
+    features10.dualSrcBlend = VK_TRUE; // what is behind air, dimmed colour by colour
 
     vkb::PhysicalDeviceSelector selector = surface != VK_NULL_HANDLE
                                                ? vkb::PhysicalDeviceSelector(instance, surface)

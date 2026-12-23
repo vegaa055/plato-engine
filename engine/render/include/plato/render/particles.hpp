@@ -39,6 +39,8 @@ struct ParticleView {
     f32 ahead = 0.0F;       ///< show them this many steps from where the buffers have them
     f32 size = 1.5F;        ///< a sprite's radius, pixels
     f32 brightness = 0.25F; ///< of its middle; overlapping ones add up
+    /// They shine by the sun's light: they go out in a planet's shadow (SpaceView).
+    bool sunlit = false;
 };
 
 } // namespace plato::render

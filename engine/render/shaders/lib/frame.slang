@@ -3,6 +3,7 @@
 module frame;
 
 import lighting;
+import space;
 
 public static const uint max_cascades = 4;
 
@@ -23,6 +24,9 @@ public struct GpuFrame {
     public float4 sky_y;
     public float4 sky_z;
     public float4 sky_light; // rgb: the deep-space colour's light, a: the scale of the baked sky's
+    public GpuSpace* space;  // what the sunlight comes past and through; null: nothing
+    public uint in_space; // whether there is one
+    public uint reserved;
 };
 
 /// Tints for show_cascades: red, green, blue, yellow.
@@ -99,20 +103,34 @@ public float3 sky_gathered(GpuFrame* frame, SamplerCube sky_light, float3 normal
     return sky_at(frame, sky_light, normal, rough_mips);
 }
 
-/// The sky as a surface reflects it that a viewer in the direction `view` looks at.
-public float3 sky_reflected(GpuFrame* frame, SamplerCube sky_light, float3 normal, float3 view,
-                            float roughness) {
-    return sky_at(frame, sky_light, reflect(-view, normal),
-                  saturate(roughness) * (rough_mips - 1.0));
+/// The sky as a surface at `position` reflects it that a viewer in the direction `view` looks at.
+public float3 sky_reflected(GpuFrame* frame, SamplerCube sky_light, float3 position, float3 normal,
+                            float3 view, float roughness) {
+    const float3 from = reflect(-view, normal);
+    float3 light = sky_at(frame, sky_light, from, saturate(roughness) * (rough_mips - 1.0));
+    if (frame->in_space != 0) {
+        light += frame->sun_color.rgb *
+                 daylight_at(frame->space, position, from, sun_from(frame->space, position));
+    }
+    return light;
 }
 
-/// The frame's lights for a surface that faces `normal`, none of the sun shadowed.
-public Lights frame_lights(GpuFrame* frame, SamplerCube sky_light, float3 normal) {
+/// The frame's lights for a surface at `position` (camera-relative) that faces `normal`: the
+/// sun's as it gets there past planets and through air and rings, but not shadowed by the
+/// cascades yet.
+public Lights frame_lights(GpuFrame* frame, SamplerCube sky_light, float3 position,
+                           float3 normal) {
     Lights lights;
     lights.sun_direction = frame->sun_direction.xyz;
     lights.sun_color = frame->sun_color.rgb;
     lights.fill_color = frame->fill_color.rgb;
     lights.ambient = frame->ambient.rgb;
     lights.sky = sky_gathered(frame, sky_light, normal);
+    if (frame->in_space != 0) {
+        const Sun sun = sun_from(frame->space, position);
+        lights.sun_direction = sun.direction;
+        lights.sky += lights.sun_color * daylight_at(frame->space, position, normal, sun);
+        lights.sun_color *= sunlight_at(frame->space, position, sun);
+    }
     return lights;
 }

@@ -239,6 +239,32 @@ TEST_CASE("images with mips get a view for each mip of each layer") {
     CHECK(device->validation_counts().errors == 0);
 }
 
+TEST_CASE("a volume is a 3D image of one layer and one mip") {
+    auto device =
+        Device::create({.app_name = "Plato tests", .window = nullptr, .validation = true});
+    if (!device) {
+        MESSAGE("Skipped: " << device.error().message);
+        return;
+    }
+    ImageDesc desc{.name = "Volume",
+                   .extent = {.width = 32, .height = 16},
+                   .format = VK_FORMAT_R16G16B16A16_SFLOAT,
+                   .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                   .depth = 8};
+    const auto volume = Image::create(*device, desc);
+    REQUIRE(volume.has_value());
+    CHECK(volume->view() != VK_NULL_HANDLE);
+    desc.layers = 2;
+    CHECK_FALSE(Image::create(*device, desc).has_value());
+    desc.layers = 1;
+    desc.mips = 2;
+    CHECK_FALSE(Image::create(*device, desc).has_value());
+    desc.mips = 1;
+    desc.depth = 0;
+    CHECK_FALSE(Image::create(*device, desc).has_value());
+    CHECK(device->validation_counts().errors == 0);
+}
+
 TEST_CASE("descriptor sets point shaders at images through samplers") {
     auto device =
         Device::create({.app_name = "Plato tests", .window = nullptr, .validation = true});

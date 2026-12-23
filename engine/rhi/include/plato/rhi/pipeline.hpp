@@ -51,6 +51,9 @@ enum class BlendMode : u8 {
     Opaque,   ///< Overwrite.
     Alpha,    ///< Premultiplied alpha over.
     Additive, ///< Add (glows, stars).
+    /// The fragment shader's second output (index 1 at location 0) says how much of each
+    /// colour of what is there stays; its first is added. For air, and coloured glass.
+    Filter,
 };
 
 struct GraphicsPipelineDesc {
@@ -152,9 +155,9 @@ public:
     /// Bind `set` as descriptor set `index`, if the shader uses that set. Before dispatch().
     void bind_set(VkCommandBuffer cmd, u32 index, VkDescriptorSet set) const;
     /// Bind it, push `size` bytes of constants (asserted to match the shader's block) and
-    /// run `groups` workgroups in a row, `rows` times.
-    void dispatch(VkCommandBuffer cmd, const void* constants, u32 size, u32 groups,
-                  u32 rows = 1) const;
+    /// run `groups` workgroups in a row, `rows` times, and that `layers` times.
+    void dispatch(VkCommandBuffer cmd, const void* constants, u32 size, u32 groups, u32 rows = 1,
+                  u32 layers = 1) const;
 
 private:
     void destroy() noexcept;

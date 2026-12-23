@@ -284,7 +284,7 @@ Drawn draw(const rhi::Device& device, ShaderLibrary& shaders, const Crowd& crowd
         const auto views = cull->begin(view, picture, cascades, deletions, 0);
         REQUIRE(views);
         REQUIRE(mesh_pass->prepare(picture, view, crowd.meshes, crowd.materials, crowd.plain,
-                                   cascades, 512, *views, frame_buffer));
+                                   cascades, 512, *views, 0, frame_buffer));
         const VkCommandBuffer cmd = commands.begin();
         if (!uploader.empty()) {
             uploader.record(cmd, deletions, 1);

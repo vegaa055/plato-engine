@@ -61,6 +61,7 @@
                   "plato.Transform": {"scale": [12103600.0, 12103600.0, 12103600.0]},
                   "plato.ReferenceFrame": {},
                   "plato.InitialEphemeris": {"body": "Venus", "relative_to": "Venus", "spin": true},
+                  "sandbox.Atmosphere": {"def": "atmosphere.venus"},
                   "sandbox.Model": {"mesh": "sandbox.meshes.planet", "material": "sandbox.materials.chalk", "tint": [0.95, 0.85, 0.62], "min_pixels": 2.5} } } ] },
           { "name": "Earth",
             "components": {
@@ -76,7 +77,8 @@
                   "plato.Transform": {"scale": [12742000.0, 12742000.0, 12742000.0]},
                   "plato.ReferenceFrame": {},
                   "plato.InitialEphemeris": {"body": "Earth", "relative_to": "Earth", "spin": true},
-                  "sandbox.Model": {"mesh": "sandbox.meshes.planet", "material": "sandbox.materials.chalk", "tint": [0.35, 0.55, 1], "min_pixels": 2.5} } } ] },
+                  "sandbox.Atmosphere": {"def": "atmosphere.earth"},
+                  "sandbox.Model": {"mesh": "sandbox.meshes.planet", "material": "sandbox.materials.chalk", "tint": [0.16, 0.24, 0.4], "min_pixels": 2.5} } } ] },
           { "name": "Moon",
             "components": {
               "plato.Transform": {},
@@ -106,6 +108,7 @@
                   "plato.Transform": {"scale": [6779000.0, 6779000.0, 6779000.0]},
                   "plato.ReferenceFrame": {},
                   "plato.InitialEphemeris": {"body": "Mars", "relative_to": "Mars", "spin": true},
+                  "sandbox.Atmosphere": {"def": "atmosphere.mars"},
                   "sandbox.Model": {"mesh": "sandbox.meshes.planet", "material": "sandbox.materials.chalk", "tint": [0.9, 0.45, 0.25], "min_pixels": 2.5} } } ] },
           { "name": "Jupiter",
             "components": {
@@ -136,6 +139,7 @@
                   "plato.Transform": {"scale": [116464000.0, 116464000.0, 116464000.0]},
                   "plato.ReferenceFrame": {},
                   "plato.InitialEphemeris": {"body": "Saturn", "relative_to": "Saturn", "spin": true},
+                  "sandbox.Rings": {"def": "rings.saturn"},
                   "sandbox.Model": {"mesh": "sandbox.meshes.planet", "material": "sandbox.materials.chalk", "tint": [0.9, 0.8, 0.6], "min_pixels": 2.5} } } ] },
           { "name": "Uranus",
             "components": {

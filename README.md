@@ -104,6 +104,17 @@ build\release\bin\sandbox.exe --scenario assets\scenarios\landing.scenario.json 
 To land it yourself, give `--pilot lander` in place of the two camera options: the stats panel's
 Rigid bodies section has the height over the ground and the speed towards it.
 
+`ringed_planet.scenario.json` gives that planet air and rings (ADR 0043), and
+`nebula.scenario.json` is a cloud of gas and dust twenty light years across:
+
+```powershell
+build\release\bin\sandbox.exe --scenario assets\scenarios\ringed_planet.scenario.json --camera-frame Terra --eye 1.6e7,9e6,2.2e7,0,0,0 --no-debug-draw
+```
+
+```powershell
+build\release\bin\sandbox.exe --scenario assets\scenarios\nebula.scenario.json --camera-frame "deep space" --eye 0,3e16,2.2e17,0,0,0 --no-debug-draw
+```
+
 `depth_range.scenario.json` tests drawing from 1 mm to 1 AU in one picture (ADR 0036): a red
 plate behind every green one, and no red may show.
 
@@ -136,6 +147,17 @@ This is the solar eclipse of 21 August 2017, seen from Kentucky:
 
 ```powershell
 build\release\bin\sandbox.exe --scenario assets\scenarios\real_solar_system.scenario.json --date 2017-08-21T18:26:40Z --camera-frame "Earth's ground" --eye 206941,3831559,5085985,-100387564,209523370,978518892 --no-debug-draw
+```
+
+The Moon's shadow on the Earth on 12 August 2026, and the Moon half in the Earth's on 3 March
+2026 (ADR 0043):
+
+```powershell
+build\release\bin\sandbox.exe --scenario assets\scenarios\real_solar_system.scenario.json --date 2026-08-12T17:45:51Z --camera-frame "Earth's ground" --eye 4.9e6,11.8e6,2.3e6,0,0,0 --no-debug-draw
+```
+
+```powershell
+build\release\bin\sandbox.exe --scenario assets\scenarios\real_solar_system.scenario.json --date 2026-03-03T10:30:00Z --camera-frame "Moon's ground" --eye 7e6,0,0,0,0,0 --no-debug-draw
 ```
 
 Its data is not in the repository. The first configure downloads it (77 MB, once for all
@@ -184,6 +206,9 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 - **Culling:** the GPU leaves out the parts of meshes that are outside the view, facing away or
   hidden (ADR 0042). The stats panel counts them, and has a switch for each; the picture is the
   same without.
+- **Space effects:** air, rings, nebulae and plumes are definitions (`assets/atmospheres/`,
+  `assets/rings/`, `assets/nebulae/`, `assets/sandbox/craft/*.plume.json`; ADR 0043): edit one
+  while the sandbox runs. The stats panel has a switch for all of them.
 - **Reference frames:** the stats panel's Camera section shows the camera's frame and
   jumps it to any other (the far moon, its turning surface, a station a light-year out);
   flying within a frame's extent moves the camera into it (ADR 0019).
@@ -334,9 +359,9 @@ engine/render/    renderer: frames in flight, swapchain rebuilds, shader library
                   meshes, materials (unlit, lambert, Blinn-Phong, PBR; a pipeline per
                   kind), of which the GPU draws only what is seen (ADR 0042), reverse-Z depth,
                   camera and free-fly controller, procedural sky that lights the scene, HDR with
-                  exposure, tone curves and bloom (ADR 0041), planet terrain, debug
-                  drawing (lines, arrows, spheres, grids, trails), GPU pass timings, overlay
-                  pass; a frame is a render graph, whose passes say what they use and get
+                  exposure, tone curves and bloom (ADR 0041), planet terrain, air, rings,
+                  eclipses, nebulae and plumes (ADR 0043), debug drawing (lines, arrows,
+                  spheres, grids, trails), GPU pass timings, overlay pass; a frame is a render graph, whose passes say what they use and get
                   their barriers from that (ADR 0040)
 engine/particles/ particle clouds of 10^5 to 10^6 (rings, galaxies: plato.ParticleSystem), moved
                   by Vulkan compute and drawn from the same buffers
@@ -361,6 +386,7 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--tour-record DIR,COUNT,STEP[,TICKS]` (save frames a step apart),
                `--near M` (nothing nearer is drawn), `--no-debug-draw`,
                `--no-bloom` (for comparing pictures by the pixel), `--no-culling`,
+               `--no-effects` (without air, rings, nebulae, plumes and eclipses),
                `--show-levels` (tint each level of its detail),
                `--pilot NAME` (fly a craft, followed);
                F5 / F9 quick-save and quick-load

@@ -68,7 +68,8 @@ plato-engine/
 │  │              made on worker threads, choosing which to draw (ADR 0035)
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
 │  ├─ render/     render graph (ADR 0040), passes, materials, culling on the GPU (ADR 0042),
-│  │              HDR and film (ADR 0041), camera, debug draw
+│  │              HDR and film (ADR 0041), air, rings, nebulae and plumes (ADR 0043),
+│  │              camera, debug draw
 │  │  └─ shaders/ Slang sources (lib/ for shared modules), compiled at build time
 │  ├─ particles/  particle clouds moved by Vulkan compute (ADR 0034)
 │  └─ ui/         Dear ImGui integration, inspectors
@@ -344,6 +345,11 @@ come from change.
 The scene is drawn as light, with no upper end (ADR 0041). The film pass then makes the
 picture: bloom, exposure, a tone curve. So a shader that gives off light says how much,
 and never how bright it should look on the screen.
+
+What is around is a `SpaceView` in the frame's view (ADR 0043): the sun and the planets and
+moons as balls, air, rings, nebulae and plumes. How much sunlight reaches a point is one
+function in the shaders, which everything lit asks. What lies between things is drawn after
+the opaque things, as far as their depth goes, and before the transparent ones.
 
 Which parts of meshes are drawn is the GPU's choice (ADR 0042). The CPU lists the instances
 and writes their places; compute shaders ask about each meshlet of theirs and write the draws.

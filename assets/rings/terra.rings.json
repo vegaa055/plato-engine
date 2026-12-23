@@ -1,0 +1,20 @@
+{
+  "$type": "plato.Rings@1",
+  "$id": "rings.terra",
+  "ringlets": 0.6,
+  "ringlet_width": 45000,
+  "seed": 12,
+  "bands": [
+    {"radius": 8300000, "depth": 0, "color": [0.55, 0.52, 0.5]},
+    {"radius": 8900000, "depth": 0.12, "color": [0.55, 0.52, 0.5]},
+    {"radius": 9800000, "depth": 0.3, "color": [0.62, 0.58, 0.54]},
+    {"radius": 9830000, "depth": 1.1, "color": [0.74, 0.69, 0.62]},
+    {"radius": 11200000, "depth": 1.7, "color": [0.8, 0.75, 0.68]},
+    {"radius": 11900000, "depth": 1.2, "color": [0.76, 0.72, 0.66]},
+    {"radius": 11920000, "depth": 0.04, "color": [0.6, 0.57, 0.54]},
+    {"radius": 12350000, "depth": 0.06, "color": [0.6, 0.57, 0.54]},
+    {"radius": 12370000, "depth": 0.7, "color": [0.7, 0.67, 0.63]},
+    {"radius": 13700000, "depth": 0.45, "color": [0.68, 0.66, 0.64]},
+    {"radius": 14100000, "depth": 0, "color": [0.68, 0.66, 0.64]}
+  ]
+}

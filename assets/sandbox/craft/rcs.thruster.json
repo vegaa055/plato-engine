@@ -2,5 +2,6 @@
   "$type": "plato.ThrusterDef@1",
   "$id": "sandbox.thrusters.rcs",
   "thrust": 1500,
-  "isp": 230
+  "isp": 230,
+  "plume": "sandbox.plumes.rcs"
 }

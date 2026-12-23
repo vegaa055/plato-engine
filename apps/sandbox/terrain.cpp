@@ -30,23 +30,6 @@ constexpr usize most_patches = 2 * kept_patches;
 /// Taken in each frame: 1.7 MB to upload at most.
 constexpr usize taken_a_frame = 64;
 
-/// Where a planet's centre and axes are, in the render frame.
-ecs::Transform place_of(const ecs::Registry& registry, const RenderFrame& render_frame,
-                        ecs::Entity entity, f64 alpha) {
-    // A planet that is itself a frame (its turning surface) is that frame's origin: exact
-    // for a camera in it, however far the planet is from everything else.
-    const bool own = registry.all_of<ecs::FrameOrigin>(entity);
-    const ecs::Entity frame = own ? entity : ecs::frame_of(registry, entity);
-    ecs::Transform at;
-    if (!own) {
-        at = ecs::interpolated_world_transform(registry, entity, alpha);
-        at.scale = dvec3(1.0);
-    }
-    return frame == render_frame.frame
-               ? at
-               : render_frame.frames.transform(at, frame, render_frame.frame);
-}
-
 void free_patches(TerrainPlanet& planet, render::Renderer& renderer) {
     for (const auto& [key, patch] : planet.patches) {
         renderer.destroy_terrain_patch(patch);
@@ -183,7 +166,8 @@ void draw_terrain(ecs::World& world, const ecs::SystemContext& context) {
         if (!planet.tree) {
             continue;
         }
-        const ecs::Transform at = place_of(world.registry(), render_frame, entity, context.alpha);
+        const ecs::Transform at =
+            planet_place(world.registry(), render_frame, entity, context.alpha);
         const dquat to_planet = glm::conjugate(at.rotation);
         const terrain::PatchSelection& chosen = planet.tree->select(terrain::Eye::looking(
             to_planet * (request.camera.position - at.position),
@@ -232,6 +216,22 @@ void draw_terrain(ecs::World& world, const ecs::SystemContext& context) {
 
 } // namespace
 
+ecs::Transform planet_place(const ecs::Registry& registry, const RenderFrame& render_frame,
+                            ecs::Entity entity, f64 alpha) {
+    // A planet that is itself a frame (its turning surface) is that frame's origin: exact
+    // for a camera in it, however far the planet is from everything else.
+    const bool own = registry.all_of<ecs::FrameOrigin>(entity);
+    const ecs::Entity frame = own ? entity : ecs::frame_of(registry, entity);
+    ecs::Transform at;
+    if (!own) {
+        at = ecs::interpolated_world_transform(registry, entity, alpha);
+        at.scale = dvec3(1.0);
+    }
+    return frame == render_frame.frame
+               ? at
+               : render_frame.frames.transform(at, frame, render_frame.frame);
+}
+
 Result<> Terrain::validate() const {
     if (!(detail >= terrain::least_detail && detail <= terrain::most_detail)) {
         return fail(ErrorCode::InvalidData, "detail must be {} to {}, not {}",
@@ -270,7 +270,7 @@ std::optional<GroundNear> ground_near(const ecs::World& world, const dvec3& posi
         if (!planet.surface || !world.alive(entity)) {
             continue;
         }
-        const ecs::Transform at = place_of(world.registry(), render_frame, entity, alpha);
+        const ecs::Transform at = planet_place(world.registry(), render_frame, entity, alpha);
         const dvec3 out = position - at.position;
         const f64 distance = glm::length(out);
         if (!(distance > 0.0)) {

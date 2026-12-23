@@ -4,6 +4,7 @@
 #include <plato/astro/time_scales.hpp>
 #include <plato/core/celestial_axes.hpp>
 #include <plato/core/units.hpp>
+#include <plato/render/space.hpp>
 
 #include <doctest/doctest.h>
 
@@ -90,6 +91,38 @@ TEST_CASE("the Moon's shadow falls where eclipses were seen") {
     }
     // A month earlier there was none.
     CHECK(shadow(ephemeris, tdb("2017-07-21T18:25:32Z")).off_axis > 1e7);
+}
+
+TEST_CASE("an eclipse leaves as much of the sun as was seen") {
+    const Ephemeris ephemeris = open_kernels();
+    // 21 August 2017: from Hopkinsville, Kentucky, total from 18:24:41 to 18:27:21; from New
+    // York 71% covered at most, at 18:45.
+    const auto uncovered = [&](const char* utc, f64 latitude, f64 longitude) {
+        const f64 at = tdb(utc);
+        const auto from_earth = [&](const char* body, f64 light_time) {
+            const auto there = ephemeris.state(body, "solar system barycenter", at - light_time);
+            const auto here = ephemeris.state("Earth", "solar system barycenter", at);
+            REQUIRE(there);
+            REQUIRE(here);
+            return there->position - here->position;
+        };
+        const f64 up = latitude / degrees;
+        const f64 east = longitude / degrees;
+        const auto spin = ephemeris.spin("Earth", at);
+        REQUIRE(spin);
+        const dvec3 place =
+            spin->orientation * (6.371e6 * dvec3(std::cos(up) * std::cos(east), std::sin(up),
+                                                 -std::cos(up) * std::sin(east)));
+        return render::sun_uncovered(
+            place, {.position = from_earth("Sun", 499.0 * 1.01), .radius = 6.957e8},
+            {.position = from_earth("Moon", 1.2), .radius = 1.7374e6});
+    };
+    CHECK(uncovered("2017-08-21T18:26:00Z", 36.8, -87.5) == 0.0);
+    CHECK(uncovered("2017-08-21T18:22:00Z", 36.8, -87.5) > 0.0);
+    CHECK(uncovered("2017-08-21T18:22:00Z", 36.8, -87.5) < 0.1);
+    CHECK(uncovered("2017-08-21T18:30:00Z", 36.8, -87.5) > 0.0);
+    CHECK(uncovered("2017-08-21T18:45:00Z", 40.6, -74.0) == doctest::Approx(0.29).epsilon(0.05));
+    CHECK(uncovered("2017-08-21T15:00:00Z", 40.6, -74.0) == 1.0);
 }
 
 TEST_CASE("distances, masses and motions are the solar system's") {

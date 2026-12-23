@@ -1,0 +1,24 @@
+{
+  "$type": "plato.Scenario@1",
+  "$id": "scenarios.nebula",
+  "duration": 86400,
+  "tick": 60,
+  "world": {
+    "entities": [
+      { "name": "Environment",
+        "components": { "sandbox.Environment": { "def": "sandbox.real_sky" } } },
+      { "name": "deep space",
+        "components": {
+          "plato.Transform": {},
+          "plato.ReferenceFrame": { "extent": 1e18 }
+        },
+        "children": [
+          { "name": "Ember nebula",
+            "components": {
+              "plato.Transform": {},
+              "sandbox.Nebula": { "def": "nebula.ember", "radius": 1e17 } } }
+        ]
+      }
+    ]
+  }
+}

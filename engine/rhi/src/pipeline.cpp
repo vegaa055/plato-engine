@@ -35,6 +35,15 @@ VkPipelineColorBlendAttachmentState blend_state(BlendMode mode) noexcept {
         state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         state.alphaBlendOp = VK_BLEND_OP_ADD;
         break;
+    case BlendMode::Filter:
+        state.blendEnable = VK_TRUE;
+        state.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        state.dstColorBlendFactor = VK_BLEND_FACTOR_SRC1_COLOR;
+        state.colorBlendOp = VK_BLEND_OP_ADD;
+        state.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        state.alphaBlendOp = VK_BLEND_OP_ADD;
+        break;
     }
     return state;
 }
@@ -460,13 +469,13 @@ void ComputePipeline::bind_set(VkCommandBuffer cmd, u32 index, VkDescriptorSet s
 }
 
 void ComputePipeline::dispatch(VkCommandBuffer cmd, const void* constants, u32 size, u32 groups,
-                               u32 rows) const {
+                               u32 rows, u32 layers) const {
     PLATO_ASSERT(size == push_constants_.size, "push-constant size mismatch");
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
     if (size > 0) {
         vkCmdPushConstants(cmd, layout_, push_constants_.stages, 0, size, constants);
     }
-    vkCmdDispatch(cmd, groups, rows, 1);
+    vkCmdDispatch(cmd, groups, rows, layers);
 }
 
 } // namespace plato::rhi

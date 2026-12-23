@@ -96,6 +96,7 @@
 //                                            comparing pictures by the pixel
 //   --no-culling                             the GPU draws all of every mesh, seen or not: the
 //                                            picture is to be the same
+//   --no-effects                             without air, rings, nebulae, plumes and eclipses
 //   --show-levels                            tint each level of a planet's terrain
 //   --pilot NAME                             fly the craft named NAME (as Tab does) with
 //                                            the camera following it
@@ -237,6 +238,7 @@ struct Options {
     bool debug_draw = true;
     bool bloom = true;
     bool culling = true;
+    bool effects = true;
     bool show_levels = false; ///< tint each level of terrain
     std::string gpu;
     std::string world;      ///< a world file to start from, instead of sandbox.scene
@@ -393,6 +395,8 @@ Options parse_options(std::span<char*> args) {
             options.bloom = false;
         } else if (arg == "--no-culling") {
             options.culling = false;
+        } else if (arg == "--no-effects") {
+            options.effects = false;
         } else if (arg == "--no-debug-draw") {
             options.debug_draw = false;
         } else if (arg == "--date" && has_value) {
@@ -986,6 +990,7 @@ public:
         world_.resources().get<DebugView>().culling = {
             .outside = false, .facing_away = false, .hidden = false};
     }
+    void turn_off_effects() { world_.resources().get<DebugView>().effects = false; }
     void show_terrain_levels() { world_.resources().get<DebugView>().terrain_levels = true; }
 
     [[nodiscard]] const VoxelRendering& voxels() const {
@@ -1325,6 +1330,8 @@ private:
             ImGui::SameLine();
             ImGui::Checkbox("hidden", &view.culling.hidden);
             ImGui::SetItemTooltip("What the GPU leaves out; the picture stays the same without");
+            ImGui::Checkbox("space effects", &view.effects);
+            ImGui::SetItemTooltip("Air, rings, nebulae, plumes, and what comes before the sun");
             ImGui::Text("%u stars; sky baked %u times", stats.stars, stats.sky_bakes);
             ImGui::Text("exposure %+.2f stops", static_cast<f64>(stats.exposure_stops));
             ImGui::TextDisabled("Edit assets/sandbox/environment.env.json to change them");
@@ -2278,6 +2285,9 @@ int main(int argc, char** argv) {
     }
     if (!options.culling) {
         app.turn_off_culling();
+    }
+    if (!options.effects) {
+        app.turn_off_effects();
     }
     if (options.show_levels) {
         app.show_terrain_levels();

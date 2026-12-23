@@ -1,0 +1,12 @@
+{
+  "$type": "plato.Plume@1",
+  "$id": "sandbox.plumes.main",
+  "nozzle": 0.42,
+  "length": 16,
+  "spread": 0.28,
+  "core_color": [1.0, 0.9, 0.75],
+  "edge_color": [1.0, 0.45, 0.16],
+  "brightness": 4,
+  "knots": 0.7,
+  "flicker": 0.15
+}

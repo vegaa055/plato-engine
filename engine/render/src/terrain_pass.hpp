@@ -24,6 +24,8 @@
 
 namespace plato::render {
 
+class SpaceData;
+
 class TerrainStore {
 public:
     static constexpr u32 page_patches = 256;
@@ -107,11 +109,11 @@ public:
 
     /// Inside dynamic rendering with a depth attachment. Writes the frame's data into
     /// `frame_buffer` (grown if needed: the GPU must be done with it). The shader reads
-    /// `lit` as descriptor set 0.
+    /// `lit` as descriptor set 0. `space`: prepared for this view.
     [[nodiscard]] Result<TerrainPassStats> record(VkCommandBuffer cmd, VkExtent2D extent,
                                                   const FrameView& view, const TerrainStore& store,
                                                   const CascadeSet& cascades, u32 shadow_map_size,
-                                                  VkDescriptorSet lit,
+                                                  VkDescriptorSet lit, const SpaceData& space,
                                                   rhi::Buffer& frame_buffer) const;
 
     [[nodiscard]] ShaderPipeline& pipeline() noexcept { return pipeline_; }

@@ -122,11 +122,16 @@ Result<VkImageCreateInfo> image_info(const ImageDesc& desc) {
         return fail(ErrorCode::InvalidArgument, "image '{}': {}x{} cannot have {} mips", desc.name,
                     desc.extent.width, desc.extent.height, desc.mips);
     }
+    if (desc.depth == 0 || (desc.depth > 1 && (layers != 1 || desc.mips != 1))) {
+        return fail(ErrorCode::InvalidArgument,
+                    "image '{}': {} deep, with {} layers and {} mips (a volume has one of each)",
+                    desc.name, desc.depth, layers, desc.mips);
+    }
     VkImageCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    info.imageType = VK_IMAGE_TYPE_2D;
+    info.imageType = desc.depth > 1 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
     info.format = desc.format;
-    info.extent = {.width = desc.extent.width, .height = desc.extent.height, .depth = 1};
+    info.extent = {.width = desc.extent.width, .height = desc.extent.height, .depth = desc.depth};
     info.mipLevels = desc.mips;
     info.arrayLayers = layers;
     info.flags = desc.cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
@@ -261,9 +266,10 @@ Result<Image> Image::make(const Device& device, const ImageDesc& desc, const Ima
         }
         return {};
     };
-    const VkImageViewType whole = desc.cube    ? VK_IMAGE_VIEW_TYPE_CUBE
-                                  : layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
-                                               : VK_IMAGE_VIEW_TYPE_2D;
+    const VkImageViewType whole = desc.cube        ? VK_IMAGE_VIEW_TYPE_CUBE
+                                  : desc.depth > 1 ? VK_IMAGE_VIEW_TYPE_3D
+                                  : layers > 1     ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                                                   : VK_IMAGE_VIEW_TYPE_2D;
     if (auto made = make_view(whole, 0, desc.mips, 0, layers, image.view_); !made) {
         return std::unexpected(made.error());
     }

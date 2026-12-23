@@ -5,9 +5,10 @@
 // acceleration. That is the solver's own next step (or, backwards, its last), so the
 // motion on the screen is smooth across steps of any length.
 import particle;
+import space;
 
-/// Must match render::ParticleConstants in particle_pass.hpp.
-struct ParticleConstants {
+/// Must match render::GpuParticleCloud in particle_pass.hpp.
+struct ParticleCloud {
     float4x4 clip_from_cloud; // projection * view rotation * the cloud's axes
     ParticlePlace* places;
     ParticleMotion* motions;
@@ -18,8 +19,19 @@ struct ParticleConstants {
     float2 resolution;        // pixels
     float size;               // the sprite's radius, pixels
     float brightness;
+    float4 axis_x;            // the cloud's axes in the world
+    float4 axis_y;
+    float4 axis_z;
+    GpuSpace* space;          // what the sun's light comes past
+    uint sunlit;              // whether there is one
+    uint reserved;
 };
-[[vk::push_constant]] ParticleConstants constants;
+
+/// Must match render::ParticlePush.
+struct ParticlePush {
+    ParticleCloud* cloud;
+};
+[[vk::push_constant]] ParticlePush push;
 
 struct VertexOutput {
     float4 position : SV_Position;
@@ -32,6 +44,7 @@ static const float2 corners[6] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2
 
 [shader("vertex")]
 VertexOutput vs_main(uint vertex_id : SV_VertexID) {
+    ParticleCloud* constants = push.cloud;
     const uint index = vertex_id / 6;
     const ParticleMotion motion = constants.motions[index];
     VertexOutput output;
@@ -58,6 +71,12 @@ VertexOutput vs_main(uint vertex_id : SV_VertexID) {
     output.color = constants.brightness * float3(float(motion.color & 0xff),
                                                  float((motion.color >> 8) & 0xff),
                                                  float((motion.color >> 16) & 0xff)) / 255.0;
+    if (constants.sunlit != 0) {
+        const float3 place = (constants.axis_x.xyz * from_camera.x +
+                              constants.axis_y.xyz * from_camera.y +
+                              constants.axis_z.xyz * from_camera.z) * constants.scale;
+        output.color *= past_planets(constants.space, place, sun_from(constants.space, place));
+    }
     return output;
 }
 

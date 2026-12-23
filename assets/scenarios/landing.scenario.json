@@ -24,7 +24,8 @@
               "plato.Transform": {},
               "plato.ReferenceFrame": {"angular_velocity": [0, 7.292115e-05, 0], "extent": 25000000.0},
               "plato.GroundCollider": {"terrain": "terrain.terra"},
-              "sandbox.Terrain": {"terrain": "terrain.terra"}
+              "sandbox.Terrain": {"terrain": "terrain.terra"},
+              "sandbox.Atmosphere": {"def": "atmosphere.earth"}
             },
             "children": [
               {

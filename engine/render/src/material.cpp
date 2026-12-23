@@ -1,6 +1,7 @@
 #include <plato/reflect/registry.hpp>
 #include <plato/render/environment.hpp>
 #include <plato/render/material.hpp>
+#include <plato/render/space.hpp>
 #include <plato/render/starfield.hpp>
 
 #include <array>
@@ -82,6 +83,18 @@ Result<> register_types(reflect::TypeRegistry& types) {
         return std::unexpected(std::move(added.error()));
     }
     if (auto added = types.add<StarCatalogDef>("plato.StarCatalog"); !added) {
+        return std::unexpected(std::move(added.error()));
+    }
+    if (auto added = types.add<AtmosphereDef>("plato.Atmosphere"); !added) {
+        return std::unexpected(std::move(added.error()));
+    }
+    if (auto added = types.add<RingsDef>("plato.Rings"); !added) {
+        return std::unexpected(std::move(added.error()));
+    }
+    if (auto added = types.add<NebulaDef>("plato.Nebula"); !added) {
+        return std::unexpected(std::move(added.error()));
+    }
+    if (auto added = types.add<PlumeDef>("plato.Plume"); !added) {
         return std::unexpected(std::move(added.error()));
     }
     return {};

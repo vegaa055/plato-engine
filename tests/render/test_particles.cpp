@@ -82,6 +82,6 @@ TEST_CASE("particles.slang takes the pass's constants") {
     const auto reflection = rhi::reflect_spirv(*code);
     REQUIRE(reflection);
     CHECK(reflection->entry_points.size() == 2);
-    CHECK(reflection->push_constants.size == sizeof(ParticleConstants));
+    CHECK(reflection->push_constants.size == sizeof(ParticlePush));
     CHECK(reflection->bindings.empty());
 }

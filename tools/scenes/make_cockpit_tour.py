@@ -165,6 +165,8 @@ def scenario():
             components["sandbox.OrbitLine"] = {"around": "Earth", "color": [0.5, 0.5, 0.55]}
         elif body["name"] != "Sun":
             tint = body["children"][0]["components"]["sandbox.Model"]["tint"]
+            if body["name"] == "Earth":
+                tint = [0.35, 0.55, 1.0]  # its ground is darker: the blue is its air's
             components["sandbox.OrbitLine"] = {
                 "around": "Sun", "color": [round(0.25 + 0.6 * k, 2) for k in tint]}
         if body["name"] != "Earth":

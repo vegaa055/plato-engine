@@ -1,0 +1,16 @@
+{
+  "$type": "plato.Atmosphere@1",
+  "$id": "atmosphere.earth",
+  "height": 100000,
+  "rayleigh": [5.802e-6, 1.3558e-5, 3.31e-5],
+  "rayleigh_height": 8000,
+  "mie": [3.996e-6, 3.996e-6, 3.996e-6],
+  "mie_absorption": [4.4e-7, 4.4e-7, 4.4e-7],
+  "mie_height": 1200,
+  "mie_forward": 0.8,
+  "absorption": [6.5e-7, 1.881e-6, 8.5e-8],
+  "absorption_altitude": 25000,
+  "absorption_width": 15000,
+  "ground_color": [0.12, 0.13, 0.15],
+  "refracted": [0.03, 0.006, 0.0012]
+}

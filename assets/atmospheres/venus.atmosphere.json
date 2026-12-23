@@ -1,0 +1,13 @@
+{
+  "$type": "plato.Atmosphere@1",
+  "$id": "atmosphere.venus",
+  "height": 40000,
+  "rayleigh": [8e-7, 1.9e-6, 4.6e-6],
+  "rayleigh_height": 5000,
+  "mie": [9e-5, 8.6e-5, 7.4e-5],
+  "mie_absorption": [2e-7, 2e-6, 9e-6],
+  "mie_height": 4500,
+  "mie_forward": 0.72,
+  "absorption": [0, 0, 0],
+  "ground_color": [0.8, 0.74, 0.58]
+}

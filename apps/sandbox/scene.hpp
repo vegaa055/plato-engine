@@ -43,8 +43,8 @@
 //   Sim      [Store previous transforms, Ship tuning] [Ship commands]
 //            [Exhaust, Ship thrust] [Integrate velocity] [Spin, Expire]
 //   PostSim  Update world transforms, Record traces
-//   Extract  Environment, Collect meshes, Terrain (terrain.hpp), Voxel bodies (voxels.hpp),
-//            Debug shapes
+//   Extract  Environment, Collect meshes, Terrain (terrain.hpp), Space effects (effects.hpp),
+//            Voxel bodies (voxels.hpp), Debug shapes
 //   Render   Draw
 //
 // Systems talk only through components, world resources and events: ShipControls and
@@ -326,6 +326,7 @@ struct DebugView {
     bool cascades = false;       ///< tint each shadow cascade's region
     bool terrain_levels = false; ///< tint each level of a planet's terrain
     render::Culling culling{};   ///< what the GPU leaves out of meshes
+    bool effects = true;         ///< air, rings, nebulae, plumes, eclipses (effects.hpp)
 };
 
 /// Filled by the app each frame before the Render phase.

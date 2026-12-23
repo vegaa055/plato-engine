@@ -1,0 +1,13 @@
+{
+  "$type": "plato.Atmosphere@1",
+  "$id": "atmosphere.mars",
+  "height": 90000,
+  "rayleigh": [2.4e-7, 5.5e-7, 1.35e-6],
+  "rayleigh_height": 11100,
+  "mie": [4.2e-5, 3.6e-5, 2.8e-5],
+  "mie_absorption": [1e-6, 6e-6, 1.5e-5],
+  "mie_height": 11000,
+  "mie_forward": 0.7,
+  "absorption": [0, 0, 0],
+  "ground_color": [0.35, 0.18, 0.1]
+}

@@ -82,6 +82,8 @@ struct ImageDesc {
     /// Mip levels, each half the size of the one before. The default view covers them all;
     /// layer_view() gives one, to render into. Nothing fills them by itself.
     u32 mips = 1;
+    /// Above 1: a volume, this deep (a 3D image: one layer, one mip).
+    u32 depth = 1;
 };
 
 /// Device memory that images take turns in (Image::create_in): an image in it holds what was
@@ -110,8 +112,8 @@ private:
     VmaAllocation_T* allocation_ = nullptr;
 };
 
-/// A 2D device-local image (one layer, an array of them, or a cube; mips or none) and views
-/// of it. Move-only.
+/// A device-local image (2D: one layer, an array of them, or a cube, mips or none; or 3D) and
+/// views of it. Move-only.
 class Image {
 public:
     [[nodiscard]] static Result<Image> create(const Device& device, const ImageDesc& desc);
@@ -130,7 +132,7 @@ public:
     Image& operator=(Image&& other) noexcept;
 
     [[nodiscard]] VkImage handle() const noexcept { return image_; }
-    /// The whole image: 2D, 2D array, or cube.
+    /// The whole image: 2D, 2D array, cube, or 3D.
     [[nodiscard]] VkImageView view() const noexcept { return view_; }
     /// One layer's mip as a 2D image (`layer` < layers(), `mip` < mips()). For an image
     /// with one of each, view().

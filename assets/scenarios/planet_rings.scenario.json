@@ -25,6 +25,7 @@
                 "step": 60,
                 "size": 1.0,
                 "brightness": 0.03,
+                "sunlit": true,
                 "clouds": [
                   { "normal": [0, 1, 0], "seed": 3,
                     "disk": { "count": 1000000, "inner": 7.45e7, "outer": 1.4e8, "thickness": 2e4,

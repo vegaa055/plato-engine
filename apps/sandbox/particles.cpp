@@ -127,6 +127,7 @@ void particle_compute(ecs::World& world, const ecs::SystemContext& context) {
         view.ahead = static_cast<f32>(run.steps_ahead(alpha));
         view.size = run.def.size;
         view.brightness = run.def.brightness;
+        view.sunlit = run.def.sunlit;
         gpu.views.push_back(view);
     }
 }

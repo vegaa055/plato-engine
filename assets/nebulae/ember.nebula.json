@@ -1,0 +1,18 @@
+{
+  "$type": "plato.Nebula@1",
+  "$id": "nebula.ember",
+  "seed": 5,
+  "feature": 0.62,
+  "raggedness": 0.8,
+  "hollow": 0.16,
+  "thickness": 5,
+  "dust_color": [0.72, 0.58, 0.48],
+  "gas_color": [1.0, 0.12, 0.16],
+  "hot_color": [0.1, 0.62, 0.75],
+  "glow": 0.8,
+  "stars": [
+    {"position": [0.05, 0.02, -0.04], "color": [0.68, 0.8, 1.0], "brightness": 6},
+    {"position": [-0.22, 0.14, 0.1], "color": [0.75, 0.85, 1.0], "brightness": 2.5},
+    {"position": [0.3, -0.18, 0.16], "color": [1.0, 0.82, 0.62], "brightness": 1.5}
+  ]
+}

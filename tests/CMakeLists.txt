@@ -139,6 +139,7 @@ add_executable(plato_render_tests
     render/test_film.cpp
     render/test_render_graph.cpp
     render/test_shader_library.cpp
+    render/test_space_effects.cpp
     render/test_space_look.cpp
     render/test_terrain.cpp
 )
@@ -235,7 +236,8 @@ plato_set_compile_options(plato_physics_tests)
 add_test(NAME plato_physics_tests COMMAND plato_physics_tests)
 
 # --- plato::astro -------------------------------------------------------------
-# Links CSPICE directly as well: the tests compare our time scales with its.
+# Links CSPICE directly as well: the tests compare our time scales with its. And render, for how
+# much of the sun an eclipse leaves.
 add_executable(plato_astro_tests
     main.cpp
     astro/test_ephemeris.cpp
@@ -243,7 +245,7 @@ add_executable(plato_astro_tests
     astro/test_time_scales.cpp
 )
 target_include_directories(plato_astro_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(plato_astro_tests PRIVATE plato::astro plato_cspice doctest::doctest)
+target_link_libraries(plato_astro_tests PRIVATE plato::astro plato::render plato_cspice doctest::doctest)
 target_compile_definitions(plato_astro_tests PRIVATE
     PLATO_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets"
     PLATO_KERNELS="${PLATO_KERNEL_DIR}"
@@ -264,6 +266,9 @@ add_test(NAME simrun_depth_range
 add_test(NAME simrun_galaxy_collision
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/galaxy_collision.scenario.json
                  --duration 0.25 --quiet)
+add_test(NAME simrun_nebula
+         COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/nebula.scenario.json
+                 --duration 3600 --quiet)
 add_test(NAME simrun_planet_rings
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/planet_rings.scenario.json
                  --duration 86400 --quiet)
@@ -274,6 +279,9 @@ add_test(NAME simrun_real_solar_system
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/real_solar_system.scenario.json
                  --date 2017-08-21T18:25:32Z --duration 2592000 --quiet
                  --assets ${PROJECT_SOURCE_DIR}/assets)
+add_test(NAME simrun_ringed_planet
+         COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/ringed_planet.scenario.json
+                 --duration 86400 --quiet)
 add_test(NAME simrun_sun_earth_moon
          COMMAND plato_simrun ${PROJECT_SOURCE_DIR}/assets/scenarios/sun_earth_moon.scenario.json
                  --duration 2592000 --quiet --assets ${PROJECT_SOURCE_DIR}/assets)

@@ -229,7 +229,7 @@ Result<> MeshPass::ensure_pipeline(const MaterialKey& key, VkFormat color, VkFor
 Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshStore& meshes,
                            const MaterialStore& materials, MaterialHandle default_material,
                            const CascadeSet& cascades, u32 shadow_map_size, const CullViews& views,
-                           rhi::Buffer& frame_buffer) {
+                           VkDeviceAddress space, rhi::Buffer& frame_buffer) {
     items_.clear();
     records_.clear();
     opaque_.clear();
@@ -327,6 +327,8 @@ Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshS
     GpuFrame frame = make_frame(view.lighting, cascades, shadow_map_size);
     set_sky_light(frame, view);
     frame.clip_from_world = view.camera.projection(aspect) * view.camera.view_rotation();
+    frame.space = space;
+    frame.in_space = space != 0 ? 1 : 0;
     std::memcpy(bytes + frame_at, &frame, sizeof(frame));
     std::memcpy(bytes + views_at, &views, sizeof(views));
     const auto table = materials.values();

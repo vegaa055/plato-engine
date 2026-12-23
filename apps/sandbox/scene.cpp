@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "damage.hpp"
+#include "effects.hpp"
 #include "landing.hpp"
 #include "orbit_lab.hpp"
 #include "orbits.hpp"
@@ -326,39 +327,6 @@ void debug_shapes(ecs::World& world, const ecs::SystemContext& context) {
     }
 }
 
-/// Each firing thruster's plume, its length growing with its thrust. Drawn whether or not
-/// debug drawing is on: it is how a craft shows what it is doing.
-void thruster_plumes(ecs::World& world, const ecs::SystemContext& context) {
-    const auto* physics = world.resources().find<physics::PhysicsWorld>();
-    if (physics == nullptr) {
-        return;
-    }
-    render::DebugDraw& draw = world.resources().get<render::DebugDraw>();
-    const RenderFrame& render_frame = world.resources().get<RenderFrame>();
-    const ecs::Registry& registry = world.registry();
-    const vec4 flame(1.0F, 0.62F, 0.2F, 1.0F);
-    for (auto [entity, craft] : registry.view<physics::Craft>().each()) {
-        const auto status = physics->craft_of(entity);
-        if (!status || !craft.def.handle.ready()) {
-            continue;
-        }
-        const physics::CraftDef& def = *craft.def;
-        const ecs::Transform at = render_frame.place(
-            registry, entity, ecs::interpolated_world_transform(registry, entity, context.alpha));
-        const usize count = std::min(def.thrusters.size(), status->thrusts.size());
-        for (usize i = 0; i < count; ++i) {
-            const f64 thrust = status->thrusts[i];
-            if (thrust < 1.0) {
-                continue;
-            }
-            const physics::ThrusterMount& mount = def.thrusters[i];
-            const dvec3 from = ecs::transform_point(at, mount.position);
-            const dvec3 back = at.rotation * -glm::normalize(mount.direction);
-            draw.line(from, from + back * (std::sqrt(thrust) / 40.0), flame); // 1 kN: 0.8 m
-        }
-    }
-}
-
 void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
     auto& instances = world.resources().get<RenderList>().instances;
     instances.clear();
@@ -492,6 +460,7 @@ void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
          .stars_version = request.sky.star_catalog.empty() ? 0 : request.stars_version,
          .terrain = world.resources().get<TerrainRendering>().views,
          .particles = world.resources().get<ParticleClouds>().views,
+         .space = world.resources().get<SpaceEffects>().view(),
          .debug = &world.resources().get<render::DebugDraw>(),
          .culling = world.resources().get<DebugView>().culling,
          .film = request.film,
@@ -797,19 +766,33 @@ Result<> register_types(reflect::TypeRegistry& types) {
     if (auto registered = register_landing_types(types); !registered) {
         return registered;
     }
+    if (auto registered = register_effect_types(types); !registered) {
+        return registered;
+    }
     return register_voxel_types(types);
 }
 
 Result<> add_components(ecs::ComponentTypes& components) {
-    for (auto added :
-         {components.add<ecs::Transform>(), components.add<Velocity>(), components.add<Spin>(),
-          components.add<Model>(), components.add<ShipTuning>(), components.add<Lifetime>(),
-          components.add<Traced>(), components.add<Environment>(), components.add<SunLight>(),
-          components.add<OrbitLine>(), add_voxel_components(components),
-          add_terrain_components(components), sim::add_components(components),
-          sim::add_scenario_components(components), astro::add_components(components),
-          physics::add_components(components), add_orbit_lab_components(components),
-          add_damage_components(components), add_landing_components(components)}) {
+    for (auto added : {components.add<ecs::Transform>(),
+                       components.add<Velocity>(),
+                       components.add<Spin>(),
+                       components.add<Model>(),
+                       components.add<ShipTuning>(),
+                       components.add<Lifetime>(),
+                       components.add<Traced>(),
+                       components.add<Environment>(),
+                       components.add<SunLight>(),
+                       components.add<OrbitLine>(),
+                       add_voxel_components(components),
+                       add_terrain_components(components),
+                       sim::add_components(components),
+                       sim::add_scenario_components(components),
+                       astro::add_components(components),
+                       physics::add_components(components),
+                       add_orbit_lab_components(components),
+                       add_damage_components(components),
+                       add_landing_components(components),
+                       add_effect_components(components)}) {
         if (!added) {
             return added;
         }
@@ -864,6 +847,7 @@ void init_world(ecs::World& world, ActionMap actions, SceneServices services,
     init_voxels(world);
     init_terrain(world);
     init_damage(world);
+    init_effects(world);
 }
 
 Result<ecs::Entity> load_scene(ecs::World& world, const ecs::WorldDef& scene) {
@@ -1017,12 +1001,6 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
                          .write_resource<render::DebugDraw>()
                          .read<Ship, ShipControls, Velocity, Traced, TraceHistory, Model,
                                ecs::WorldTransform, ecs::PreviousWorldTransform>());
-        schedule.add(Phase::Extract, "Thruster plumes", thruster_plumes,
-                     Access()
-                         .read_resource<physics::PhysicsWorld, RenderFrame>()
-                         .write_resource<render::DebugDraw>()
-                         .read<physics::Craft, ecs::Hierarchy, ecs::FrameOrigin,
-                               ecs::WorldTransform, ecs::PreviousWorldTransform>());
         schedule.add(Phase::Extract, "Environment", apply_environment,
                      Access()
                          .write<Environment>() // resolves its asset reference
@@ -1035,6 +1013,7 @@ void add_scene_systems(ecs::Schedule& schedule, bool scripted, bool rendering) {
         add_orbit_drawing(schedule);
         add_particle_systems(schedule);
         add_terrain_systems(schedule);
+        add_effect_systems(schedule);
         add_voxel_systems(schedule); // after Collect meshes: it adds to the RenderList
         schedule.add(Phase::Render, "Draw", draw);
     }

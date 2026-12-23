@@ -47,18 +47,21 @@ BackgroundConstants make_background_constants(const FrameView& view, vec2 resolu
     const f32 aspect = resolution.y > 0.0F ? resolution.x / resolution.y : 1.0F;
     const auto tan_half = static_cast<f32>(std::tan(camera.vertical_fov * 0.5));
     // Directions only: unit vectors are as exact in float as in double.
-    return {.base_color = vec4(sky.background_color, sky.sun_brightness),
-            .camera_right = vec4(vec3(camera.right()) * (tan_half * aspect), 0.0F),
-            .camera_up = vec4(vec3(camera.up()) * tan_half, 0.0F),
-            .camera_forward = vec4(vec3(camera.forward()), 0.0F),
-            .sun_direction =
-                vec4(unit_or(vec3(view.sky_orientation * dvec3(view.lighting.sun_direction)),
-                             vec3(0, 1, 0)),
-                     0.0F),
-            .sun_color = vec4(view.lighting.sun_color, sky.sun_glow),
-            .resolution = resolution,
-            .pixel_angle = resolution.y > 0.0F ? 2.0F * tan_half / resolution.y : 0.0F,
-            .sun_radius = glm::radians(std::max(sky.sun_diameter, 0.0F)) * 0.5F};
+    return {
+        .base_color = vec4(sky.background_color, sky.sun_brightness),
+        .camera_right = vec4(vec3(camera.right()) * (tan_half * aspect), 0.0F),
+        .camera_up = vec4(vec3(camera.up()) * tan_half, 0.0F),
+        .camera_forward = vec4(vec3(camera.forward()), 0.0F),
+        .sun_direction = vec4(
+            unit_or(vec3(view.sky_orientation * dvec3(view.lighting.sun_direction)), vec3(0, 1, 0)),
+            0.0F),
+        // The glow is made in the lens, by what gets there.
+        .sun_color =
+            vec4(view.lighting.sun_color,
+                 sky.sun_glow * static_cast<f32>(sun_uncovered(view.camera.position, view.space))),
+        .resolution = resolution,
+        .pixel_angle = resolution.y > 0.0F ? 2.0F * tan_half / resolution.y : 0.0F,
+        .sun_radius = glm::radians(std::max(sky.sun_diameter, 0.0F)) * 0.5F};
 }
 
 SkyBakeConstants make_bake_constants(const Sky& sky, u32 face, u32 size) noexcept {

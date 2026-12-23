@@ -91,7 +91,7 @@ float4 vs_shadow(uint vertex_id : SV_VertexID, uint instance_id : SV_VulkanInsta
 
 /// The frame's lights, the sun dimmed by shadow at `s`.
 Lights shadowed_lights(VertexOutput input, Surface s, inout float3 tint) {
-    Lights lights = frame_lights(constants.frame, sky_light, s.normal);
+    Lights lights = frame_lights(constants.frame, sky_light, input.world_position, s.normal);
     lights.sun_color *=
         sun_visibility(constants.frame, shadow_map, input.world_position, s.normal, tint);
     return lights;
@@ -139,8 +139,8 @@ float4 fs_pbr(VertexOutput input, bool front_face : SV_IsFrontFace) : SV_Target 
     const GpuMaterial material = constants.materials[input.material];
     const Surface s = surface(input, material, front_face);
     float3 tint = 1.0;
-    const float3 reflected = sky_reflected(constants.frame, sky_light, s.normal, s.view,
-                                           material.params.x);
+    const float3 reflected = sky_reflected(constants.frame, sky_light, input.world_position, s.normal,
+                                           s.view, material.params.x);
     const float3 color = shade_pbr(s, shadowed_lights(input, s, tint), reflected,
                                    material.params.x, material.params.y, material.params.z);
     return float4(color * tint + material.emissive.rgb, 1.0);

@@ -13,6 +13,7 @@
 #include <plato/core/result.hpp>
 #include <plato/ecs/component_types.hpp>
 #include <plato/ecs/schedule.hpp>
+#include <plato/ecs/transform.hpp>
 #include <plato/ecs/world.hpp>
 #include <plato/render/renderer.hpp>
 #include <plato/terrain/patch_queue.hpp>
@@ -31,6 +32,8 @@ class TypeRegistry;
 namespace sandbox {
 
 using namespace plato;
+
+struct RenderFrame;
 
 /// sandbox.Terrain (saved): a planet's ground, from its definition.
 struct Terrain {
@@ -90,6 +93,11 @@ void add_terrain_systems(ecs::Schedule& schedule);
 /// latest tick. None while no terrain has loaded.
 [[nodiscard]] std::optional<GroundNear> ground_near(const ecs::World& world, const dvec3& position,
                                                     f64 alpha);
+/// Where a planet's centre and axes are, in the render frame, `alpha` of the way through the
+/// latest tick; its scale is 1.
+[[nodiscard]] ecs::Transform planet_place(const ecs::Registry& registry,
+                                          const RenderFrame& render_frame, ecs::Entity entity,
+                                          f64 alpha);
 /// The radius of an entity's terrain, loading its definition if need be; 0 without one.
 [[nodiscard]] f64 terrain_radius(const ecs::World& world, ecs::Entity entity);
 /// The stats panel's "Terrain" section. Nothing without a terrain.

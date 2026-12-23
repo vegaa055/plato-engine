@@ -24,7 +24,8 @@
               "plato.Transform": {},
               "plato.ReferenceFrame": { "angular_velocity": [0, 7.292115e-5, 0], "extent": 2.5e7 },
               "plato.GroundCollider": { "terrain": "terrain.terra" },
-              "sandbox.Terrain": { "terrain": "terrain.terra" } } },
+              "sandbox.Terrain": { "terrain": "terrain.terra" },
+              "sandbox.Atmosphere": { "def": "atmosphere.earth" } } },
           { "name": "Selene",
             "components": {
               "plato.Transform": {},

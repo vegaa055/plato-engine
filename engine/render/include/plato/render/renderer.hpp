@@ -69,6 +69,11 @@
 // picture, so their colours stay what they are. What is lit is lit by the sky too: its cube
 // map, blurred by roughness each time it is baked.
 //
+// Space effects (Phase 7.4, ADR 0043): a FrameView's SpaceView (space.hpp) says where the sun is
+// and what is around. What is lit gets the sunlight that comes past planets and moons, through
+// air and through rings; air, rings, nebulae and engines' plumes are drawn over the scene, as
+// far as its depth goes, before what is transparent.
+//
 // Debug tooling (Phase 1.5): an optional Overlay (the debug UI) is drawn last, in its
 // own colour-only pass. Every pass is a labelled region of the command buffer (seen in
 // RenderDoc) and is timed on the GPU with timestamp queries (RendererStats::gpu_zones).
@@ -89,6 +94,7 @@
 #include <plato/render/mesh.hpp>
 #include <plato/render/overlay.hpp>
 #include <plato/render/particles.hpp>
+#include <plato/render/space.hpp>
 #include <plato/render/starfield.hpp>
 #include <plato/render/terrain.hpp>
 #include <plato/rhi/device.hpp>
@@ -154,6 +160,8 @@ struct FrameView {
     std::span<const TerrainView> terrain{};
     /// Particle clouds, drawn from GPU buffers (particles.hpp) after the meshes.
     std::span<const ParticleView> particles{};
+    /// The sun as a body, what comes before it, air, rings, nebulae and plumes.
+    SpaceView space{};
     /// Lines, arrows and trails to draw over the scene. Null: none.
     const DebugDraw* debug = nullptr;
     Culling culling{};

@@ -47,7 +47,8 @@ struct Terrain {
     float4 camera_low;        // xyz: what the camera's place has beyond camera, metres
     int4 camera;              // the camera's place in the planet's grid
     float4 steep_color;       // rgb; w: show the levels (1)
-    float4 steep;             // x, y: slopes between which steep_color takes over
+    float4 steep;             // x, y: slopes between which steep_color takes over; z: the
+                              // planet's shadow is in the frame's lights (1)
     TerrainPatch* patches;
     GpuFrame* frame;
     uint4 reserved;
@@ -167,11 +168,14 @@ float4 fs_main(VertexOutput input) : SV_Target {
     s.albedo = lerp(s.albedo, terrain->steep_color.rgb, bare);
 
     float3 tint = 1.0;
-    Lights lights = frame_lights(terrain->frame, sky_light, s.normal);
+    Lights lights = frame_lights(terrain->frame, sky_light, input.world_position, s.normal);
     lights.sun_color *=
         sun_visibility(terrain->frame, shadow_map, input.world_position, s.normal, tint);
-    // The planet's own shadow: once the sun is below the horizon, no slope faces it.
-    lights.sun_color *= smoothstep(-0.03, 0.03, dot(up, lights.sun_direction));
+    // The planet's own shadow: once the sun is below the horizon, no slope faces it. (The frame
+    // has it already, if it knows of the planet.)
+    if (terrain->steep.z == 0.0) {
+        lights.sun_color *= smoothstep(-0.03, 0.03, dot(up, lights.sun_direction));
+    }
 
     float3 color = shade_blinn_phong(s, lights, 0.02 * water, 160.0) * tint;
     if (terrain->steep_color.w > 0.5) {
