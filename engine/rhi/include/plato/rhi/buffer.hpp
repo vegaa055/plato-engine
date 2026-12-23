@@ -4,6 +4,8 @@
 //   GpuOnly   device-local; filled by copies (StagingUploader) or by the GPU itself.
 //   Upload    host-visible, persistently mapped, written sequentially by the CPU
 //             (staging buffers, per-frame constants).
+//   Dynamic   the same, for what the GPU reads many times: in its own memory if it can be
+//             (the CPU must not read it back). Written anew every frame.
 //   Readback  host-visible, persistently mapped, cached for CPU reads (GPU -> CPU).
 #pragma once
 
@@ -23,7 +25,7 @@ namespace plato::rhi {
 
 class Device;
 
-enum class MemoryUsage : u8 { GpuOnly, Upload, Readback };
+enum class MemoryUsage : u8 { GpuOnly, Upload, Dynamic, Readback };
 
 struct BufferDesc {
     std::string_view name;
@@ -46,7 +48,7 @@ public:
 
     [[nodiscard]] VkBuffer handle() const noexcept { return buffer_; }
     [[nodiscard]] u64 size() const noexcept { return size_; }
-    /// The mapped bytes of an Upload or Readback buffer (coherent: no flushes needed);
+    /// The mapped bytes of an Upload, Dynamic or Readback buffer (coherent: no flushes needed);
     /// empty for GpuOnly.
     [[nodiscard]] std::span<std::byte> mapped() const noexcept { return mapped_; }
     /// The buffer's GPU address (shaders read it through a pointer), for buffers

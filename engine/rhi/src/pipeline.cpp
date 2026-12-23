@@ -129,25 +129,18 @@ Result<ShaderReflection> merge_layouts(std::span<const ShaderStage> stages) {
     return merged;
 }
 
-Result<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
-                                                  const GraphicsPipelineDesc& desc) {
-    auto layout = merge_layouts(desc.stages);
-    if (!layout) {
-        return fail(layout.error().code, "pipeline '{}': {}", desc.name, layout.error().message);
-    }
-    if (auto checked = check_vertex_layout(*layout, desc.vertex_layout); !checked) {
-        return fail(checked.error().code, "pipeline '{}': {}", desc.name, checked.error().message);
-    }
+namespace {
 
+/// The descriptor set layouts and the pipeline layout that `reflection` asks for.
+Result<void> create_layouts(const Device& device, std::string_view name,
+                            const ShaderReflection& reflection,
+                            std::vector<VkDescriptorSetLayout>& set_layouts,
+                            VkPipelineLayout& pipeline_layout) {
     const VkDevice vk = device.device();
-    GraphicsPipeline pipeline;
-    pipeline.device_ = vk;
-    pipeline.push_constants_ = layout->push_constants;
-
     // Descriptor set layouts, one per set number from 0 to the highest used (Vulkan
     // needs every set below the highest, even if empty).
     std::map<u32, std::vector<VkDescriptorSetLayoutBinding>> sets;
-    for (const DescriptorBinding& binding : layout->bindings) {
+    for (const DescriptorBinding& binding : reflection.bindings) {
         sets[binding.set].push_back({.binding = binding.binding,
                                      .descriptorType = binding.type,
                                      .descriptorCount = binding.count,
@@ -166,26 +159,51 @@ Result<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
             r != VK_SUCCESS) {
             return vk_fail("vkCreateDescriptorSetLayout", r);
         }
-        pipeline.set_layouts_.push_back(set_layout);
-        device.set_debug_name(set_layout, std::format("{} set {}", desc.name, set));
+        set_layouts.push_back(set_layout);
+        device.set_debug_name(set_layout, std::format("{} set {}", name, set));
     }
 
     VkPushConstantRange range{};
-    range.stageFlags = layout->push_constants.stages;
+    range.stageFlags = reflection.push_constants.stages;
     range.offset = 0;
-    range.size = layout->push_constants.size;
+    range.size = reflection.push_constants.size;
 
     VkPipelineLayoutCreateInfo layout_info{};
     layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layout_info.setLayoutCount = static_cast<u32>(pipeline.set_layouts_.size());
-    layout_info.pSetLayouts = pipeline.set_layouts_.data();
+    layout_info.setLayoutCount = static_cast<u32>(set_layouts.size());
+    layout_info.pSetLayouts = set_layouts.data();
     layout_info.pushConstantRangeCount = range.size > 0 ? 1 : 0;
     layout_info.pPushConstantRanges = &range;
-    if (const VkResult r = vkCreatePipelineLayout(vk, &layout_info, nullptr, &pipeline.layout_);
+    if (const VkResult r = vkCreatePipelineLayout(vk, &layout_info, nullptr, &pipeline_layout);
         r != VK_SUCCESS) {
         return vk_fail("vkCreatePipelineLayout", r);
     }
-    device.set_debug_name(pipeline.layout_, std::format("{} layout", desc.name));
+    device.set_debug_name(pipeline_layout, std::format("{} layout", name));
+    return {};
+}
+
+} // namespace
+
+Result<GraphicsPipeline> GraphicsPipeline::create(const Device& device,
+                                                  const GraphicsPipelineDesc& desc) {
+    auto layout = merge_layouts(desc.stages);
+    if (!layout) {
+        return fail(layout.error().code, "pipeline '{}': {}", desc.name, layout.error().message);
+    }
+    if (auto checked = check_vertex_layout(*layout, desc.vertex_layout); !checked) {
+        return fail(checked.error().code, "pipeline '{}': {}", desc.name, checked.error().message);
+    }
+
+    const VkDevice vk = device.device();
+    GraphicsPipeline pipeline;
+    pipeline.device_ = vk;
+    pipeline.push_constants_ = layout->push_constants;
+
+    if (auto made =
+            create_layouts(device, desc.name, *layout, pipeline.set_layouts_, pipeline.layout_);
+        !made) {
+        return std::unexpected(made.error());
+    }
 
     // Fixed-function state.
     std::vector<VkPipelineShaderStageCreateInfo> stage_infos;
@@ -364,29 +382,16 @@ Result<ComputePipeline> ComputePipeline::create(const Device& device,
                     desc.name, desc.stage.entry_point,
                     to_string(layout->entry_points.front().stage));
     }
-    if (!layout->bindings.empty()) {
-        return fail(ErrorCode::Unsupported,
-                    "pipeline '{}': compute shaders reach buffers through pointers, but '{}' is a "
-                    "descriptor",
-                    desc.name, layout->bindings.front().name);
-    }
     const VkDevice vk = device.device();
     ComputePipeline pipeline;
     pipeline.device_ = vk;
     pipeline.push_constants_ = layout->push_constants;
 
-    const VkPushConstantRange range{.stageFlags = layout->push_constants.stages,
-                                    .offset = 0,
-                                    .size = layout->push_constants.size};
-    VkPipelineLayoutCreateInfo layout_info{};
-    layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layout_info.pushConstantRangeCount = range.size > 0 ? 1 : 0;
-    layout_info.pPushConstantRanges = &range;
-    if (const VkResult r = vkCreatePipelineLayout(vk, &layout_info, nullptr, &pipeline.layout_);
-        r != VK_SUCCESS) {
-        return vk_fail("vkCreatePipelineLayout", r);
+    if (auto made =
+            create_layouts(device, desc.name, *layout, pipeline.set_layouts_, pipeline.layout_);
+        !made) {
+        return std::unexpected(made.error());
     }
-    device.set_debug_name(pipeline.layout_, std::format("{} layout", desc.name));
 
     const std::string entry(desc.stage.entry_point); // null-terminated
     VkComputePipelineCreateInfo info{};
@@ -413,6 +418,7 @@ ComputePipeline::ComputePipeline(ComputePipeline&& other) noexcept
     : device_(std::exchange(other.device_, VK_NULL_HANDLE))
     , pipeline_(std::exchange(other.pipeline_, VK_NULL_HANDLE))
     , layout_(std::exchange(other.layout_, VK_NULL_HANDLE))
+    , set_layouts_(std::exchange(other.set_layouts_, {}))
     , push_constants_(std::move(other.push_constants_)) {}
 
 ComputePipeline& ComputePipeline::operator=(ComputePipeline&& other) noexcept {
@@ -421,6 +427,7 @@ ComputePipeline& ComputePipeline::operator=(ComputePipeline&& other) noexcept {
         device_ = std::exchange(other.device_, VK_NULL_HANDLE);
         pipeline_ = std::exchange(other.pipeline_, VK_NULL_HANDLE);
         layout_ = std::exchange(other.layout_, VK_NULL_HANDLE);
+        set_layouts_ = std::exchange(other.set_layouts_, {});
         push_constants_ = std::move(other.push_constants_);
     }
     return *this;
@@ -436,19 +443,30 @@ void ComputePipeline::destroy() noexcept {
     if (layout_ != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(device_, layout_, nullptr);
     }
+    for (const VkDescriptorSetLayout set_layout : set_layouts_) {
+        vkDestroyDescriptorSetLayout(device_, set_layout, nullptr);
+    }
+    set_layouts_.clear();
     pipeline_ = VK_NULL_HANDLE;
     layout_ = VK_NULL_HANDLE;
     device_ = VK_NULL_HANDLE;
 }
 
-void ComputePipeline::dispatch(VkCommandBuffer cmd, const void* constants, u32 size,
-                               u32 groups) const {
+void ComputePipeline::bind_set(VkCommandBuffer cmd, u32 index, VkDescriptorSet set) const {
+    if (index < set_layouts_.size()) {
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, index, 1, &set, 0,
+                                nullptr);
+    }
+}
+
+void ComputePipeline::dispatch(VkCommandBuffer cmd, const void* constants, u32 size, u32 groups,
+                               u32 rows) const {
     PLATO_ASSERT(size == push_constants_.size, "push-constant size mismatch");
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
     if (size > 0) {
         vkCmdPushConstants(cmd, layout_, push_constants_.stages, 0, size, constants);
     }
-    vkCmdDispatch(cmd, groups, 1, 1);
+    vkCmdDispatch(cmd, groups, rows, 1);
 }
 
 } // namespace plato::rhi

@@ -18,6 +18,7 @@
 
 #include <plato/core/jobs.hpp>
 #include <plato/geometry/mesh_data.hpp>
+#include <plato/geometry/meshlets.hpp>
 #include <plato/voxel/volume.hpp>
 
 #include <memory>
@@ -30,7 +31,8 @@ struct ChunkMesh {
     ivec3 chunk{0};
     u64 ticket = 0;
     geometry::MeshData mesh;
-    f64 milliseconds = 0.0; ///< meshing time, on its worker
+    std::vector<geometry::Meshlet> meshlets; ///< of `mesh`
+    f64 milliseconds = 0.0;                  ///< meshing time, on its worker
 };
 
 class MeshingQueue {

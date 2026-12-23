@@ -74,4 +74,48 @@ Result<void> ShaderPipeline::rebuild(VkFormat color_format, VkFormat depth_forma
     return {};
 }
 
+Result<ComputeShader> ComputeShader::create(const rhi::Device& device, ShaderLibrary& shaders,
+                                            ComputeShaderConfig config) {
+    auto shader = shaders.load(config.shader);
+    if (!shader) {
+        return std::unexpected(shader.error());
+    }
+    ComputeShader result(device, **shader, std::move(config));
+    auto pipeline = result.build();
+    if (!pipeline) {
+        return std::unexpected(pipeline.error());
+    }
+    result.pipeline_ = std::move(*pipeline);
+    return result;
+}
+
+Result<rhi::ComputePipeline> ComputeShader::build() const {
+    auto pipeline = rhi::ComputePipeline::create(
+        *device_,
+        {.name = config_.name, .stage = {.module = shader_, .entry_point = config_.entry}});
+    if (!pipeline) {
+        return std::unexpected(pipeline.error());
+    }
+    if (pipeline->push_constants().size != config_.push_constant_size) {
+        return fail(ErrorCode::InvalidData,
+                    "shader '{}' has {} bytes of push constants; the C++ side has {}",
+                    config_.shader, pipeline->push_constants().size, config_.push_constant_size);
+    }
+    return pipeline;
+}
+
+Result<void> ComputeShader::rebuild(rhi::DeletionQueue& deletions, u64 safe_after) {
+    auto pipeline = build();
+    if (!pipeline) {
+        return std::unexpected(pipeline.error());
+    }
+    if (pipeline->set_layouts().size() != pipeline_.set_layouts().size()) {
+        return fail(ErrorCode::InvalidData, "shader '{}' has other descriptor sets than before",
+                    config_.shader);
+    }
+    deletions.push(safe_after, [old = std::move(pipeline_)]() mutable { old = {}; });
+    pipeline_ = std::move(*pipeline);
+    return {};
+}
+
 } // namespace plato::render

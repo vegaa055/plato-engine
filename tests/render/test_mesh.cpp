@@ -246,18 +246,19 @@ TEST_CASE("materials are data: plato.Material reads from JSON") {
                                            R"({"$type": "plato.Material@1", "shading": "x"})"));
 }
 
-TEST_CASE("draws sort by pipeline, then mesh, then view order") {
+TEST_CASE("draws sort by pipeline, then page, then mesh, then view order") {
     std::vector<DrawItem> draws = {{.pipeline = 0x100, .mesh = 1, .source = 0},
                                    {.pipeline = 2, .mesh = 5, .source = 1},
                                    {.pipeline = 2, .mesh = 1, .source = 2},
                                    {.pipeline = 6, .mesh = 1, .source = 3},
-                                   {.pipeline = 2, .mesh = 1, .source = 4}};
+                                   {.pipeline = 2, .mesh = 1, .source = 4},
+                                   {.pipeline = 2, .mesh = 0, .source = 5, .page = 1}};
     sort_draws(draws);
     std::vector<u32> order;
     for (const DrawItem& draw : draws) {
         order.push_back(draw.source);
     }
-    CHECK(order == std::vector<u32>{2, 4, 1, 3, 0});
+    CHECK(order == std::vector<u32>{2, 4, 1, 5, 3, 0});
 }
 
 TEST_CASE("lights reach the shaders normalized") {
@@ -302,11 +303,7 @@ TEST_CASE("mesh.slang: vertex shaders for colour and shadows, a fragment shader 
         CHECK(reflection->bindings[i].type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
         CHECK(reflection->bindings[i].stages == VK_SHADER_STAGE_FRAGMENT_BIT);
     }
-    // The shadow pass's vertex shader reads only the position (the depth-only pipeline
-    // supplies nothing else).
-    const rhi::ShaderEntryPoint* shadow = reflection->find_entry_point("vs_shadow");
-    REQUIRE(shadow != nullptr);
-    REQUIRE(shadow->vertex_inputs.size() == 1);
-    CHECK(shadow->vertex_inputs[0].location == 0);
-    CHECK(reflection->find_entry_point("vs_main")->vertex_inputs.size() == 3);
+    // Vertices too: nothing is bound for a mesh.
+    REQUIRE(reflection->find_entry_point("vs_shadow") != nullptr);
+    CHECK(reflection->vertex_inputs.empty());
 }

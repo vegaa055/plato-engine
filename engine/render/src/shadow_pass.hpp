@@ -1,7 +1,8 @@
 // ShadowPass: the sun's cascaded shadow map. Internal to plato::render.
 //
 // One depth image with a layer per cascade (shadow_cascades.hpp fits them), drawn each
-// frame before the scene from the mesh pass's prepared shadow casters, then read by the
+// frame before the scene from the mesh pass's shadow casters (those of their meshlets that
+// reach a cascade: cull_pass.hpp), then read by the
 // lit shaders through a comparison sampler (LitSet).
 // With shadows off its pass draws nothing, and the map is still ready for reading, so the
 // mesh shaders' binding is always valid.
@@ -11,6 +12,7 @@
 #include <plato/rhi/buffer.hpp>
 #include <plato/rhi/descriptors.hpp>
 
+#include "cull_pass.hpp"
 #include "lit_set.hpp"
 #include "mesh_pass.hpp"
 #include "render_graph.hpp"
@@ -27,11 +29,12 @@ public:
     [[nodiscard]] static Result<ShadowPass> create(const rhi::Device& device,
                                                    ShaderLibrary& shaders, u32 map_size);
 
-    /// The pass that draws `cascades`, after MeshPass::prepare. Passes that draw meshes are
-    /// to use the map it returns (FragmentSampled). `drawn` is set to the draws made. What it
-    /// is given must last until the graph has executed.
+    /// The pass that draws `cascades`, after CullPass::add_first (`culling` null: there is
+    /// nothing to draw). Passes that draw meshes are to use the map it returns
+    /// (FragmentSampled). What it is given must last until the graph has executed.
     [[nodiscard]] GraphImage add_to(RenderGraph& graph, const CascadeSet& cascades,
-                                    const MeshPass& meshes, const MeshStore& store, u32& drawn);
+                                    const MeshPass& meshes, const CullPass* culling,
+                                    const rhi::BufferHeap& heap);
 
     /// The map and its comparison sampler.
     [[nodiscard]] SampledImage map() const noexcept { return {map_.view(), sampler_.handle()}; }

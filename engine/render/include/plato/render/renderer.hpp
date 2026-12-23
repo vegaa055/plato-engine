@@ -19,8 +19,8 @@
 // rebuild if needed -> acquire -> record -> submit -> present.
 //
 // Render graph (Phase 7.1, ADR 0040): recording is a list of passes that say which images
-// and buffers they use: uploads, the sky's bake, shadows, the scene, bloom, the film, debug
-// lines, the overlay, a capture. The barriers between them, and the images made only for
+// and buffers they use: uploads, the sky's bake, culling, shadows, the scene, bloom, the film,
+// debug lines, the overlay, a capture. The barriers between them, and the images made only for
 // them, come from that.
 //
 // Shaders (Phase 1.3): compiled from Slang at build time and loaded through a
@@ -33,6 +33,12 @@
 // drawn the frame it is created. A frame draws the sky (background.slang, by view
 // direction only), then the FrameView's mesh instances (mesh.slang) against a reverse-Z
 // depth buffer, all relative to the camera.
+//
+// GPU-driven (Phase 7.3, ADR 0042): all meshes are pieces of a few large buffers, split into
+// meshlets of up to 256 triangles. The CPU lists the instances; compute shaders leave out the
+// meshlets that are outside the view, facing away or behind something, and write the draws of
+// the rest, for the camera and each shadow cascade. What is hidden is asked of a depth pyramid:
+// the last frame's first, then this frame's for what that one hid, so nothing goes missing.
 //
 // Materials (Phase 3.2): create_material() turns a MaterialDef into a material that
 // instances name; update_material() changes it in place (hot reload). Each distinct
@@ -75,6 +81,7 @@
 #include <plato/core/math.hpp>
 #include <plato/core/result.hpp>
 #include <plato/core/types.hpp>
+#include <plato/geometry/meshlets.hpp>
 #include <plato/render/camera.hpp>
 #include <plato/render/debug_draw.hpp>
 #include <plato/render/environment.hpp>
@@ -115,6 +122,14 @@ struct RendererDesc {
     u32 sky_size = 512;
 };
 
+/// Which meshlets the GPU leaves out (ADR 0042). The picture is the same with any of them:
+/// they are choices only for measuring what each saves.
+struct Culling {
+    bool outside = true;     ///< those outside the view
+    bool facing_away = true; ///< those of which only backs would be seen
+    bool hidden = true;      ///< those behind something nearer
+};
+
 /// What to draw this frame. The renderer only reads it.
 struct FrameView {
     Camera camera{};
@@ -141,6 +156,7 @@ struct FrameView {
     std::span<const ParticleView> particles{};
     /// Lines, arrows and trails to draw over the scene. Null: none.
     const DebugDraw* debug = nullptr;
+    Culling culling{};
     /// From light to picture: exposure, tone curve, bloom.
     Film film{};
     /// Since the last frame, for what follows the picture in its own time (the automatic
@@ -170,21 +186,34 @@ struct RendererStats {
     /// layout the C++ side does not match). Rejected reloads keep the old shader.
     u32 shader_reloads = 0;
     u32 failed_shader_reloads = 0;
-    /// The last presented frame.
+    /// The last presented frame: instances of meshes, the meshlets they have, and commands
+    /// that drew them.
+    u32 instances = 0;
+    u32 meshlets = 0;
+    u32 draw_commands = 0;
+    u32 pipeline_binds = 0;
+    /// What the GPU made of them, in the latest frame it has finished (frames_in_flight
+    /// behind): the meshlets drawn, and why the others were not.
     u32 draws = 0;
     u64 triangles = 0;
-    u32 pipeline_binds = 0;
+    u32 outside = 0;
+    u32 facing_away = 0;
+    u32 hidden = 0;
+    u32 shadow_draws = 0; ///< casters' meshlets drawn into the shadow cascades
+    u64 shadow_triangles = 0;
     u32 debug_lines = 0;
     u32 particles = 0;
     u32 terrain_patches = 0;
     u64 terrain_triangles = 0;
-    u32 shadow_draws = 0;      ///< casters drawn into the shadow cascades
     u32 shadow_cascades = 0;   ///< cascades drawn (0: no shadows)
     u32 stars = 0;             ///< in the starfield
     u32 sky_bakes = 0;         ///< times the sky's cube map was baked, so far
     f32 exposure_stops = 0.0F; ///< the picture's exposure, the automatic part with it
-    /// Meshes alive, and bytes uploaded to the GPU so far.
+    /// Meshes alive, the GPU memory set aside for them and how much of it they take, and bytes
+    /// uploaded to the GPU so far.
     usize meshes = 0;
+    u64 mesh_bytes = 0;
+    u64 mesh_bytes_used = 0;
     u64 uploaded_bytes = 0;
     /// The last frame's passes that ran and that nothing needed, and the barriers between
     /// them; the images made for passes only, and the GPU memory they take.
@@ -233,6 +262,11 @@ public:
     /// Upload `mesh` (copied now; drawn from the next frame on). `name` labels its
     /// buffers in debuggers.
     [[nodiscard]] Result<MeshHandle> create_mesh(const MeshData& mesh, std::string_view name);
+    /// The same with its meshlets made already (geometry::build_meshlets, which reorders the
+    /// mesh), so that other threads can do that work.
+    [[nodiscard]] Result<MeshHandle> create_mesh(const MeshData& mesh,
+                                                 std::span<const geometry::Meshlet> meshlets,
+                                                 std::string_view name);
     /// Free a mesh once the GPU has finished with it. Its handle goes stale at once.
     void destroy_mesh(MeshHandle mesh);
     [[nodiscard]] bool has_mesh(MeshHandle mesh) const noexcept;

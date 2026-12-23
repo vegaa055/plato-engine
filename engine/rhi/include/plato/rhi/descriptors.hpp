@@ -119,5 +119,9 @@ private:
 /// `layout` by the shaders. The set must not be in use by the GPU.
 void write_image(const Device& device, VkDescriptorSet set, u32 binding, VkImageView view,
                  VkSampler sampler, VkImageLayout layout);
+/// Point `binding`'s `element` (0 unless it is an array) at an image that shaders read and
+/// write by texel (a storage image), in the GENERAL layout.
+void write_storage_image(const Device& device, VkDescriptorSet set, u32 binding, u32 element,
+                         VkImageView view);
 
 } // namespace plato::rhi

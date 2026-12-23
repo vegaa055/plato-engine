@@ -181,6 +181,9 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
   tone curve, bloom; ADR 0041) come from
   `assets/sandbox/environment.env.json` (ADR 0017); edit it, or the definition in the
   inspector, while the sandbox runs.
+- **Culling:** the GPU leaves out the parts of meshes that are outside the view, facing away or
+  hidden (ADR 0042). The stats panel counts them, and has a switch for each; the picture is the
+  same without.
 - **Reference frames:** the stats panel's Camera section shows the camera's frame and
   jumps it to any other (the far moon, its turning surface, a station a light-year out);
   flying within a frame's extent moves the camera into it (ADR 0019).
@@ -312,7 +315,8 @@ engine/ecs/       entities and components (EnTT): transforms with parent-child h
                   world files and prefabs (spawn, save, load)
 engine/geometry/  meshes as CPU data: box, UV sphere, icosphere, cylinder, noise-displaced
                   asteroids, flat or smooth shading; plato.Shape definitions generate them;
-                  optimising and simplifying (meshoptimizer); the cooked .pmesh file
+                  optimising, simplifying and splitting into meshlets (meshoptimizer); the
+                  cooked .pmesh file
 engine/cook/      asset import and cooking: glTF files (fastgltf) into meshes, cook keys,
                   plato.ImportedMesh definitions cooked into .pmesh files
 engine/voxel/     voxel bodies: palette-compressed 32^3 chunks in a hash map, edits and ray
@@ -325,14 +329,15 @@ engine/terrain/   planets' ground: plato.Terrain definitions (noise, ridges, cra
 engine/rhi/       thin Vulkan layer: device, GPU choice, validation, swapchain, debug names,
                   GPU timeline, deferred deletion, shader modules with SPIR-V reflection,
                   graphics and compute pipelines whose layouts come from reflection, buffers
-                  and images (VMA), staging uploads
+                  and images (VMA), many pieces in a few buffers, staging uploads
 engine/render/    renderer: frames in flight, swapchain rebuilds, shader library (hot reload),
                   meshes, materials (unlit, lambert, Blinn-Phong, PBR; a pipeline per
-                  kind), reverse-Z depth, camera and free-fly controller, procedural sky
-                  that lights the scene, HDR with exposure, tone curves and bloom (ADR 0041),
-                  planet terrain, debug drawing (lines, arrows, spheres, grids, trails), GPU pass
-                  timings, overlay pass; a frame is a render graph, whose passes say what they
-                  use and get their barriers from that (ADR 0040)
+                  kind), of which the GPU draws only what is seen (ADR 0042), reverse-Z depth,
+                  camera and free-fly controller, procedural sky that lights the scene, HDR with
+                  exposure, tone curves and bloom (ADR 0041), planet terrain, debug
+                  drawing (lines, arrows, spheres, grids, trails), GPU pass timings, overlay
+                  pass; a frame is a render graph, whose passes say what they use and get
+                  their barriers from that (ADR 0040)
 engine/particles/ particle clouds of 10^5 to 10^6 (rings, galaxies: plato.ParticleSystem), moved
                   by Vulkan compute and drawn from the same buffers
 engine/ui/        Dear ImGui on the platform layer and renderer: debug UI, stats panels,
@@ -355,7 +360,7 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--tour [NAME]`, `--tour-from S` (fly the camera along a tour),
                `--tour-record DIR,COUNT,STEP[,TICKS]` (save frames a step apart),
                `--near M` (nothing nearer is drawn), `--no-debug-draw`,
-               `--no-bloom` (for comparing pictures by the pixel),
+               `--no-bloom` (for comparing pictures by the pixel), `--no-culling`,
                `--show-levels` (tint each level of its detail),
                `--pilot NAME` (fly a craft, followed);
                F5 / F9 quick-save and quick-load

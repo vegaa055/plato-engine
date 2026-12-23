@@ -1,6 +1,7 @@
 // ShaderPipeline: a graphics pipeline built from one shader in the ShaderLibrary
 // (entry points vs_main and fs_main unless the config names others), rebuilt when that shader is
-// hot-reloaded or the render targets' formats change. Internal to plato::render.
+// hot-reloaded or the render targets' formats change. ComputeShader is its like for compute.
+// Internal to plato::render.
 #pragma once
 
 #include <plato/core/result.hpp>
@@ -70,6 +71,43 @@ private:
     rhi::GraphicsPipeline pipeline_;
     VkFormat color_format_ = VK_FORMAT_UNDEFINED;
     VkFormat depth_format_ = VK_FORMAT_UNDEFINED;
+};
+
+struct ComputeShaderConfig {
+    std::string shader; ///< ShaderLibrary name, e.g. "cull".
+    std::string entry;
+    std::string name; ///< Debug name.
+    /// sizeof the C++ push-constant struct; must equal the shader's block.
+    u32 push_constant_size = 0;
+};
+
+/// The same for a compute pipeline.
+class ComputeShader {
+public:
+    [[nodiscard]] static Result<ComputeShader>
+    create(const rhi::Device& device, ShaderLibrary& shaders, ComputeShaderConfig config);
+
+    /// Build anew. On success the old pipeline is retired through `deletions` at `safe_after`;
+    /// on failure the old one stays. Refused if the shader's descriptor sets are other ones:
+    /// sets that were made for them are kept.
+    [[nodiscard]] Result<void> rebuild(rhi::DeletionQueue& deletions, u64 safe_after);
+
+    [[nodiscard]] const rhi::ComputePipeline& pipeline() const noexcept { return pipeline_; }
+    [[nodiscard]] const std::string& shader_name() const noexcept { return config_.shader; }
+
+private:
+    ComputeShader(const rhi::Device& device, const rhi::ShaderModule& shader,
+                  ComputeShaderConfig config) noexcept
+        : device_(&device)
+        , shader_(&shader)
+        , config_(std::move(config)) {}
+
+    [[nodiscard]] Result<rhi::ComputePipeline> build() const;
+
+    const rhi::Device* device_;
+    const rhi::ShaderModule* shader_; ///< Owned by the ShaderLibrary; replaced on reload.
+    ComputeShaderConfig config_;
+    rhi::ComputePipeline pipeline_;
 };
 
 } // namespace plato::render

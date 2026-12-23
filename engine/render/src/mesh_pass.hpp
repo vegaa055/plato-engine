@@ -1,43 +1,75 @@
 // MeshPass: draws MeshInstances (shaders/mesh.slang) by material, with depth testing.
 //
-// Each frame, prepare() writes one buffer for the frame (lights and shadow cascades, the
-// material table, every instance's transform and material) into the frame slot's upload
-// buffer and decides the draws. record() then draws them into the frame; each draw
-// pushes 32 bytes: three pointers into that buffer and its instance's index. Before
-// that, record_casters() draws the opaque ones into each shadow cascade. Draws are
-// sorted by pipeline (opaque first, then additive), then mesh, so each pipeline and
-// mesh is bound once. A material's pipeline is chosen by its MaterialKey; pipelines are
-// built when a material first needs one (ensure_pipeline).
+// All meshes are in one heap (rhi::BufferHeap), split into meshlets, and shaders reach their
+// vertices by address: nothing is bound for a mesh, so one command draws any number of them
+// (ADR 0042). Each frame, prepare() writes one buffer for the frame (lights and shadow
+// cascades, the material table, every instance's transform, material and mesh, and which
+// meshlets there are to draw) into the frame slot's upload buffer. The GPU decides from that
+// which meshlets are drawn (cull_pass.hpp), and record() and record_casters() have it draw
+// them: one indirect command for each pipeline and page of the heap.
+//
+// Draws are sorted by pipeline (opaque first, then additive), then mesh. A material's
+// pipeline is chosen by its MaterialKey; pipelines are built when a material first needs one
+// (ensure_pipeline).
 #pragma once
 
 #include <plato/core/containers/slot_map.hpp>
 #include <plato/core/math.hpp>
 #include <plato/core/result.hpp>
+#include <plato/geometry/meshlets.hpp>
 #include <plato/render/material.hpp>
 #include <plato/render/mesh.hpp>
 #include <plato/render/renderer.hpp>
 #include <plato/rhi/buffer.hpp>
+#include <plato/rhi/buffer_heap.hpp>
 
 #include <map>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "cull_pass.hpp"
 #include "shader_pipeline.hpp"
 #include "shadow_cascades.hpp"
 
 namespace plato::render {
 
-/// A mesh's GPU copy.
-struct GpuMesh {
-    rhi::Buffer vertices;
-    rhi::Buffer indices;
+/// Mirrors MeshRecord in geometry.slang.
+struct GpuMeshRecord {
+    VkDeviceAddress vertices = 0; ///< geometry::Vertex
+    VkDeviceAddress meshlets = 0; ///< GpuMeshlet
+};
+static_assert(sizeof(GpuMeshRecord) == 16);
+
+/// Mirrors Meshlet in geometry.slang.
+struct GpuMeshlet {
+    vec4 sphere{0.0F};   ///< middle, radius
+    vec4 cone{0.0F};     ///< axis, cutoff
+    u32 first_index = 0; ///< in the page's index buffer
     u32 index_count = 0;
-    f32 radius = 0.0F; ///< bounding sphere around the mesh's origin, metres
+    u32 reserved[2] = {};
+};
+static_assert(sizeof(GpuMeshlet) == 48);
+
+/// A mesh's GPU copy: its vertices, meshlets and indices, in one piece of the heap.
+struct GpuMesh {
+    rhi::BufferRange range;
+    GpuMeshRecord record;
+    u32 meshlets = 0;
     std::string name;
 };
 
-/// The bounding radius of `mesh`'s vertices around its origin.
-[[nodiscard]] f32 bounding_radius(const MeshData& mesh) noexcept;
+/// The same, not on the GPU yet: what goes into the heap.
+struct PackedMesh {
+    static constexpr u64 alignment = 16;
+    std::vector<std::byte> bytes;
+    u64 meshlets = 0; ///< where they begin
+};
+/// `offset`: of the mesh in its page, bytes: a multiple of `alignment`. `meshlets`: of `mesh`.
+[[nodiscard]] PackedMesh pack_mesh(const MeshData& mesh,
+                                   std::span<const geometry::Meshlet> meshlets, u64 offset);
+/// The size of that.
+[[nodiscard]] u64 packed_size(const MeshData& mesh, usize meshlets) noexcept;
 
 using MeshStore = SlotMap<GpuMesh, MeshTag>;
 
@@ -81,19 +113,21 @@ struct GpuInstance {
     vec4 normal_z;
     vec4 tint;
     u32 material = 0;
-    u32 reserved[3] = {};
+    u32 mesh = 0; ///< index into the frame's GpuMeshRecords
+    u32 reserved[2] = {};
 };
 static_assert(sizeof(GpuInstance) == 128);
 
-/// The push constants (32 bytes, checked through reflection).
+/// The push constants (40 bytes, checked through reflection).
 struct DrawConstants {
     VkDeviceAddress frame = 0;
     VkDeviceAddress instances = 0;
     VkDeviceAddress materials = 0;
-    u32 instance = 0;
+    VkDeviceAddress meshes = 0;
     u32 cascade = 0; ///< vs_shadow: the cascade drawn into
+    u32 reserved = 0;
 };
-static_assert(sizeof(DrawConstants) == 32);
+static_assert(sizeof(DrawConstants) == 40);
 
 /// What sets a material's pipeline apart.
 struct MaterialKey {
@@ -133,22 +167,46 @@ using MaterialStore = SlotMap<GpuMaterialEntry, MaterialTag>;
 /// Adds the light of the view's sky, turned as the view has it.
 void set_sky_light(GpuFrame& frame, const FrameView& view) noexcept;
 
-struct MeshPassStats {
-    u32 draws = 0;
-    u64 triangles = 0;
-    u32 pipeline_binds = 0;
-};
-
-/// One draw in the order the pass will record it.
+/// One instance to draw, in the order of the draws.
 struct DrawItem {
     u32 pipeline = 0; ///< MaterialKey::packed of the pipeline used
     u32 mesh = 0;     ///< the mesh handle's index
     u32 source = 0;   ///< index into FrameView::meshes
+    u32 page = 0;     ///< of the heap, that the mesh is in
 };
 
-/// Sorts draws by pipeline, then mesh (then their order in the view, so the result is
-/// deterministic).
+/// Sorts draws by pipeline, then page, then mesh (then their order in the view, so the result
+/// is deterministic).
 void sort_draws(std::vector<DrawItem>& draws);
+
+/// What one indirect command draws: a GpuCullBatch.
+struct DrawBatch {
+    u32 pipeline = 0; ///< MaterialKey::packed
+    u32 page = 0;
+    u32 first_group = 0;
+    u32 groups = 0;
+};
+
+/// Meshlets for the GPU to choose from, in the order in which they are to be drawn. Pure.
+class MeshletList {
+public:
+    void clear();
+    /// The next instance's, for a draw with this pipeline from this page. A batch is of one
+    /// pipeline and page, and of whole groups.
+    void add(u32 pipeline, u32 page, u32 instance, u32 meshlets, bool both_sides);
+
+    [[nodiscard]] std::span<const DrawBatch> batches() const noexcept { return batches_; }
+    [[nodiscard]] const std::vector<GpuMeshletRun>& runs() const noexcept { return runs_; }
+    [[nodiscard]] const std::vector<GpuCullGroup>& groups() const noexcept { return groups_; }
+    [[nodiscard]] u32 meshlets() const noexcept { return meshlets_; }
+
+private:
+    std::vector<DrawBatch> batches_;
+    std::vector<GpuMeshletRun> runs_;
+    std::vector<GpuCullGroup> groups_;
+    u32 slots_ = 0;
+    u32 meshlets_ = 0;
+};
 
 class MeshPass {
 public:
@@ -160,19 +218,31 @@ public:
     Result<> ensure_pipeline(const MaterialKey& key, VkFormat color, VkFormat depth);
 
     /// Writes the frame's data into `frame_buffer` (grown if needed: the GPU must be done
-    /// with it) and decides the draws; records nothing. Instances whose mesh is gone are
-    /// skipped; a missing material means `default_material`.
-    [[nodiscard]] Result<MeshPassStats>
-    prepare(VkExtent2D extent, const FrameView& view, const MeshStore& meshes,
-            const MaterialStore& materials, MaterialHandle default_material,
-            const CascadeSet& cascades, u32 shadow_map_size, rhi::Buffer& frame_buffer);
-    /// Inside dynamic rendering with a depth attachment: the prepared draws. `lit`: LitSet's.
-    void record(VkCommandBuffer cmd, const MeshStore& meshes, VkDescriptorSet lit) const;
-    /// Inside dynamic rendering into cascade `index`'s layer of the shadow map: the
-    /// prepared shadow casters (opaque, casting) that reach it, with `depth_only`
-    /// (mesh.slang's vs_shadow). Returns the draws made.
-    u32 record_casters(VkCommandBuffer cmd, const rhi::GraphicsPipeline& depth_only,
-                       const MeshStore& meshes, u32 index, const ShadowCascade& cascade) const;
+    /// with it) and lists the draws; records nothing. Instances whose mesh is gone are
+    /// skipped; a missing material means `default_material`. `views`: CullPass::begin's.
+    [[nodiscard]] Result<> prepare(VkExtent2D extent, const FrameView& view,
+                                   const MeshStore& meshes, const MaterialStore& materials,
+                                   MaterialHandle default_material, const CascadeSet& cascades,
+                                   u32 shadow_map_size, const CullViews& views,
+                                   rhi::Buffer& frame_buffer);
+    /// What prepare() listed; nothing if it failed.
+    [[nodiscard]] const CullInput& to_cull() const noexcept { return to_cull_; }
+    [[nodiscard]] std::span<const DrawBatch> opaque() const noexcept { return opaque_.batches(); }
+    [[nodiscard]] std::span<const DrawBatch> blended() const noexcept { return blended_.batches(); }
+    [[nodiscard]] u32 instances() const noexcept { return static_cast<u32>(items_.size()); }
+    /// Of the instances; the casters' are not counted again.
+    [[nodiscard]] u32 meshlets() const noexcept { return opaque_.meshlets() + blended_.meshlets(); }
+
+    /// Inside dynamic rendering with a depth attachment: opaque() or blended(), as the GPU
+    /// wrote them at `written`. `lit`: LitSet's; null if every material is
+    /// unlit. Returns the pipelines bound.
+    u32 record(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
+               const IndirectDraws& written, const rhi::BufferHeap& heap,
+               VkDescriptorSet lit) const;
+    /// Inside dynamic rendering into cascade `index`'s layer of the shadow map: the shadow
+    /// casters (opaque, casting), with `depth_only` (mesh.slang's vs_shadow).
+    void record_casters(VkCommandBuffer cmd, const rhi::GraphicsPipeline& depth_only, u32 index,
+                        const IndirectDraws& written, const rhi::BufferHeap& heap) const;
 
     /// Every pipeline, for hot reload and format changes.
     [[nodiscard]] std::vector<ShaderPipeline*> pipelines();
@@ -185,17 +255,14 @@ private:
 
     const rhi::Device* device_;
     ShaderLibrary* shaders_;
-    /// A prepared draw that casts shadows: its index and its bounding sphere.
-    struct Caster {
-        u32 draw = 0;
-        vec3 centre{0.0F}; ///< camera-relative
-        f32 radius = 0.0F;
-    };
-
     std::map<u32, ShaderPipeline> pipelines_; ///< by MaterialKey::packed
-    std::vector<DrawItem> draws_;             ///< reused each frame
-    std::vector<MeshHandle> draw_meshes_;     ///< each draw's mesh, in draw order
-    std::vector<Caster> casters_;
+    // Reused each frame.
+    std::vector<DrawItem> items_;
+    std::vector<GpuMeshRecord> records_;
+    MeshletList opaque_;
+    MeshletList blended_;
+    MeshletList casters_;
+    CullInput to_cull_;
     DrawConstants constants_{}; ///< pointers into this frame's buffer
 };
 

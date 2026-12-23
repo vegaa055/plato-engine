@@ -48,15 +48,22 @@ TEST_CASE("a compute pipeline runs its shader on a buffer, reached by its addres
     CHECK_FALSE(static_cast<bool>(*created)); // NOLINT(bugprone-use-after-move): moved from
     CHECK(pipeline.push_constants().size == sizeof(FillConstants));
 
-    // Refused: a descriptor, another kind of shader, an entry point that is not there.
-    CHECK_FALSE(ComputePipeline::create(
-        *device, {.name = "None", .stage = {.module = &*shader, .entry_point = "no_main"}}));
+    CHECK(pipeline.set_layouts().empty());
+
+    // Descriptors are the shader's business: the layouts of their sets come with it.
     const auto bound_code = load_spirv(directory / "compute_bound_test.spv");
     REQUIRE(bound_code);
     const auto bound = ShaderModule::create(*device, *bound_code, "compute_bound_test");
     REQUIRE(bound);
+    const auto with_set = ComputePipeline::create(
+        *device, {.name = "Bound", .stage = {.module = &*bound, .entry_point = "bound_main"}});
+    REQUIRE(with_set);
+    CHECK(with_set->set_layouts().size() == 1);
+    CHECK(with_set->push_constants().size == 0);
+
+    // Refused: an entry point that is not there, another kind of shader.
     CHECK_FALSE(ComputePipeline::create(
-        *device, {.name = "Bound", .stage = {.module = &*bound, .entry_point = "bound_main"}}));
+        *device, {.name = "None", .stage = {.module = &*shader, .entry_point = "no_main"}}));
     const auto other_code = load_spirv(directory / "reflect_test.spv");
     REQUIRE(other_code);
     const auto other = ShaderModule::create(*device, *other_code, "reflect_test");

@@ -15,6 +15,7 @@
 #include <numbers>
 #include <vector>
 
+#include "cull_pass.hpp"       //
 #include "mesh_pass.hpp"       // engine/render/src: internal to plato::render
 #include "shadow_cascades.hpp" //
 #include "sky_pass.hpp"        //
@@ -179,17 +180,24 @@ TEST_CASE("casters count for a cascade from the sun's side through its far side"
     const vec3 to_sun = glm::normalize(lighting.sun_direction);
     const vec3 inside = vec3(camera.forward()) * (0.8F * cascade.far);
     vec3 across = glm::normalize(glm::cross(to_sun, vec3(0.0F, 0.0F, 1.0F)));
+    // As cull.slang asks.
+    const auto caster_in_cascade =
+        [planes = view_planes(cascade.clip_from_world, true)](const vec3& centre, f32 radius) {
+            return std::ranges::all_of(planes, [&](const vec4& plane) {
+                return glm::dot(vec3(plane), centre) + plane.w >= -radius;
+            });
+        };
 
-    CHECK(caster_in_cascade(cascade, inside, 1.0F));
+    CHECK(caster_in_cascade(inside, 1.0F));
     // Between the sun and the slice, within reach: it shades the slice.
-    CHECK(caster_in_cascade(cascade, inside + to_sun * 500.0F, 1.0F));
-    CHECK_FALSE(caster_in_cascade(cascade, inside + to_sun * 5000.0F, 1.0F));
+    CHECK(caster_in_cascade(inside + to_sun * 500.0F, 1.0F));
+    CHECK_FALSE(caster_in_cascade(inside + to_sun * 5000.0F, 1.0F));
     // Beyond the slice, away from the sun: nothing there to shade.
-    CHECK_FALSE(caster_in_cascade(cascade, inside - to_sun * (3.0F * cascade.radius), 1.0F));
+    CHECK_FALSE(caster_in_cascade(inside - to_sun * (3.0F * cascade.radius), 1.0F));
     // Off to the side, unless big enough to reach in.
     const vec3 aside = inside + across * (2.0F * cascade.radius);
-    CHECK_FALSE(caster_in_cascade(cascade, aside, 1.0F));
-    CHECK(caster_in_cascade(cascade, aside, 1.5F * cascade.radius));
+    CHECK_FALSE(caster_in_cascade(aside, 1.0F));
+    CHECK(caster_in_cascade(aside, 1.5F * cascade.radius));
 }
 
 TEST_CASE("the frame carries the cascades to the shaders") {

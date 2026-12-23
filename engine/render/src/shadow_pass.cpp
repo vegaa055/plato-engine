@@ -4,8 +4,6 @@
 #include <plato/rhi/device.hpp>
 
 #include <algorithm>
-#include <cstddef>
-#include <span>
 
 #include "rendering.hpp"
 
@@ -16,24 +14,18 @@ Result<ShadowPass> ShadowPass::create(const rhi::Device& device, ShaderLibrary& 
     // mesh.slang's vs_shadow, depth only. Casters are drawn both ways round (open and
     // thin meshes cast too); a slope-scaled bias pushes their depth away from the sun
     // (negative: reverse-Z), against shadow acne on steep surfaces.
-    auto pipeline = ShaderPipeline::create(
-        device, shaders,
-        {.shader = "mesh",
-         .name = "Shadow casters",
-         .push_constant_size = sizeof(DrawConstants),
-         .vertex_stride = sizeof(Vertex),
-         // vs_shadow reads the position only (the pipeline checks it is enough).
-         .vertex_attributes = {{.location = 0,
-                                .format = VK_FORMAT_R32G32B32_SFLOAT,
-                                .offset = offsetof(Vertex, position)}},
-         .depth_test = true,
-         .depth_write = true,
-         .cull_mode = VK_CULL_MODE_NONE,
-         .vertex_entry = "vs_shadow",
-         .fragment_entry = "",
-         .depth_only = true,
-         .depth_bias_slope = -1.5F},
-        VK_FORMAT_UNDEFINED, format);
+    auto pipeline = ShaderPipeline::create(device, shaders,
+                                           {.shader = "mesh",
+                                            .name = "Shadow casters",
+                                            .push_constant_size = sizeof(DrawConstants),
+                                            .depth_test = true,
+                                            .depth_write = true,
+                                            .cull_mode = VK_CULL_MODE_NONE,
+                                            .vertex_entry = "vs_shadow",
+                                            .fragment_entry = "",
+                                            .depth_only = true,
+                                            .depth_bias_slope = -1.5F},
+                                           VK_FORMAT_UNDEFINED, format);
     if (!pipeline) {
         return std::unexpected(pipeline.error());
     }
@@ -66,23 +58,27 @@ Result<ShadowPass> ShadowPass::create(const rhi::Device& device, ShaderLibrary& 
 }
 
 GraphImage ShadowPass::add_to(RenderGraph& graph, const CascadeSet& cascades,
-                              const MeshPass& meshes, const MeshStore& store, u32& drawn) {
+                              const MeshPass& meshes, const CullPass* culling,
+                              const rhi::BufferHeap& heap) {
     const GraphImage map = graph.import_image("Shadow map", map_, map_state_);
-    graph.add_pass("Shadows")
-        .uses(map, Use::DepthAttachment, Before::Discard)
-        .record([this, &cascades, &meshes, &store, &drawn](const PassContext& pass) {
-            PLATO_PROFILE_ZONE("ShadowPass");
-            drawn = 0;
-            const u32 count = std::min(cascades.count, max_cascades);
-            for (u32 c = 0; c < count; ++c) {
-                // Cleared to the far side (0), then the casters that reach this cascade.
-                begin_rendering(pass.cmd, map_.extent(), VK_NULL_HANDLE, map_.layer_view(c),
-                                VK_ATTACHMENT_LOAD_OP_CLEAR);
-                drawn += meshes.record_casters(pass.cmd, pipeline_.pipeline(), store, c,
-                                               cascades.cascades[c]);
-                vkCmdEndRendering(pass.cmd);
+    RenderPass& shadows = graph.add_pass("Shadows");
+    shadows.uses(map, Use::DepthAttachment, Before::Discard);
+    if (culling != nullptr) {
+        shadows.uses(culling->draws(), Use::IndirectRead);
+    }
+    shadows.record([this, &cascades, &meshes, culling, &heap](const PassContext& pass) {
+        PLATO_PROFILE_ZONE("ShadowPass");
+        const u32 count = std::min(cascades.count, max_cascades);
+        for (u32 c = 0; c < count; ++c) {
+            // Cleared to the far side (0), then the casters that reach this cascade.
+            begin_rendering(pass.cmd, map_.extent(), VK_NULL_HANDLE, map_.layer_view(c),
+                            VK_ATTACHMENT_LOAD_OP_CLEAR);
+            if (culling != nullptr) {
+                meshes.record_casters(pass.cmd, pipeline_.pipeline(), c, culling->cascade(c), heap);
             }
-        });
+            vkCmdEndRendering(pass.cmd);
+        }
+    });
     return map;
 }
 

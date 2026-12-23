@@ -177,4 +177,19 @@ void write_image(const Device& device, VkDescriptorSet set, u32 binding, VkImage
     vkUpdateDescriptorSets(device.device(), 1, &write, 0, nullptr);
 }
 
+void write_storage_image(const Device& device, VkDescriptorSet set, u32 binding, u32 element,
+                         VkImageView view) {
+    const VkDescriptorImageInfo image{
+        .sampler = VK_NULL_HANDLE, .imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet write{};
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = set;
+    write.dstBinding = binding;
+    write.dstArrayElement = element;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    write.pImageInfo = &image;
+    vkUpdateDescriptorSets(device.device(), 1, &write, 0, nullptr);
+}
+
 } // namespace plato::rhi

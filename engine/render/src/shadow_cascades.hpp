@@ -53,9 +53,4 @@ struct CascadeSet {
 [[nodiscard]] CascadeSet fit_cascades(const Camera& camera, f32 aspect, const Lighting& lighting,
                                       u32 map_size) noexcept;
 
-/// Whether a sphere (camera-relative centre, radius in metres) can cast a shadow into
-/// `cascade`: it overlaps the cascade's box, from the sun's side through its far side.
-[[nodiscard]] bool caster_in_cascade(const ShadowCascade& cascade, vec3 centre,
-                                     f32 radius) noexcept;
-
 } // namespace plato::render

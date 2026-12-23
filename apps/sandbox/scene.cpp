@@ -493,6 +493,7 @@ void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
          .terrain = world.resources().get<TerrainRendering>().views,
          .particles = world.resources().get<ParticleClouds>().views,
          .debug = &world.resources().get<render::DebugDraw>(),
+         .culling = world.resources().get<DebugView>().culling,
          .film = request.film,
          .seconds = request.seconds,
          .fade = request.fade,

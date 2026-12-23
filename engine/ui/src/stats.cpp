@@ -203,10 +203,15 @@ void renderer_section(const render::RendererStats& stats) {
         row("resolution", std::format("{} x {}", stats.width, stats.height));
         row("frames in flight", std::format("{}", stats.frames_in_flight));
         row("CPU waited on GPU", std::format("{:.2f} ms", stats.gpu_wait_ms));
-        row("draws", std::format("{}", stats.draws));
-        row("triangles", std::format("{}", stats.triangles));
+        row("meshes drawn", std::format("{} instances, {} meshlets, {} commands", stats.instances,
+                                        stats.meshlets, stats.draw_commands));
+        row("meshlets drawn", std::format("{} ({} triangles)", stats.draws, stats.triangles));
+        row("left out", std::format("{} outside, {} facing away, {} hidden", stats.outside,
+                                    stats.facing_away, stats.hidden));
         row("debug lines", std::format("{}", stats.debug_lines));
-        row("meshes", std::format("{}", stats.meshes));
+        row("meshes",
+            std::format("{} in {} of {}", stats.meshes, format_bytes(stats.mesh_bytes_used),
+                        format_bytes(stats.mesh_bytes)));
         row("materials", std::format("{} ({} pipelines, {} bound)", stats.materials,
                                      stats.material_pipelines, stats.pipeline_binds));
         row("passes", std::format("{} ({} dropped), {} barriers", stats.passes,

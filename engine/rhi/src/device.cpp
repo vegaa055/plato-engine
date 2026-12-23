@@ -219,10 +219,11 @@ Result<void> Device::Impl::choose_physical_device(const DeviceDesc& desc) {
     VkPhysicalDeviceVulkan12Features features12{};
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     features12.bufferDeviceAddress = VK_TRUE; // GPU pointers into buffers
-    features12.descriptorIndexing = VK_TRUE;  // bindless textures, later
+    features12.descriptorIndexing = VK_TRUE;  // arrays of images, by a number
     features12.runtimeDescriptorArray = VK_TRUE;
     features12.descriptorBindingPartiallyBound = VK_TRUE;
     features12.timelineSemaphore = VK_TRUE;
+    features12.drawIndirectCount = VK_TRUE; // the GPU also says how many draws it wrote
     features12.scalarBlockLayout = VK_TRUE; // C++-like struct layout in shader buffers
 
     VkPhysicalDeviceVulkan11Features features11{};
@@ -234,6 +235,11 @@ Result<void> Device::Impl::choose_physical_device(const DeviceDesc& desc) {
     VkPhysicalDeviceFeatures features10{};
     features10.samplerAnisotropy = VK_TRUE;
     features10.fillModeNonSolid = VK_TRUE; // wireframe debug views
+    // Draws that the GPU writes for itself: many at once, each with its own instance.
+    features10.multiDrawIndirect = VK_TRUE;
+    features10.drawIndirectFirstInstance = VK_TRUE;
+    // An image's mips as an array of images, by number (the depth pyramid).
+    features10.shaderStorageImageArrayDynamicIndexing = VK_TRUE;
 
     vkb::PhysicalDeviceSelector selector = surface != VK_NULL_HANDLE
                                                ? vkb::PhysicalDeviceSelector(instance, surface)

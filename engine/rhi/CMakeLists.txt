@@ -4,6 +4,7 @@
 
 add_library(plato_rhi
     src/buffer.cpp
+    src/buffer_heap.cpp
     src/deletion_queue.cpp
     src/descriptors.cpp
     src/device.cpp

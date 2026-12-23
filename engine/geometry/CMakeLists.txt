@@ -9,6 +9,7 @@ add_library(plato_geometry
     src/mesh_data.cpp
     src/mesh_file.cpp
     src/mesh_optimize.cpp
+    src/meshlets.cpp
     src/primitives.cpp
     src/shape.cpp
     src/terrain_patch.cpp

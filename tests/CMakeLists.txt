@@ -58,6 +58,7 @@ add_test(NAME plato_runtime_tests COMMAND plato_runtime_tests)
 add_executable(plato_rhi_tests
     main.cpp
     rhi/test_buffer.cpp
+    rhi/test_buffer_heap.cpp
     rhi/test_compute_pipeline.cpp
     rhi/test_deletion_queue.cpp
     rhi/test_gpu_profiler.cpp
@@ -86,6 +87,7 @@ add_executable(plato_geometry_tests
     main.cpp
     geometry/test_geometry.cpp
     geometry/test_mesh_files.cpp
+    geometry/test_meshlets.cpp
 )
 target_link_libraries(plato_geometry_tests PRIVATE plato::geometry doctest::doctest)
 plato_set_compile_options(plato_geometry_tests)
@@ -129,6 +131,7 @@ add_executable(plato_render_tests
     main.cpp
     render/test_camera.cpp
     render/test_camera_path.cpp
+    render/test_culling.cpp
     render/test_debug_draw.cpp
     render/test_graph_plan.cpp
     render/test_mesh.cpp

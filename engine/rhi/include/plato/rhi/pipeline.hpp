@@ -125,9 +125,9 @@ struct ComputePipelineDesc {
     ShaderStage stage;
 };
 
-/// A compute pipeline and its layout. Move-only; destroys them. Buffers are reached
-/// through device addresses in the push constants, as everywhere; a module that
-/// declares descriptors is refused until something needs them.
+/// A compute pipeline, its layout and its descriptor set layouts. Move-only; destroys them.
+/// Buffers are reached through device addresses in the push constants, as everywhere;
+/// descriptor sets are for images.
 class ComputePipeline {
 public:
     [[nodiscard]] static Result<ComputePipeline> create(const Device& device,
@@ -146,9 +146,15 @@ public:
     }
     [[nodiscard]] explicit operator bool() const noexcept { return pipeline_ != VK_NULL_HANDLE; }
 
+    [[nodiscard]] std::span<const VkDescriptorSetLayout> set_layouts() const noexcept {
+        return set_layouts_;
+    }
+    /// Bind `set` as descriptor set `index`, if the shader uses that set. Before dispatch().
+    void bind_set(VkCommandBuffer cmd, u32 index, VkDescriptorSet set) const;
     /// Bind it, push `size` bytes of constants (asserted to match the shader's block) and
-    /// run `groups` workgroups in a row.
-    void dispatch(VkCommandBuffer cmd, const void* constants, u32 size, u32 groups) const;
+    /// run `groups` workgroups in a row, `rows` times.
+    void dispatch(VkCommandBuffer cmd, const void* constants, u32 size, u32 groups,
+                  u32 rows = 1) const;
 
 private:
     void destroy() noexcept;
@@ -156,6 +162,7 @@ private:
     VkDevice device_ = VK_NULL_HANDLE;
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
+    std::vector<VkDescriptorSetLayout> set_layouts_{};
     PushConstantBlock push_constants_{};
 };
 

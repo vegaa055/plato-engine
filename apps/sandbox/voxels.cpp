@@ -194,7 +194,8 @@ void update_meshes(ecs::World& world, VoxelRendering& rendering, render::Rendere
         }
         const ivec3 c = done.chunk;
         auto mesh = renderer.create_mesh(
-            done.mesh, std::format("Voxels {} chunk {} {} {}", done.owner, c.x, c.y, c.z));
+            done.mesh, done.meshlets,
+            std::format("Voxels {} chunk {} {} {}", done.owner, c.x, c.y, c.z));
         if (!mesh) {
             PLATO_LOG_ERROR("Voxel chunk ({}, {}, {}) not uploaded: {}", c.x, c.y, c.z,
                             mesh.error());

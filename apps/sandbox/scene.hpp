@@ -325,6 +325,7 @@ struct DebugView {
     bool shadows = true;         ///< the sun's shadows (off: as if the environment had none)
     bool cascades = false;       ///< tint each shadow cascade's region
     bool terrain_levels = false; ///< tint each level of a planet's terrain
+    render::Culling culling{};   ///< what the GPU leaves out of meshes
 };
 
 /// Filled by the app each frame before the Render phase.

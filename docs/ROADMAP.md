@@ -164,9 +164,9 @@ wobble measured in its pictures is a thousandth of a pixel (ADR 0038).
 |---|---|---|
 | 7.1 ✅ | Render graph | Passes say which images and buffers they use; the barriers between them, which of them run, and the images made only for them (which share memory) follow from that. The picture is the same in every pixel (ADR 0040) |
 | 7.2 ✅ | PBR | The scene is drawn as light, in 16-bit floats, and made into a picture by bloom, exposure (fixed or automatic) and a tone curve; the sky lights things and is reflected in them by roughness; metallic-roughness materials give back all the light they get, to within 1% (ADR 0041) |
-| 7.3 | GPU-driven | Bindless (descriptor indexing), indirect draws, GPU frustum and occlusion culling, meshlets (optional mesh shaders) |
+| 7.3 ✅ | GPU-driven | Meshes are pieces of a few large buffers that shaders reach by address, split into meshlets; compute shaders leave out those that are outside the view, facing away or hidden (by a depth pyramid, in two passes) and write the indirect draws of the rest, for the camera and for the shadows. The picture is the same in every pixel (ADR 0042). Mesh shaders were not needed; a table of textures comes with the first textures (7.5) |
 | 7.4 | Space effects | Atmospheric scattering, planetary rings with shadows, eclipse shadows, volumetric nebulae, engine plumes |
-| 7.5 | High-res assets | KTX2/BasisU textures, LODs from meshoptimizer, skinned animation |
+| 7.5 | High-res assets | KTX2/BasisU textures in a bindless table, LODs from meshoptimizer, meshlets made by the cooker, skinned animation |
 | 7.6 | Optional | Ray-traced shadows/reflections (`VK_KHR_ray_query`), sparse voxel octree rendering |
 
 **Milestone 7:** a high-resolution PBR ship model in orbit over a planet with an atmosphere

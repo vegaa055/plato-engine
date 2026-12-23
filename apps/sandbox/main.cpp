@@ -94,6 +94,8 @@
 //   --near M                                 nothing nearer than this is drawn, metres
 //   --no-bloom                               no light spreads around what is bright: for
 //                                            comparing pictures by the pixel
+//   --no-culling                             the GPU draws all of every mesh, seen or not: the
+//                                            picture is to be the same
 //   --show-levels                            tint each level of a planet's terrain
 //   --pilot NAME                             fly the craft named NAME (as Tab does) with
 //                                            the camera following it
@@ -234,6 +236,7 @@ struct Options {
     std::optional<f64> near_plane; ///< metres
     bool debug_draw = true;
     bool bloom = true;
+    bool culling = true;
     bool show_levels = false; ///< tint each level of terrain
     std::string gpu;
     std::string world;      ///< a world file to start from, instead of sandbox.scene
@@ -388,6 +391,8 @@ Options parse_options(std::span<char*> args) {
             options.show_levels = true;
         } else if (arg == "--no-bloom") {
             options.bloom = false;
+        } else if (arg == "--no-culling") {
+            options.culling = false;
         } else if (arg == "--no-debug-draw") {
             options.debug_draw = false;
         } else if (arg == "--date" && has_value) {
@@ -977,6 +982,10 @@ public:
     }
     void hide_debug_drawing() { world_.resources().get<DebugView>().enabled = false; }
     void set_near(f64 metres) { camera_.near = metres; }
+    void turn_off_culling() {
+        world_.resources().get<DebugView>().culling = {
+            .outside = false, .facing_away = false, .hidden = false};
+    }
     void show_terrain_levels() { world_.resources().get<DebugView>().terrain_levels = true; }
 
     [[nodiscard]] const VoxelRendering& voxels() const {
@@ -1306,8 +1315,16 @@ private:
             ImGui::SameLine();
             ImGui::Checkbox("shadow cascades", &view.cascades);
             ImGui::SetItemTooltip("Tint each cascade: red, green, blue, yellow from near to far");
-            ImGui::Text("%u cascades, %u casters drawn into them", stats.shadow_cascades,
+            ImGui::Text("%u cascades, %u meshlets drawn into them", stats.shadow_cascades,
                         stats.shadow_draws);
+            ImGui::TextUnformatted("Not drawn:");
+            ImGui::SameLine();
+            ImGui::Checkbox("outside", &view.culling.outside);
+            ImGui::SameLine();
+            ImGui::Checkbox("facing away", &view.culling.facing_away);
+            ImGui::SameLine();
+            ImGui::Checkbox("hidden", &view.culling.hidden);
+            ImGui::SetItemTooltip("What the GPU leaves out; the picture stays the same without");
             ImGui::Text("%u stars; sky baked %u times", stats.stars, stats.sky_bakes);
             ImGui::Text("exposure %+.2f stops", static_cast<f64>(stats.exposure_stops));
             ImGui::TextDisabled("Edit assets/sandbox/environment.env.json to change them");
@@ -2259,6 +2276,9 @@ int main(int argc, char** argv) {
     if (options.near_plane) {
         app.set_near(*options.near_plane);
     }
+    if (!options.culling) {
+        app.turn_off_culling();
+    }
     if (options.show_levels) {
         app.show_terrain_levels();
     }
@@ -2297,12 +2317,18 @@ int main(int argc, char** argv) {
                        stats.frames_in_flight, stats.pending_deletions);
         PLATO_LOG_INFO("Shader reloads: {} applied, {} rejected", stats.shader_reloads,
                        stats.failed_shader_reloads);
-        PLATO_LOG_INFO("Last frame: {} draws, {} triangles; {} meshes, {} bytes uploaded",
-                       stats.draws, stats.triangles, stats.meshes, stats.uploaded_bytes);
+        PLATO_LOG_INFO("Last frame: {} instances, {} meshlets in {} commands; {} meshes, {} bytes "
+                       "uploaded",
+                       stats.instances, stats.meshlets, stats.draw_commands, stats.meshes,
+                       stats.uploaded_bytes);
+        PLATO_LOG_INFO("Culling: {} meshlets drawn ({} triangles), {} outside, {} facing away, {} "
+                       "hidden",
+                       stats.draws, stats.triangles, stats.outside, stats.facing_away,
+                       stats.hidden);
         PLATO_LOG_INFO("Materials: {}, {} pipelines, {} pipeline binds in the last frame",
                        stats.materials, stats.material_pipelines, stats.pipeline_binds);
         PLATO_LOG_INFO("Debug lines: {} in the last frame", stats.debug_lines);
-        PLATO_LOG_INFO("Shadows: {} cascades, {} caster draws in the last frame; {} stars, "
+        PLATO_LOG_INFO("Shadows: {} cascades, {} meshlets drawn into them; {} stars, "
                        "sky baked {} times",
                        stats.shadow_cascades, stats.shadow_draws, stats.stars, stats.sky_bakes);
         PLATO_LOG_INFO("Render graph: {} passes ({} dropped) and {} barriers in the last frame; "

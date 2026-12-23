@@ -1,4 +1,4 @@
-// Test shader that declares a descriptor, which rhi::ComputePipeline does not take
+// Test shader that declares a descriptor, for which rhi::ComputePipeline makes a set layout
 // (rhi/test_compute_pipeline.cpp).
 [[vk::binding(0, 0)]] RWStructuredBuffer<uint> bound;
 

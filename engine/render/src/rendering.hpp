@@ -1,5 +1,6 @@
 // Beginning dynamic rendering, shared by the render graph and the passes that draw into an
-// image's layers themselves. Internal to plato::render.
+// image's layers themselves; and the barrier between a pass's own dispatches. Internal to
+// plato::render.
 #pragma once
 
 #include <plato/core/types.hpp>
@@ -51,6 +52,22 @@ inline void begin_rendering(VkCommandBuffer cmd, VkExtent2D extent, VkImageView 
                     std::span<const VkRenderingAttachmentInfo>(
                         &colors, color != VK_NULL_HANDLE ? usize{1} : usize{0}),
                     depth != VK_NULL_HANDLE ? &attachment : nullptr);
+}
+
+/// Between two dispatches of one pass, where the second reads what the first wrote. (Between
+/// passes the graph sees to it.)
+inline void compute_after_compute(VkCommandBuffer cmd) {
+    VkMemoryBarrier2 written{};
+    written.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    written.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    written.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    written.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    written.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+    VkDependencyInfo dependency{};
+    dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dependency.memoryBarrierCount = 1;
+    dependency.pMemoryBarriers = &written;
+    vkCmdPipelineBarrier2(cmd, &dependency);
 }
 
 } // namespace plato::render

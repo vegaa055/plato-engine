@@ -5,6 +5,7 @@
 #include <plato/render/renderer.hpp>
 #include <plato/render/shader_library.hpp>
 #include <plato/rhi/buffer.hpp>
+#include <plato/rhi/buffer_heap.hpp>
 #include <plato/rhi/deletion_queue.hpp>
 #include <plato/rhi/swapchain.hpp>
 #include <plato/rhi/timeline.hpp>
@@ -19,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "cull_pass.hpp"
 #include "debug_pass.hpp"
 #include "exposure.hpp"
 #include "film_pass.hpp"
@@ -70,6 +72,7 @@ struct FrameSlot {
     VkExtent2D capture_extent{};
     bool capture_bgra = false;
     Meter meter;                   ///< the light of this slot's last frame, for the exposure
+    CullReadback cull_counts;      ///< what of its meshes was drawn
     rhi::DescriptorPool pass_sets; ///< for the images of this frame's passes
 };
 
@@ -103,11 +106,13 @@ struct Renderer::Impl {
     std::optional<ShadowPass> shadow_pass;
     std::optional<LitSet> lit; ///< the shadow map and the sky's light: what is lit needs it
     std::optional<MeshPass> mesh_pass;
+    std::optional<CullPass> cull_pass; ///< if and only if there is a mesh pass
     std::optional<TerrainPass> terrain_pass;
     std::optional<ParticlePass> particle_pass;
     std::optional<DebugPass> debug_pass;
     std::optional<FilmPass> film; ///< without it a frame is a plain clear
     ExposureControl exposure;
+    rhi::BufferHeap mesh_heap; ///< the meshes' vertices, meshlets and indices
     MeshStore meshes;
     TerrainStore terrain;
     MaterialStore materials;
@@ -132,7 +137,10 @@ struct Renderer::Impl {
 
     explicit Impl(rhi::Device&& created) noexcept
         : device(std::move(created))
-        , uploader(device) {}
+        , uploader(device)
+        , mesh_heap(device, {.name = "Meshes",
+                             .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                      VK_BUFFER_USAGE_INDEX_BUFFER_BIT}) {}
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
     Impl(Impl&&) = delete;
@@ -147,6 +155,7 @@ struct Renderer::Impl {
         deletions.flush();
         uploader.clear();
         meshes.clear();
+        mesh_heap.clear();
         terrain.clear();
         for (FrameSlot& frame : frames) {
             frame.mesh_data = {};
@@ -154,6 +163,7 @@ struct Renderer::Impl {
             frame.terrain_data = {};
             frame.capture = {};
             frame.meter = {};
+            frame.cull_counts = {};
             frame.pass_sets = {};
         }
         graph.reset();
@@ -162,6 +172,7 @@ struct Renderer::Impl {
         film.reset();
         particle_pass.reset();
         terrain_pass.reset();
+        cull_pass.reset();
         mesh_pass.reset();
         lit.reset();
         shadow_pass.reset();
@@ -188,9 +199,12 @@ struct Renderer::Impl {
     void reload_shaders();
     [[nodiscard]] Result<void> record(FrameSlot& frame, u32 slot, u32 image_index,
                                       const FrameView& view);
-    /// The draws of the scene's pass, in order.
+    /// The sky and terrain.
     void draw_scene(FrameSlot& frame, const PassContext& pass, const FrameView& view,
-                    const CascadeSet& cascades, u32 map_size, const MeshPassStats& meshes_drawn);
+                    const CascadeSet& cascades, u32 map_size);
+    void draw_particles(const PassContext& pass, const FrameView& view);
+    void draw_meshes(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
+                     const IndirectDraws& written);
     /// A pass that copies the target into the slot's capture buffer. `buffer_state` must last
     /// until the graph has executed.
     void add_capture(FrameSlot& frame, GraphImage target, AccessState& buffer_state);
@@ -324,6 +338,20 @@ void Renderer::Impl::reload_shaders() {
         shown(debug_pass->tested());
         shown(debug_pass->overlay());
     }
+    if (cull_pass) {
+        for (ComputeShader* shader : cull_pass->shaders()) {
+            if (!std::ranges::contains(changed, shader->shader_name())) {
+                continue;
+            }
+            if (auto rebuilt = shader->rebuild(deletions, timeline->last_submitted()); !rebuilt) {
+                ++stats.failed_shader_reloads;
+                PLATO_LOG_ERROR("Pipeline for '{}' not rebuilt; keeping the previous one: {}",
+                                shader->shader_name(), rebuilt.error());
+            } else {
+                ++stats.shader_reloads;
+            }
+        }
+    }
     for (const auto& [pipeline, format] : pipelines) {
         const bool shader_changed = std::ranges::contains(changed, pipeline->shader_name());
         if (!shader_changed && pipeline->color_format() == format) {
@@ -410,35 +438,87 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
     const u32 map_size = shadow_pass ? shadow_pass->map_size() : 0;
     const CascadeSet cascades =
         shadow_size > 0 ? fit_cascades(view.camera, aspect, view.lighting, map_size) : CascadeSet{};
-    MeshPassStats drawn;
     std::optional<GraphImage> shadow_map;
-    stats.shadow_draws = 0;
     stats.shadow_cascades = cascades.count;
+    bool culled = false; // there are meshes, and the GPU chooses which of them are drawn
     if (mesh_pass) {
-        if (auto prepared =
-                mesh_pass->prepare(extent, view, meshes, materials, default_material, cascades,
-                                   cascades.count > 0 ? map_size : 0, frame.mesh_data)) {
-            drawn = *prepared;
-        } else {
-            PLATO_LOG_ERROR("Meshes not drawn: {}", prepared.error());
+        const u64 in_use_until = timeline->last_submitted();
+        auto ready = cull_pass->begin(view, extent, cascades, deletions, in_use_until)
+                         .and_then([&](const CullViews& views) {
+                             return mesh_pass->prepare(
+                                 extent, view, meshes, materials, default_material, cascades,
+                                 cascades.count > 0 ? map_size : 0, views, frame.mesh_data);
+                         })
+                         .and_then([&]() -> Result<> {
+                             if (mesh_pass->meshlets() == 0) {
+                                 return {};
+                             }
+                             culled = true;
+                             return cull_pass->add_first(*graph, mesh_pass->to_cull(),
+                                                         cascades.count, deletions, in_use_until);
+                         });
+        if (!ready) {
+            culled = false;
+            PLATO_LOG_ERROR("Meshes not drawn: {}", ready.error());
         }
-        shadow_map = shadow_pass->add_to(*graph, cascades, *mesh_pass, meshes, stats.shadow_draws);
+        shadow_map = shadow_pass->add_to(*graph, cascades, *mesh_pass,
+                                         culled ? &*cull_pass : nullptr, mesh_heap);
     }
+    stats.instances = culled ? mesh_pass->instances() : 0;
+    stats.meshlets = culled ? mesh_pass->meshlets() : 0;
+    stats.draw_commands = 0;
+    stats.pipeline_binds = 0;
+    stats.particles = 0;
 
+    // The scene, in two passes if meshes may be hidden: what is nearest first, as far as the
+    // last frame tells, and then what turns out not to be behind that.
+    const bool twice = culled && cull_pass->twice();
+    const auto reads = [&](RenderPass& pass) {
+        pass.untimed(); // its parts are
+        if (sky_maps) {
+            pass.uses(sky_maps->sky, Use::FragmentSampled);
+            pass.uses(sky_maps->light, Use::FragmentSampled);
+        }
+        if (shadow_map) {
+            pass.uses(*shadow_map, Use::FragmentSampled);
+        }
+        if (culled) {
+            pass.uses(cull_pass->draws(), Use::IndirectRead);
+        }
+    };
     RenderPass& scene = graph->add_pass("Scene")
                             .color(light, vec4(view.sky.background_color, 1.0F))
-                            .depth(depth, 0.0F) // reverse-Z: far
-                            .untimed();         // its parts are
-    if (sky_maps) {
-        scene.uses(sky_maps->sky, Use::FragmentSampled);
-        scene.uses(sky_maps->light, Use::FragmentSampled);
-    }
-    if (shadow_map) {
-        scene.uses(*shadow_map, Use::FragmentSampled);
-    }
-    scene.record([&](const PassContext& pass) {
-        draw_scene(frame, pass, view, cascades, cascades.count > 0 ? map_size : 0, drawn);
+                            .depth(depth, 0.0F); // reverse-Z: far
+    reads(scene);
+    scene.record([&, culled, twice](const PassContext& pass) {
+        draw_scene(frame, pass, view, cascades, cascades.count > 0 ? map_size : 0);
+        if (culled) {
+            const rhi::GpuScope scope = pass.part("Meshes");
+            draw_meshes(pass.cmd, mesh_pass->opaque(), cull_pass->first());
+            if (!twice) {
+                draw_meshes(pass.cmd, mesh_pass->blended(), cull_pass->blended());
+            }
+        }
+        if (!twice) {
+            draw_particles(pass, view);
+        }
     });
+    if (twice) {
+        cull_pass->add_again(*graph, depth);
+        RenderPass& rest = graph->add_pass("Scene, rest").color(light).depth(depth);
+        reads(rest);
+        rest.record([&](const PassContext& pass) {
+            {
+                const rhi::GpuScope scope = pass.part("Meshes");
+                draw_meshes(pass.cmd, mesh_pass->opaque(), cull_pass->again());
+                draw_meshes(pass.cmd, mesh_pass->blended(), cull_pass->blended());
+            }
+            draw_particles(pass, view);
+        });
+    }
+    if (culled) {
+        cull_pass->add_readback(*graph, frame.cull_counts);
+    }
 
     // The light becomes a picture. Lines go onto that, so that their colours are what was
     // asked for, tested against the scene's depth.
@@ -499,8 +579,7 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
 }
 
 void Renderer::Impl::draw_scene(FrameSlot& frame, const PassContext& pass, const FrameView& view,
-                                const CascadeSet& cascades, u32 map_size,
-                                const MeshPassStats& meshes_drawn) {
+                                const CascadeSet& cascades, u32 map_size) {
     const VkCommandBuffer cmd = pass.cmd;
     const VkExtent2D extent = pass.extent;
     if (sky) {
@@ -520,17 +599,18 @@ void Renderer::Impl::draw_scene(FrameSlot& frame, const PassContext& pass, const
             PLATO_LOG_ERROR("Terrain not drawn: {}", patches.error());
         }
     }
-    if (mesh_pass && meshes_drawn.draws > 0) {
-        const rhi::GpuScope scope = pass.part("Meshes");
-        mesh_pass->record(cmd, meshes, lit->handle());
-    }
-    stats.draws = meshes_drawn.draws;
-    stats.triangles = meshes_drawn.triangles;
-    stats.pipeline_binds = meshes_drawn.pipeline_binds;
-    stats.particles = 0;
+}
+
+void Renderer::Impl::draw_meshes(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
+                                 const IndirectDraws& written) {
+    stats.pipeline_binds += mesh_pass->record(cmd, batches, written, mesh_heap, lit->handle());
+    stats.draw_commands += static_cast<u32>(batches.size());
+}
+
+void Renderer::Impl::draw_particles(const PassContext& pass, const FrameView& view) {
     if (particle_pass && !view.particles.empty()) {
         const rhi::GpuScope scope = pass.part("Particles");
-        stats.particles = particle_pass->record(cmd, extent, view);
+        stats.particles = particle_pass->record(pass.cmd, pass.extent, view);
     }
 }
 
@@ -721,7 +801,13 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
     if (impl->lit) {
         if (auto mesh_pass =
                 MeshPass::create(impl->device, *impl->shaders, light_format, depth_format)) {
-            impl->mesh_pass.emplace(std::move(*mesh_pass));
+            auto cull_pass = CullPass::create(impl->device, *impl->shaders);
+            if (cull_pass) {
+                impl->mesh_pass.emplace(std::move(*mesh_pass));
+                impl->cull_pass.emplace(std::move(*cull_pass));
+            } else {
+                PLATO_LOG_WARN("No culling ({}); meshes will not be drawn", cull_pass.error());
+            }
         } else {
             PLATO_LOG_WARN("No mesh pipelines ({}); meshes will not be drawn", mesh_pass.error());
         }
@@ -780,42 +866,37 @@ Renderer::Renderer(Renderer&& other) noexcept = default;
 Renderer& Renderer::operator=(Renderer&& other) noexcept = default;
 
 Result<MeshHandle> Renderer::create_mesh(const MeshData& mesh, std::string_view name) {
-    if (mesh.vertices.empty() || mesh.indices.empty() || mesh.indices.size() % 3 != 0) {
+    MeshData ordered = mesh;
+    const std::vector<geometry::Meshlet> meshlets = geometry::build_meshlets(ordered);
+    return create_mesh(ordered, meshlets, name);
+}
+
+Result<MeshHandle> Renderer::create_mesh(const MeshData& mesh,
+                                         std::span<const geometry::Meshlet> meshlets,
+                                         std::string_view name) {
+    if (meshlets.empty()) {
         return fail(ErrorCode::InvalidArgument,
-                    "mesh '{}' needs vertices and a multiple of 3 indices (has {} and {})", name,
-                    mesh.vertices.size(), mesh.indices.size());
+                    "mesh '{}' needs vertices, and a multiple of 3 indices of them (has {} and {})",
+                    name, mesh.vertices.size(), mesh.indices.size());
     }
     Impl& r = *impl_;
-    const std::span<const std::byte> vertex_bytes = std::as_bytes(std::span(mesh.vertices));
-    const std::span<const std::byte> index_bytes = std::as_bytes(std::span(mesh.indices));
-
-    auto vertices = rhi::Buffer::create(
-        r.device, {.name = std::format("{} vertices", name),
-                   .size = vertex_bytes.size(),
-                   .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                   .memory = rhi::MemoryUsage::GpuOnly});
-    if (!vertices) {
-        return std::unexpected(vertices.error());
+    const auto range =
+        r.mesh_heap.allocate(packed_size(mesh, meshlets.size()), PackedMesh::alignment);
+    if (!range) {
+        return fail(range.error().code, "mesh '{}': {}", name, range.error().message);
     }
-    auto indices = rhi::Buffer::create(
-        r.device, {.name = std::format("{} indices", name),
-                   .size = index_bytes.size(),
-                   .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                   .memory = rhi::MemoryUsage::GpuOnly});
-    if (!indices) {
-        return std::unexpected(indices.error());
-    }
-    if (auto uploaded = r.uploader.upload(*vertices, vertex_bytes); !uploaded) {
+    const PackedMesh packed = pack_mesh(mesh, meshlets, range->offset);
+    if (auto uploaded =
+            r.uploader.upload(r.mesh_heap.page(range->page), packed.bytes, range->offset);
+        !uploaded) {
+        r.mesh_heap.free(*range);
         return std::unexpected(uploaded.error());
     }
-    if (auto uploaded = r.uploader.upload(*indices, index_bytes); !uploaded) {
-        return std::unexpected(uploaded.error());
-    }
-    return r.meshes.emplace(GpuMesh{.vertices = std::move(*vertices),
-                                    .indices = std::move(*indices),
-                                    .index_count = static_cast<u32>(mesh.indices.size()),
-                                    .radius = bounding_radius(mesh),
-                                    .name = std::string(name)});
+    return r.meshes.emplace(GpuMesh{
+        .range = *range,
+        .record = {.vertices = range->address, .meshlets = range->address + packed.meshlets},
+        .meshlets = static_cast<u32>(meshlets.size()),
+        .name = std::string(name)});
 }
 
 void Renderer::destroy_mesh(MeshHandle mesh) {
@@ -827,7 +908,7 @@ void Renderer::destroy_mesh(MeshHandle mesh) {
     // Submitted frames may still draw it; a pending upload into it is recorded (and
     // ordered) before any later frame, so retiring after the next one covers both.
     r.deletions.push(r.timeline->last_submitted() + 1,
-                     [old = std::move(*gpu)]() mutable { old = {}; });
+                     [heap = &r.mesh_heap, range = gpu->range] { heap->free(range); });
     r.meshes.erase(mesh);
 }
 
@@ -918,6 +999,9 @@ Result<FrameStatus> Renderer::draw(const FrameView& view) {
     }
     r.collect_gpu_timings(slot);
     r.collect_capture(frame);
+    if (r.cull_pass) {
+        r.cull_pass->read(frame.cull_counts, r.stats);
+    }
     r.device.set_frame_index(static_cast<u32>(r.frame_counter));
 
     // 2. Destroy whatever the GPU has finished with.
@@ -1020,6 +1104,8 @@ RendererStats Renderer::stats() const noexcept {
     // Compile errors are counted by the library; pipeline rejections here.
     stats.failed_shader_reloads += impl_->shaders->failed_reloads();
     stats.meshes = impl_->meshes.size();
+    stats.mesh_bytes = impl_->mesh_heap.bytes();
+    stats.mesh_bytes_used = impl_->mesh_heap.used_bytes();
     stats.terrain_patches_alive = impl_->terrain.size();
     stats.terrain_bytes = impl_->terrain.bytes();
     stats.materials = impl_->materials.size();

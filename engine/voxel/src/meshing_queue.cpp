@@ -22,6 +22,7 @@ u64 MeshingQueue::submit(u64 owner, const VoxelVolume& volume, ivec3 chunk,
                  around = ChunkNeighborhood::gather(volume, chunk)] {
         const Stopwatch timer;
         result->mesh = greedy_mesh(around, *colors, voxel_size);
+        result->meshlets = geometry::build_meshlets(result->mesh);
         result->milliseconds = timer.elapsed_seconds() * 1000.0;
     };
     if (jobs_ == nullptr) {

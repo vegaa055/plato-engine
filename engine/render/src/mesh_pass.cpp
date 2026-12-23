@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstring>
 #include <format>
+#include <utility>
 
 namespace plato::render {
 
@@ -14,20 +15,28 @@ namespace {
 
 constexpr MaterialKey default_key{};
 
-/// Byte offsets of the three parts of a frame's buffer.
+/// The parts of a frame's buffer, one after the other.
 struct FrameLayout {
-    u64 frame = 0;
-    u64 materials = 0;
-    u64 instances = 0;
     u64 size = 0;
+    /// Room for `count` of T; where it begins. An empty part has room for one all the same: its
+    /// address is then not past the end.
+    template <typename T>
+    u64 add(usize count) {
+        // Each begins on 16 bytes.
+        const u64 bytes = (std::max<usize>(count, 1) * sizeof(T) + 15) / 16 * 16;
+        return std::exchange(size, size + bytes);
+    }
 };
 
-FrameLayout layout_for(usize materials, usize instances) {
-    FrameLayout layout;
-    layout.materials = sizeof(GpuFrame);
-    layout.instances = layout.materials + std::max<usize>(materials, 1) * sizeof(GpuMaterial);
-    layout.size = layout.instances + std::max<usize>(instances, 1) * sizeof(GpuInstance);
-    return layout;
+/// Batch `index`, as many draws as the GPU wrote.
+void draw_batch(VkCommandBuffer cmd, std::span<const DrawBatch> batches, usize index,
+                const IndirectDraws& written) {
+    constexpr u32 stride = sizeof(VkDrawIndexedIndirectCommand);
+    const DrawBatch& batch = batches[index];
+    vkCmdDrawIndexedIndirectCount(
+        cmd, written.buffer, written.draws + u64{batch.first_group} * GpuCullGroup::slots * stride,
+        written.buffer, written.numbers + index * sizeof(u32), batch.groups * GpuCullGroup::slots,
+        stride);
 }
 
 std::string pipeline_name(const MaterialKey& key) {
@@ -75,12 +84,31 @@ GpuInstance make_instance(const MeshInstance& instance, const Camera& camera) no
             .tint = vec4(instance.tint, 1.0F)};
 }
 
-f32 bounding_radius(const MeshData& mesh) noexcept {
-    f32 squared = 0.0F;
-    for (const Vertex& vertex : mesh.vertices) {
-        squared = std::max(squared, glm::dot(vertex.position, vertex.position));
+u64 packed_size(const MeshData& mesh, usize meshlets) noexcept {
+    const u64 vertices = (mesh.vertices.size() * sizeof(Vertex) + PackedMesh::alignment - 1) /
+                         PackedMesh::alignment * PackedMesh::alignment;
+    return vertices + meshlets * sizeof(GpuMeshlet) + mesh.indices.size() * sizeof(u32);
+}
+
+PackedMesh pack_mesh(const MeshData& mesh, std::span<const geometry::Meshlet> meshlets,
+                     u64 offset) {
+    PackedMesh packed;
+    packed.bytes.resize(packed_size(mesh, meshlets.size()));
+    std::memcpy(packed.bytes.data(), mesh.vertices.data(), mesh.vertices.size() * sizeof(Vertex));
+    const u64 index_bytes = mesh.indices.size() * sizeof(u32);
+    const u64 indices = packed.bytes.size() - index_bytes;
+    packed.meshlets = indices - meshlets.size() * sizeof(GpuMeshlet);
+    const auto first_index = static_cast<u32>((offset + indices) / sizeof(u32));
+    for (usize m = 0; m < meshlets.size(); ++m) {
+        const geometry::Meshlet& meshlet = meshlets[m];
+        const GpuMeshlet gpu{.sphere = vec4(meshlet.centre, meshlet.radius),
+                             .cone = vec4(meshlet.cone_axis, meshlet.cone_cutoff),
+                             .first_index = first_index + meshlet.first_index,
+                             .index_count = meshlet.index_count};
+        std::memcpy(packed.bytes.data() + packed.meshlets + m * sizeof(gpu), &gpu, sizeof(gpu));
     }
-    return std::sqrt(squared);
+    std::memcpy(packed.bytes.data() + indices, mesh.indices.data(), index_bytes);
+    return packed;
 }
 
 GpuFrame make_frame(const Lighting& lighting, const CascadeSet& cascades, u32 map_size) noexcept {
@@ -113,10 +141,50 @@ void set_sky_light(GpuFrame& frame, const FrameView& view) noexcept {
     frame.sky_light = vec4(view.sky.background_color, 1.0F) * view.lighting.sky_light;
 }
 
+void MeshletList::clear() {
+    batches_.clear();
+    runs_.clear();
+    groups_.clear();
+    slots_ = 0;
+    meshlets_ = 0;
+}
+
+void MeshletList::add(u32 pipeline, u32 page, u32 instance, u32 meshlets, bool both_sides) {
+    constexpr u32 most = GpuCullBatch::most_groups * GpuCullGroup::slots;
+    const auto in_batch = [this] {
+        return slots_ - batches_.back().first_group * GpuCullGroup::slots;
+    };
+    meshlets_ += meshlets;
+    u32 done = 0;
+    while (done < meshlets) {
+        if (batches_.empty() || batches_.back().pipeline != pipeline ||
+            batches_.back().page != page || in_batch() == most) {
+            const auto group = static_cast<u32>(groups_.size());
+            slots_ = group * GpuCullGroup::slots; // the last group's rest stays empty
+            batches_.push_back({.pipeline = pipeline, .page = page, .first_group = group});
+        }
+        const u32 count = std::min(meshlets - done, most - in_batch());
+        runs_.push_back({.instance = instance,
+                         .first_slot = slots_,
+                         .count = count | (both_sides ? GpuMeshletRun::both_sides : 0U),
+                         .first_meshlet = done});
+        slots_ += count;
+        done += count;
+        while (groups_.size() * GpuCullGroup::slots < slots_) {
+            groups_.push_back({.first_run = static_cast<u32>(runs_.size() - 1),
+                               .batch = static_cast<u32>(batches_.size() - 1)});
+            ++batches_.back().groups;
+        }
+    }
+}
+
 void sort_draws(std::vector<DrawItem>& draws) {
     std::ranges::sort(draws, [](const DrawItem& a, const DrawItem& b) {
         if (a.pipeline != b.pipeline) {
             return a.pipeline < b.pipeline;
+        }
+        if (a.page != b.page) {
+            return a.page < b.page;
         }
         if (a.mesh != b.mesh) {
             return a.mesh < b.mesh;
@@ -144,16 +212,6 @@ Result<> MeshPass::ensure_pipeline(const MaterialKey& key, VkFormat color, VkFor
         {.shader = "mesh",
          .name = pipeline_name(key),
          .push_constant_size = sizeof(DrawConstants),
-         .vertex_stride = sizeof(Vertex),
-         .vertex_attributes = {{.location = 0,
-                                .format = VK_FORMAT_R32G32B32_SFLOAT,
-                                .offset = offsetof(Vertex, position)},
-                               {.location = 1,
-                                .format = VK_FORMAT_R32G32B32_SFLOAT,
-                                .offset = offsetof(Vertex, normal)},
-                               {.location = 2,
-                                .format = VK_FORMAT_R32G32B32_SFLOAT,
-                                .offset = offsetof(Vertex, color)}},
          .depth_test = true,
          .depth_write = !additive, // glows add up behind each other
          .cull_mode = static_cast<VkCullModeFlags>(key.double_sided ? VK_CULL_MODE_NONE
@@ -168,14 +226,16 @@ Result<> MeshPass::ensure_pipeline(const MaterialKey& key, VkFormat color, VkFor
     return {};
 }
 
-Result<MeshPassStats> MeshPass::prepare(VkExtent2D extent, const FrameView& view,
-                                        const MeshStore& meshes, const MaterialStore& materials,
-                                        MaterialHandle default_material, const CascadeSet& cascades,
-                                        u32 shadow_map_size, rhi::Buffer& frame_buffer) {
-    MeshPassStats stats;
-    draws_.clear();
-    draw_meshes_.clear();
+Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshStore& meshes,
+                           const MaterialStore& materials, MaterialHandle default_material,
+                           const CascadeSet& cascades, u32 shadow_map_size, const CullViews& views,
+                           rhi::Buffer& frame_buffer) {
+    items_.clear();
+    records_.clear();
+    opaque_.clear();
+    blended_.clear();
     casters_.clear();
+    to_cull_ = {};
     const GpuMaterialEntry* fallback = materials.get(default_material);
     const auto material_of = [&](const MeshInstance& instance) {
         const GpuMaterialEntry* material = materials.get(instance.material);
@@ -186,130 +246,177 @@ Result<MeshPassStats> MeshPass::prepare(VkExtent2D extent, const FrameView& view
     for (usize i = 0; i < view.meshes.size(); ++i) {
         const MeshInstance& instance = view.meshes[i];
         const GpuMaterialEntry* material = material_of(instance);
-        if (!meshes.contains(instance.mesh) || material == nullptr) {
+        const GpuMesh* mesh = meshes.get(instance.mesh);
+        if (mesh == nullptr || material == nullptr) {
             continue;
         }
         const u32 key = material->key.packed();
-        draws_.push_back({.pipeline = pipelines_.contains(key) ? key : default_key.packed(),
+        items_.push_back({.pipeline = pipelines_.contains(key) ? key : default_key.packed(),
                           .mesh = instance.mesh.index(),
-                          .source = static_cast<u32>(i)});
+                          .source = static_cast<u32>(i),
+                          .page = mesh->range.page});
     }
-    if (draws_.empty()) {
-        return stats;
+    if (items_.empty()) {
+        return {};
     }
-    sort_draws(draws_);
+    sort_draws(items_);
 
-    // The frame's buffer: lights, the material table (dense, as the store keeps it), then
-    // one instance per draw in draw order.
-    const FrameLayout layout = layout_for(materials.size(), draws_.size());
+    // Their meshlets.
+    u32 last_mesh = ~0U;
+    for (usize d = 0; d < items_.size(); ++d) {
+        const DrawItem& item = items_[d];
+        const MeshInstance& instance = view.meshes[item.source];
+        const GpuMesh& mesh = *meshes.get(instance.mesh);
+        const MaterialKey& key = material_of(instance)->key;
+        if (item.mesh != last_mesh || records_.empty()) {
+            last_mesh = item.mesh;
+            records_.push_back(mesh.record);
+        }
+        const auto index = static_cast<u32>(d);
+        // Mirrored, its triangles wind the other way: the cones would have it the wrong way
+        // round.
+        const bool mirrored = instance.scale.x * instance.scale.y * instance.scale.z <= 0.0;
+        const bool blended = item.pipeline >= static_cast<u32>(MaterialBlend::Additive) << 8U;
+        (blended ? blended_ : opaque_)
+            .add(item.pipeline, item.page, index, mesh.meshlets, key.double_sided || mirrored);
+        if (instance.cast_shadows && key.blend == MaterialBlend::Opaque && cascades.count > 0) {
+            casters_.add(0, item.page, index, mesh.meshlets, true);
+        }
+    }
+
+    // The frame's buffer: lights, how it is culled, the material table (dense, as the store
+    // keeps it), one instance per item in their order, the meshes, the meshlets.
+    FrameLayout layout;
+    const u64 frame_at = layout.add<GpuFrame>(1);
+    const u64 views_at = layout.add<CullViews>(1);
+    const u64 materials_at = layout.add<GpuMaterial>(materials.size());
+    const u64 instances_at = layout.add<GpuInstance>(items_.size());
+    const u64 records_at = layout.add<GpuMeshRecord>(records_.size());
+    struct ListAt {
+        u64 runs = 0;
+        u64 groups = 0;
+        u64 batches = 0;
+    };
+    const auto room_for = [&layout](const MeshletList& list) -> ListAt {
+        return {.runs = layout.add<GpuMeshletRun>(list.runs().size()),
+                .groups = layout.add<GpuCullGroup>(list.groups().size()),
+                .batches = layout.add<GpuCullBatch>(list.batches().size())};
+    };
+    const ListAt opaque_at = room_for(opaque_);
+    const ListAt blended_at = room_for(blended_);
+    const ListAt casters_at = room_for(casters_);
     if (frame_buffer.size() < layout.size) {
         auto grown = rhi::Buffer::create(
             *device_, {.name = "Mesh frame data",
                        .size = std::max<u64>(layout.size + layout.size / 2, 64 * 1024),
                        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                                 VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-                       .memory = rhi::MemoryUsage::Upload});
+                       .memory = rhi::MemoryUsage::Dynamic});
         if (!grown) {
             return std::unexpected(std::move(grown.error()));
         }
         frame_buffer = std::move(*grown);
     }
     std::byte* bytes = frame_buffer.mapped().data();
+    const auto copy = [bytes]<typename T>(u64 at, const std::vector<T>& from) {
+        if (!from.empty()) {
+            std::memcpy(bytes + at, from.data(), from.size() * sizeof(T));
+        }
+    };
     const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
     GpuFrame frame = make_frame(view.lighting, cascades, shadow_map_size);
     set_sky_light(frame, view);
     frame.clip_from_world = view.camera.projection(aspect) * view.camera.view_rotation();
-    std::memcpy(bytes + layout.frame, &frame, sizeof(frame));
+    std::memcpy(bytes + frame_at, &frame, sizeof(frame));
+    std::memcpy(bytes + views_at, &views, sizeof(views));
     const auto table = materials.values();
     for (usize m = 0; m < table.size(); ++m) {
-        std::memcpy(bytes + layout.materials + m * sizeof(GpuMaterial), &table[m].gpu,
+        std::memcpy(bytes + materials_at + m * sizeof(GpuMaterial), &table[m].gpu,
                     sizeof(GpuMaterial));
     }
-    u32 last_pipeline = ~0U;
-    for (usize d = 0; d < draws_.size(); ++d) {
-        const MeshInstance& instance = view.meshes[draws_[d].source];
-        const GpuMaterialEntry* material = material_of(instance);
+    u32 record = 0;
+    for (usize d = 0; d < items_.size(); ++d) {
+        const MeshInstance& instance = view.meshes[items_[d].source];
+        record += d > 0 && items_[d].mesh != items_[d - 1].mesh ? 1U : 0U;
         GpuInstance gpu = make_instance(instance, view.camera);
-        gpu.material = static_cast<u32>(material - table.data());
-        std::memcpy(bytes + layout.instances + d * sizeof(GpuInstance), &gpu, sizeof(gpu));
-
-        const GpuMesh* mesh = meshes.get(instance.mesh);
-        draw_meshes_.push_back(instance.mesh);
-        ++stats.draws;
-        stats.triangles += mesh->index_count / 3;
-        if (draws_[d].pipeline != last_pipeline) {
-            last_pipeline = draws_[d].pipeline;
-            ++stats.pipeline_binds;
-        }
-        if (instance.cast_shadows && material->key.blend == MaterialBlend::Opaque) {
-            const dvec3 scale = glm::abs(instance.scale);
-            casters_.push_back(
-                {.draw = static_cast<u32>(d),
-                 .centre = vec3(gpu.world_x.w, gpu.world_y.w, gpu.world_z.w),
-                 .radius = mesh->radius * static_cast<f32>(std::max({scale.x, scale.y, scale.z}))});
-        }
+        gpu.material = static_cast<u32>(material_of(instance) - table.data());
+        gpu.mesh = record;
+        std::memcpy(bytes + instances_at + d * sizeof(GpuInstance), &gpu, sizeof(gpu));
     }
+    copy(records_at, records_);
+
     const VkDeviceAddress base = frame_buffer.device_address();
-    constants_ = {.frame = base + layout.frame,
-                  .instances = base + layout.instances,
-                  .materials = base + layout.materials};
-    return stats;
+    const auto put = [&](const MeshletList& list, const ListAt& at) -> CullList {
+        copy(at.runs, list.runs());
+        copy(at.groups, list.groups());
+        const std::span<const DrawBatch> batches = list.batches();
+        for (usize b = 0; b < batches.size(); ++b) {
+            const GpuCullBatch batch{.first_group = batches[b].first_group,
+                                     .groups = batches[b].groups};
+            std::memcpy(bytes + at.batches + b * sizeof(batch), &batch, sizeof(batch));
+        }
+        return {.runs = base + at.runs,
+                .groups = base + at.groups,
+                .batches = base + at.batches,
+                .run_count = static_cast<u32>(list.runs().size()),
+                .group_count = static_cast<u32>(list.groups().size()),
+                .batch_count = static_cast<u32>(batches.size())};
+    };
+    constants_ = {.frame = base + frame_at,
+                  .instances = base + instances_at,
+                  .materials = base + materials_at,
+                  .meshes = base + records_at};
+    to_cull_ = {.views = base + views_at,
+                .instances = constants_.instances,
+                .meshes = constants_.meshes,
+                .opaque = put(opaque_, opaque_at),
+                .blended = put(blended_, blended_at),
+                .casters = put(casters_, casters_at)};
+    return {};
 }
 
-void MeshPass::record(VkCommandBuffer cmd, const MeshStore& meshes, VkDescriptorSet lit) const {
-    // Bind each pipeline and mesh once.
-    DrawConstants constants = constants_;
-    const rhi::GraphicsPipeline* bound_pipeline = nullptr;
-    const GpuMesh* bound_mesh = nullptr;
-    for (usize d = 0; d < draws_.size(); ++d) {
-        const rhi::GraphicsPipeline& pipeline = pipelines_.at(draws_[d].pipeline).pipeline();
-        if (&pipeline != bound_pipeline) {
+u32 MeshPass::record(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
+                     const IndirectDraws& written, const rhi::BufferHeap& heap,
+                     VkDescriptorSet lit) const {
+    u32 bound = 0;
+    u32 last_page = ~0U;
+    const rhi::GraphicsPipeline* last_pipeline = nullptr;
+    for (usize b = 0; b < batches.size(); ++b) {
+        const DrawBatch& batch = batches[b];
+        const rhi::GraphicsPipeline& pipeline = pipelines_.at(batch.pipeline).pipeline();
+        if (&pipeline != last_pipeline) {
+            last_pipeline = &pipeline;
+            ++bound;
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
-            pipeline.bind_set(cmd, 0, lit); // unlit pipelines have no set
-            bound_pipeline = &pipeline;
+            if (lit != VK_NULL_HANDLE) {
+                pipeline.bind_set(cmd, 0, lit); // unlit ones do not read it
+            }
+            pipeline.push(cmd, &constants_, sizeof(constants_));
         }
-        const GpuMesh* mesh = meshes.get(draw_meshes_[d]);
-        if (mesh != bound_mesh) {
-            const VkBuffer vertex_buffer = mesh->vertices.handle();
-            const VkDeviceSize offset = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &vertex_buffer, &offset);
-            vkCmdBindIndexBuffer(cmd, mesh->indices.handle(), 0, VK_INDEX_TYPE_UINT32);
-            bound_mesh = mesh;
+        if (batch.page != last_page) {
+            last_page = batch.page;
+            vkCmdBindIndexBuffer(cmd, heap.page(batch.page).handle(), 0, VK_INDEX_TYPE_UINT32);
         }
-        constants.instance = static_cast<u32>(d);
-        pipeline.push(cmd, &constants, sizeof(constants));
-        vkCmdDrawIndexed(cmd, mesh->index_count, 1, 0, 0, 0);
+        draw_batch(cmd, batches, b, written);
     }
+    return bound;
 }
 
-u32 MeshPass::record_casters(VkCommandBuffer cmd, const rhi::GraphicsPipeline& depth_only,
-                             const MeshStore& meshes, u32 index,
-                             const ShadowCascade& cascade) const {
-    u32 drawn = 0;
+void MeshPass::record_casters(VkCommandBuffer cmd, const rhi::GraphicsPipeline& depth_only,
+                              u32 index, const IndirectDraws& written,
+                              const rhi::BufferHeap& heap) const {
+    const std::span<const DrawBatch> batches = casters_.batches();
+    if (batches.empty()) {
+        return;
+    }
     DrawConstants constants = constants_;
     constants.cascade = index;
-    const GpuMesh* bound_mesh = nullptr;
-    for (const Caster& caster : casters_) {
-        if (!caster_in_cascade(cascade, caster.centre, caster.radius)) {
-            continue;
-        }
-        if (drawn == 0) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depth_only.handle());
-        }
-        const GpuMesh* mesh = meshes.get(draw_meshes_[caster.draw]);
-        if (mesh != bound_mesh) {
-            const VkBuffer vertex_buffer = mesh->vertices.handle();
-            const VkDeviceSize offset = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &vertex_buffer, &offset);
-            vkCmdBindIndexBuffer(cmd, mesh->indices.handle(), 0, VK_INDEX_TYPE_UINT32);
-            bound_mesh = mesh;
-        }
-        constants.instance = caster.draw;
-        depth_only.push(cmd, &constants, sizeof(constants));
-        vkCmdDrawIndexed(cmd, mesh->index_count, 1, 0, 0, 0);
-        ++drawn;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depth_only.handle());
+    depth_only.push(cmd, &constants, sizeof(constants));
+    for (usize b = 0; b < batches.size(); ++b) {
+        vkCmdBindIndexBuffer(cmd, heap.page(batches[b].page).handle(), 0, VK_INDEX_TYPE_UINT32);
+        draw_batch(cmd, batches, b, written);
     }
-    return drawn;
 }
 
 std::vector<ShaderPipeline*> MeshPass::pipelines() {

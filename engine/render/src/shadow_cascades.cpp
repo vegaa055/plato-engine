@@ -102,11 +102,4 @@ CascadeSet fit_cascades(const Camera& camera, f32 aspect, const Lighting& lighti
     return set;
 }
 
-bool caster_in_cascade(const ShadowCascade& cascade, vec3 centre, f32 radius) noexcept {
-    const vec4 clip = cascade.clip_from_world * vec4(centre, 1.0F);
-    const vec3 extent = cascade.clip_per_metre * radius;
-    return std::abs(clip.x) <= 1.0F + extent.x && std::abs(clip.y) <= 1.0F + extent.y &&
-           clip.z + extent.z >= 0.0F && clip.z - extent.z <= 1.0F;
-}
-
 } // namespace plato::render

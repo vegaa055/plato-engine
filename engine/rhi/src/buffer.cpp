@@ -29,6 +29,11 @@ Result<Buffer> Buffer::create(const Device& device, const BufferDesc& desc) {
                       VMA_ALLOCATION_CREATE_MAPPED_BIT;
         alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
         break;
+    case MemoryUsage::Dynamic:
+        alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                      VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        break;
     case MemoryUsage::Readback:
         alloc.flags =
             VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;

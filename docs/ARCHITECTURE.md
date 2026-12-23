@@ -67,7 +67,8 @@ plato-engine/
 │  ├─ terrain/    planets' ground: heights from definitions, patches of a cube-sphere
 │  │              made on worker threads, choosing which to draw (ADR 0035)
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
-│  ├─ render/     render graph (ADR 0040), passes, materials, HDR and film (ADR 0041), camera, debug draw
+│  ├─ render/     render graph (ADR 0040), passes, materials, culling on the GPU (ADR 0042),
+│  │              HDR and film (ADR 0041), camera, debug draw
 │  │  └─ shaders/ Slang sources (lib/ for shared modules), compiled at build time
 │  ├─ particles/  particle clouds moved by Vulkan compute (ADR 0034)
 │  └─ ui/         Dear ImGui integration, inspectors
@@ -344,6 +345,12 @@ The scene is drawn as light, with no upper end (ADR 0041). The film pass then ma
 picture: bloom, exposure, a tone curve. So a shader that gives off light says how much,
 and never how bright it should look on the screen.
 
+Which parts of meshes are drawn is the GPU's choice (ADR 0042). The CPU lists the instances
+and writes their places; compute shaders ask about each meshlet of theirs and write the draws.
+Passes draw what was written, by indirect commands, and shaders find an instance's vertices and
+material by address. So nothing is bound per mesh, and the order of the draws is always that of
+the list.
+
 Debug drawing is the exception to keeping state: `render::DebugDraw` (ADR 0015) is
 immediate mode. Systems add lines, arrows, spheres, grids and trails in world-space
 doubles each frame; the renderer draws them camera-relative onto the finished picture and
@@ -367,7 +374,7 @@ tours (`sandbox.Tour`) are files that use it.
 | Timeline buffer (time-indexed samples) | Replay, probes | 4 |
 | Reference-frame tree (`sim::FrameTree`, frames as entities) | Barycentric → body-inertial → body-fixed → ship-local (ADR 0019) | 4 |
 | Chunk hash map (`ivec3 → Chunk`) + palette compression | Voxel bodies (`voxel::VoxelVolume`, ADR 0016) | 3 |
-| BVH | Render culling (Jolt has its own for collision) | 3–7 |
+| Meshlets in a buffer heap (`rhi::BufferHeap`), depth pyramid | Render culling on the GPU (ADR 0042); Jolt has its own BVH for collision | 7 |
 | Octree (Barnes–Hut; ADR 0033) | O(N log N) gravity | 6 |
 | GPU particle buffers (ADR 0034) | 10⁵–10⁶ particles, stepped and drawn without leaving the GPU | 6 |
 | Spatial hash grid | Particle neighbor search (SPH, collisions) | 6–8 |
@@ -425,7 +432,7 @@ FetchContent. See [decision 0001](decisions/0001-build-and-dependencies.md).
 | Profiling | **Tracy**, **RenderDoc**, Vulkan validation layers | CPU and GPU profiling, frame capture |
 | Testing | **doctest** | Unit tests and physics truth tests; header-only, fast to compile |
 | Jobs | **enkiTS**, behind `plato::JobSystem` (Jolt gets an adapter) | Parallel systems, asset loads, later meshing and N-body (ADR 0011) |
-| Meshes | **fastgltf** (in `cook`), **meshoptimizer** (in `geometry`) | glTF import; welding, cache and fetch order, simplification, the `.pmesh` codecs (ADR 0018); later meshlets |
+| Meshes | **fastgltf** (in `cook`), **meshoptimizer** (in `geometry`) | glTF import; welding, cache and fetch order, simplification, the `.pmesh` codecs (ADR 0018), meshlets (ADR 0042) |
 | Textures | **stb_image**, **KTX-Software** (BasisU) | Load source images, ship compressed GPU textures |
 | Noise | Plato's own gradient noise and fBm (`core/noise.hpp`, deterministic, double); **FastNoise2** (SIMD, in `voxel`) | Shapes, where determinism counts (ADR 0013); voxel bodies and later planet surfaces, where speed counts (ADR 0016) |
 | Hot reload | Plato's own polling `FileWatcher` (core); **efsw** if polling stops scaling | Watch files, reload assets and shaders |

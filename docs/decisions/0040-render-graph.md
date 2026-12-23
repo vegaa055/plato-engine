@@ -66,6 +66,7 @@ between two runs of the same program.
   `--validation`) finds most of that.
 - **Two things stay outside:** uploads, whose own barrier makes everything after them wait, and
   the particle solver, which submits its own work.
-- **There are no buffers of the graph's own yet.** Culling on the GPU (Phase 7.3) will need them.
+- **There are no buffers of the graph's own yet.** Culling on the GPU (ADR 0042) keeps its own from
+  frame to frame and imports them.
 - **Sharing saves nothing yet:** the depth buffer is the only such image. It starts to count with
   HDR and bloom (Phase 7.2).

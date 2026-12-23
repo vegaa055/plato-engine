@@ -1,7 +1,9 @@
 // Meshes, shaded by material.
 //
-// Each draw reads its instance (transform, tint, material) and the frame's lights from a
-// buffer the CPU writes every frame, reached through pointers in the push constants.
+// A draw is of one meshlet, and the GPU wrote it (cull.slang); its number is its instance's
+// (transform, tint, material, mesh). Those and the frame's lights are in a buffer the CPU writes
+// every frame, reached through pointers in the push constants; the vertices are read by the
+// mesh's own pointer, so no draw needs anything bound for it.
 // There is one vertex shader and a fragment shader per shading model (fs_unlit,
 // fs_lambert, fs_blinn_phong, fs_pbr): a material's pipeline is built with the one it
 // names. Positions are camera-relative (the camera is at the origin), so the direction
@@ -17,6 +19,7 @@
 // shaders dim the sun by how much of it a point sees (lib/frame.slang).
 
 import frame;
+import geometry;
 import lighting;
 
 /// Must match render::GpuMaterial.
@@ -27,26 +30,14 @@ struct GpuMaterial {
     float4 reserved;
 };
 
-/// Must match render::GpuInstance.
-struct GpuInstance {
-    float4 world_x;  // rows of the camera-relative world-from-object 3x4
-    float4 world_y;
-    float4 world_z;
-    float4 normal_x; // xyz: columns of the world-space normal matrix; w: what the position
-    float4 normal_y; // (world_x.w, world_y.w, world_z.w) lost when it was rounded to floats
-    float4 normal_z;
-    float4 tint;     // rgb: multiplies the vertex colour
-    uint material;   // index into the frame's material table
-    uint3 reserved;
-};
-
-/// Must match render::DrawConstants (32 bytes, checked through reflection).
+/// Must match render::DrawConstants (40 bytes, checked through reflection).
 struct DrawConstants {
     GpuFrame* frame;
     GpuInstance* instances;
     GpuMaterial* materials;
-    uint instance;
+    MeshRecord* meshes;
     uint cascade; // vs_shadow: the cascade drawn into
+    uint reserved;
 };
 [[vk::push_constant]] DrawConstants constants;
 
@@ -55,12 +46,6 @@ struct DrawConstants {
 [[vk::binding(0, 0)]] Sampler2DArrayShadow shadow_map;
 /// The sky's light, by roughness (sky_light.slang). Must match LitSet.
 [[vk::binding(1, 0)]] SamplerCube sky_light;
-
-struct VertexInput {
-    float3 position : POSITION;
-    float3 normal : NORMAL;
-    float3 color : COLOR;
-};
 
 struct VertexOutput {
     float4 position : SV_Position;
@@ -71,15 +56,15 @@ struct VertexOutput {
 };
 
 [shader("vertex")]
-VertexOutput vs_main(VertexInput input) {
-    const GpuInstance instance = constants.instances[constants.instance];
+VertexOutput vs_main(uint vertex_id : SV_VertexID, uint instance_id : SV_VulkanInstanceID) {
+    const GpuInstance instance = constants.instances[instance_id];
+    const Vertex input = constants.meshes[instance.mesh].vertices[vertex_id];
     VertexOutput output;
-    output.world_position = world_of(instance, input.position);
+    output.world_position = world_of(instance, float3(input.px, input.py, input.pz));
     output.position = mul(constants.frame->clip_from_world, float4(output.world_position, 1.0));
-    output.normal = instance.normal_x.xyz * input.normal.x +
-                    instance.normal_y.xyz * input.normal.y +
-                    instance.normal_z.xyz * input.normal.z;
-    output.color = input.color * instance.tint.rgb;
+    output.normal = instance.normal_x.xyz * input.nx + instance.normal_y.xyz * input.ny +
+                    instance.normal_z.xyz * input.nz;
+    output.color = float3(input.r, input.g, input.b) * instance.tint.rgb;
     output.material = instance.material;
     return output;
 }
@@ -94,16 +79,13 @@ float3 world_of(GpuInstance instance, float3 p) {
     return (about_middle + middle) + middle_low;
 }
 
-/// What vs_shadow reads: the position only (location 0, as in VertexInput).
-struct ShadowInput {
-    float3 position : POSITION;
-};
-
 /// Depth only, into cascade `constants.cascade`.
 [shader("vertex")]
-float4 vs_shadow(ShadowInput input) : SV_Position {
-    const GpuInstance instance = constants.instances[constants.instance];
-    const float3 world = world_of(instance, input.position);
+float4 vs_shadow(uint vertex_id : SV_VertexID, uint instance_id : SV_VulkanInstanceID)
+    : SV_Position {
+    const GpuInstance instance = constants.instances[instance_id];
+    Vertex* vertex = constants.meshes[instance.mesh].vertices + vertex_id;
+    const float3 world = world_of(instance, float3(vertex->px, vertex->py, vertex->pz));
     return mul(constants.frame->cascades[constants.cascade], float4(world, 1.0));
 }
 
