@@ -1,4 +1,5 @@
 #include <plato/rhi/deletion_queue.hpp>
+#include <plato/rhi/device.hpp>
 #include <plato/rhi/upload.hpp>
 
 #include <cstring>
@@ -148,6 +149,10 @@ void StagingUploader::record(VkCommandBuffer cmd, DeletionQueue& deletions, u64 
     barrier.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT |
                             VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
                             VK_ACCESS_2_TRANSFER_READ_BIT;
+    if (device_->ray_query()) { // which reads vertices and indices
+        barrier.dstStageMask |= VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+        barrier.dstAccessMask |= VK_ACCESS_2_SHADER_READ_BIT;
+    }
     dependency.memoryBarrierCount = 1;
     dependency.pMemoryBarriers = &barrier;
     dependency.imageMemoryBarrierCount = static_cast<u32>(to_read.size());

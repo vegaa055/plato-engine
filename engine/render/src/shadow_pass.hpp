@@ -21,6 +21,8 @@
 
 namespace plato::render {
 
+class OctreePass;
+
 class ShadowPass {
 public:
     static constexpr VkFormat format = VK_FORMAT_D32_SFLOAT;
@@ -30,11 +32,13 @@ public:
                                                    ShaderLibrary& shaders, u32 map_size);
 
     /// The pass that draws `cascades`, after CullPass::add_first (`culling` null: there is
-    /// nothing to draw). Passes that draw meshes are to use the map it returns
-    /// (FragmentSampled). What it is given must last until the graph has executed.
+    /// no mesh to draw), and that of `octrees` that cast shadows. Passes that draw meshes are to
+    /// use the map it returns (FragmentSampled). What it is given must last until the graph has
+    /// executed.
     [[nodiscard]] GraphImage add_to(RenderGraph& graph, const CascadeSet& cascades,
                                     const MeshPass& meshes, const CullPass* culling,
-                                    const rhi::BufferHeap& heap, const SkinPass* skins);
+                                    const rhi::BufferHeap& heap, const SkinPass* skins,
+                                    const OctreePass* octrees = nullptr);
 
     /// The map and its comparison sampler.
     [[nodiscard]] SampledImage map() const noexcept { return {map_.view(), sampler_.handle()}; }

@@ -10,6 +10,7 @@ add_library(plato_geometry
     src/mesh_file.cpp
     src/mesh_optimize.cpp
     src/meshlets.cpp
+    src/octree.cpp
     src/primitives.cpp
     src/shape.cpp
     src/skeleton.cpp

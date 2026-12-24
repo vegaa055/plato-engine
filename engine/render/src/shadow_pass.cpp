@@ -5,6 +5,7 @@
 
 #include <algorithm>
 
+#include "octree_pass.hpp"
 #include "rendering.hpp"
 
 namespace plato::render {
@@ -59,7 +60,8 @@ Result<ShadowPass> ShadowPass::create(const rhi::Device& device, ShaderLibrary& 
 
 GraphImage ShadowPass::add_to(RenderGraph& graph, const CascadeSet& cascades,
                               const MeshPass& meshes, const CullPass* culling,
-                              const rhi::BufferHeap& heap, const SkinPass* skins) {
+                              const rhi::BufferHeap& heap, const SkinPass* skins,
+                              const OctreePass* octrees) {
     const GraphImage map = graph.import_image("Shadow map", map_, map_state_);
     RenderPass& shadows = graph.add_pass("Shadows");
     shadows.uses(map, Use::DepthAttachment, Before::Discard);
@@ -69,7 +71,7 @@ GraphImage ShadowPass::add_to(RenderGraph& graph, const CascadeSet& cascades,
             skins->read_by(shadows, Use::VertexRead);
         }
     }
-    shadows.record([this, &cascades, &meshes, culling, &heap](const PassContext& pass) {
+    shadows.record([this, &cascades, &meshes, culling, &heap, octrees](const PassContext& pass) {
         PLATO_PROFILE_ZONE("ShadowPass");
         const u32 count = std::min(cascades.count, max_cascades);
         for (u32 c = 0; c < count; ++c) {
@@ -78,6 +80,9 @@ GraphImage ShadowPass::add_to(RenderGraph& graph, const CascadeSet& cascades,
                             VK_ATTACHMENT_LOAD_OP_CLEAR);
             if (culling != nullptr) {
                 meshes.record_casters(pass.cmd, pipeline_.pipeline(), c, culling->cascade(c), heap);
+            }
+            if (octrees != nullptr) {
+                octrees->record_casters(pass.cmd, c);
             }
             vkCmdEndRendering(pass.cmd);
         }

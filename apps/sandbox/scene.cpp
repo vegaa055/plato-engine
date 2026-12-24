@@ -342,6 +342,7 @@ void collect_meshes(ecs::World& world, const ecs::SystemContext& context) {
     RenderList& list = world.resources().get<RenderList>();
     auto& instances = list.instances;
     instances.clear();
+    list.octrees.clear();
     list.joints.clear();
     struct Moving {
         usize instance;
@@ -490,6 +491,7 @@ void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
     const auto drawn = request.renderer->draw(
         {.camera = request.camera,
          .meshes = world.resources().get<RenderList>().instances,
+         .octrees = world.resources().get<RenderList>().octrees,
          .lighting = request.lighting,
          .sky = request.sky,
          .sky_orientation = request.sky_orientation,
@@ -500,6 +502,7 @@ void draw(ecs::World& world, const ecs::SystemContext& /*context*/) {
          .space = world.resources().get<SpaceEffects>().view(),
          .debug = &world.resources().get<render::DebugDraw>(),
          .culling = world.resources().get<DebugView>().culling,
+         .rays = world.resources().get<DebugView>().rays,
          .detail_pixels = world.resources().get<DebugView>().detail_pixels,
          .film = request.film,
          .seconds = request.seconds,

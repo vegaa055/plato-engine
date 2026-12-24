@@ -63,6 +63,7 @@ struct ObjectType; // only the specializations below exist
     X(VkQueryPool, VK_OBJECT_TYPE_QUERY_POOL)                                                      \
     X(VkBufferView, VK_OBJECT_TYPE_BUFFER_VIEW)                                                    \
     X(VkImageView, VK_OBJECT_TYPE_IMAGE_VIEW)                                                      \
+    X(VkAccelerationStructureKHR, VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR)                       \
     X(VkShaderModule, VK_OBJECT_TYPE_SHADER_MODULE)                                                \
     X(VkPipelineCache, VK_OBJECT_TYPE_PIPELINE_CACHE)                                              \
     X(VkPipelineLayout, VK_OBJECT_TYPE_PIPELINE_LAYOUT)                                            \

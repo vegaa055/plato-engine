@@ -1,5 +1,5 @@
 # plato::voxel: chunked voxel volumes (palette-compressed 32^3 chunks in a hash map),
-# greedy meshing to geometry::MeshData, FastNoise2 generation, edits and ray casts.
+# greedy meshing to geometry::MeshData, sparse octrees (geometry::Octree), FastNoise2 generation, edits and ray casts.
 # No GPU: apps upload the meshes. See ADR 0016.
 
 add_library(plato_voxel
@@ -8,6 +8,7 @@ add_library(plato_voxel
     src/generator.cpp
     src/mesher.cpp
     src/meshing_queue.cpp
+    src/octree_builder.cpp
     src/volume.cpp
     src/voxel_body.cpp
 )

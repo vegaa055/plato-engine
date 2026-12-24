@@ -57,6 +57,7 @@ add_test(NAME plato_runtime_tests COMMAND plato_runtime_tests)
 # --- plato::rhi ---------------------------------------------------------------
 add_executable(plato_rhi_tests
     main.cpp
+    rhi/test_acceleration_structure.cpp
     rhi/test_buffer.cpp
     rhi/test_buffer_heap.cpp
     rhi/test_compute_pipeline.cpp
@@ -88,6 +89,7 @@ add_executable(plato_geometry_tests
     geometry/test_geometry.cpp
     geometry/test_mesh_files.cpp
     geometry/test_meshlets.cpp
+    geometry/test_octree.cpp
     geometry/test_skeleton.cpp
 )
 target_link_libraries(plato_geometry_tests PRIVATE plato::geometry doctest::doctest)
@@ -109,6 +111,7 @@ add_test(NAME plato_cook_tests COMMAND plato_cook_tests)
 add_executable(plato_voxel_tests
     main.cpp
     voxel/test_boxes.cpp
+    voxel/test_octree_builder.cpp
     voxel/test_voxel.cpp
 )
 target_link_libraries(plato_voxel_tests PRIVATE plato::voxel doctest::doctest)
@@ -138,6 +141,7 @@ add_executable(plato_render_tests
     render/test_graph_plan.cpp
     render/test_mesh.cpp
     render/test_particles.cpp
+    render/test_rays.cpp
     render/test_film.cpp
     render/test_render_graph.cpp
     render/test_shader_library.cpp
@@ -149,7 +153,7 @@ target_include_directories(plato_render_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${PROJECT_SOURCE_DIR}/engine/render/src # internal headers under test
 )
-target_link_libraries(plato_render_tests PRIVATE plato::render doctest::doctest)
+target_link_libraries(plato_render_tests PRIVATE plato::render plato::voxel doctest::doctest)
 target_compile_definitions(plato_render_tests PRIVATE
     PLATO_ASSET_ROOT="${PROJECT_SOURCE_DIR}/assets"
     PLATO_SLANGC="${PLATO_SLANGC}")

@@ -24,6 +24,7 @@
 #include <plato/rhi/buffer_heap.hpp>
 
 #include <map>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -62,8 +63,12 @@ struct GpuMesh {
     // For one that joints move:
     VkDeviceAddress skin = 0;    ///< geometry::SkinVertex; 0: nothing moves it
     VkDeviceAddress indices = 0; ///< the page's index buffer
+    u32 joints = 0;              ///< how many it needs
+    // For rays:
     u32 vertices = 0;
-    u32 joints = 0; ///< how many it needs
+    VkDeviceAddress triangles = 0; ///< the indices of its finest level
+    u32 triangle_count = 0;
+    f32 bulge = 0.0F; ///< see bulge_of()
 };
 
 /// The same, not on the GPU yet: what goes into the heap.
@@ -83,6 +88,11 @@ struct PackedMesh {
 [[nodiscard]] GpuMesh describe_mesh(const MeshData& mesh, const geometry::MeshDetail& detail,
                                     const rhi::BufferRange& range, const PackedMesh& packed,
                                     std::string_view name);
+
+/// How far the smooth surface that some of `mesh`'s triangles stand for is outside of them at
+/// most, going by their corners' normals; 0 if it is faceted. Rays that leave along the surface
+/// must start as far out as that, or the triangles next to them are in their way.
+[[nodiscard]] f32 bulge_of(const MeshData& mesh, std::span<const u32> triangles) noexcept;
 
 using MeshStore = SlotMap<GpuMesh, MeshTag>;
 
@@ -122,8 +132,10 @@ struct GpuFrame {
     VkDeviceAddress space = 0; ///< SpaceData::space()
     u32 in_space = 0;          ///< whether there is one
     u32 reserved = 0;
+    VkDeviceAddress rays = 0; ///< GpuRays (ray_scene.hpp); 0: none are traced
+    uvec2 reserved2{0};
 };
-static_assert(sizeof(GpuFrame) == 528);
+static_assert(sizeof(GpuFrame) == 544);
 
 inline constexpr u32 no_texture = 0xFFFFFFFFU;
 struct GpuMaterial {
@@ -132,7 +144,7 @@ struct GpuMaterial {
     vec4 params; ///< roughness, metallic, specular, shininess
     /// Numbers in the texture table: base colour, normal, surface, emissive.
     std::array<u32, 4> textures{no_texture, no_texture, no_texture, no_texture};
-    vec4 mapping{1.0F, 1.0F, 1.0F, 0.0F}; ///< uv scale, normal strength
+    vec4 mapping{1.0F, 1.0F, 1.0F, 0.0F}; ///< uv scale, normal strength, ShadingModel
 };
 static_assert(sizeof(GpuMaterial) == 80);
 
@@ -147,8 +159,9 @@ struct GpuInstance {
     vec4 normal_z;
     vec4 tint;
     u32 material = 0;
-    u32 mesh = 0; ///< index into the frame's GpuMeshRecords
-    u32 reserved[2] = {};
+    u32 mesh = 0;     ///< index into the frame's GpuMeshRecords
+    f32 bulge = 0.0F; ///< GpuMesh::bulge, metres
+    u32 reserved = 0;
 };
 static_assert(sizeof(GpuInstance) == 128);
 
@@ -203,6 +216,17 @@ using MaterialStore = SlotMap<GpuMaterialEntry, MaterialTag>;
 /// Adds the light of the view's sky, turned as the view has it.
 void set_sky_light(GpuFrame& frame, const FrameView& view) noexcept;
 
+/// What everything that is lit in a frame is lit by: of all of the above, and `space`
+/// (SpaceData's) and `rays` (RayScene's), 0 if there are none.
+struct FrameLight {
+    const CascadeSet& cascades;
+    u32 shadow_map_size = 0;
+    VkDeviceAddress space = 0;
+    VkDeviceAddress rays = 0;
+};
+[[nodiscard]] GpuFrame make_frame(const FrameView& view, VkExtent2D extent,
+                                  const FrameLight& light) noexcept;
+
 /// One instance to draw, in the order of the draws.
 struct DrawItem {
     u32 pipeline = 0; ///< MaterialKey::packed of the pipeline used
@@ -210,6 +234,11 @@ struct DrawItem {
     u32 source = 0;   ///< index into FrameView::meshes
     u32 page = 0;     ///< of the heap, that the mesh is in
 };
+
+/// Of a DrawItem: whether what it draws is not opaque.
+[[nodiscard]] constexpr bool is_blended(u32 pipeline) noexcept {
+    return pipeline >= static_cast<u32>(MaterialBlend::Additive) << 8U;
+}
 
 /// Sorts draws by pipeline, then page, then mesh (then their order in the view, so the result
 /// is deterministic).
@@ -254,6 +283,9 @@ struct MeshAssets {
     SkinPass* skins = nullptr; ///< null: meshes with joints stay as they were modelled
 };
 
+/// Writes a GpuMaterial for each of them, in the store's order, with their textures' numbers.
+void write_materials(const MeshAssets& assets, std::byte* to);
+
 /// The descriptor sets meshes are drawn with: LitSet's, and the texture table's. Null if no
 /// material's shader reads it.
 struct MeshSets {
@@ -273,11 +305,11 @@ public:
     /// Writes the frame's data into `frame_buffer` (grown if needed: the GPU must be done
     /// with it) and lists the draws; records nothing. Instances whose mesh is gone are
     /// skipped; a missing material means the default one. What joints move is left for the
-    /// SkinPass to do. `views`: CullPass::begin's; `space`: SpaceData's.
+    /// SkinPass to do. `views`: CullPass::begin's. With rays, the pipelines that trace them are
+    /// built when they are first needed.
     [[nodiscard]] Result<> prepare(VkExtent2D extent, const FrameView& view,
-                                   const MeshAssets& assets, const CascadeSet& cascades,
-                                   u32 shadow_map_size, const CullViews& views,
-                                   VkDeviceAddress space, rhi::Buffer& frame_buffer);
+                                   const MeshAssets& assets, const FrameLight& light,
+                                   const CullViews& views, rhi::Buffer& frame_buffer);
     /// What prepare() listed; nothing if it failed.
     [[nodiscard]] const CullInput& to_cull() const noexcept { return to_cull_; }
     [[nodiscard]] std::span<const DrawBatch> opaque() const noexcept { return opaque_.batches(); }
@@ -286,11 +318,23 @@ public:
     /// Of the instances; the casters' are not counted again.
     [[nodiscard]] u32 meshlets() const noexcept { return opaque_.meshlets() + blended_.meshlets(); }
 
+    /// For RayScene: the instances, and where an item's GpuInstance is and its vertices are.
+    [[nodiscard]] std::span<const DrawItem> items() const noexcept { return items_; }
+    [[nodiscard]] VkDeviceAddress instance(usize item) const noexcept {
+        return constants_.instances + item * sizeof(GpuInstance);
+    }
+    [[nodiscard]] VkDeviceAddress vertices(usize item) const noexcept {
+        return records_[record_of_[item]].vertices;
+    }
+    [[nodiscard]] VkDeviceAddress materials() const noexcept { return constants_.materials; }
+
     /// Of the instances: how many are drawn in less than full detail.
     [[nodiscard]] u32 coarser() const noexcept { return coarser_; }
 
     /// Inside dynamic rendering with a depth attachment: opaque() or blended(), as the GPU
-    /// wrote them at `written`. Returns the pipelines bound.
+    /// wrote them at `written`. Returns the pipelines bound. Those that trace rays are drawn
+    /// twice, first only their depth: a pixel that something nearer covers later would cost as
+    /// much as one that is seen.
     u32 record(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
                const IndirectDraws& written, const rhi::BufferHeap& heap,
                const MeshSets& sets) const;
@@ -308,9 +352,21 @@ private:
         : device_(&device)
         , shaders_(&shaders) {}
 
+    /// Added to MaterialKey::packed for the pipeline that traces rays.
+    static constexpr u32 with_rays = 1U << 4U;
+    /// And, if opaque, to that for the one that writes only depth, before it.
+    static constexpr u32 depth_first = 1U << 5U;
+    /// Those with rays, like their twin without. False, and that one is used, if it cannot be.
+    bool ensure_ray_pipeline(u32 key);
+
+    u32 record_as(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
+                  const IndirectDraws& written, const rhi::BufferHeap& heap, const MeshSets& sets,
+                  bool only_depth) const;
+
     const rhi::Device* device_;
     ShaderLibrary* shaders_;
     std::map<u32, ShaderPipeline> pipelines_; ///< by MaterialKey::packed
+    std::set<u32> refused_;                   ///< with rays: not to be tried again
     // Reused each frame.
     std::vector<DrawItem> items_;
     std::vector<GpuMeshRecord> records_;

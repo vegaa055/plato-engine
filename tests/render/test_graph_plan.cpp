@@ -114,6 +114,35 @@ TEST_CASE("uses that make no sense are refused, by name") {
               .empty());
 }
 
+TEST_CASE("what rays go through: builds wait for moved vertices, and drawing for builds") {
+    enum : u32 { vertices, structures, screen };
+    const std::vector<ResourceInfo> resources{buffer("vertices"), buffer("structures"),
+                                              imported("screen")};
+    const std::vector<PassInfo> passes{
+        pass("Skinning", {to(vertices, Use::ComputeWrite, Before::Discard)}),
+        pass("Ray scene", {to(structures, Use::BuildWrite), to(vertices, Use::BuildRead)}),
+        pass("Scene", {to(screen, Use::ColorAttachment, Before::Discard),
+                       to(vertices, Use::VertexRead), to(structures, Use::FragmentTraced)})};
+    std::vector<AccessState> states(resources.size());
+    // The frame before may still trace them.
+    states[structures] = {.read_stages = fragment,
+                          .read_access = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR};
+    const Planned planned = plan(passes, resources, states);
+    CHECK(planned.runs == std::vector<bool>{true, true, true});
+    constexpr VkPipelineStageFlags2 build =
+        VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+    const auto has = [&](u32 before, VkPipelineStageFlags2 from, VkPipelineStageFlags2 to_stage,
+                         VkAccessFlags2 access) {
+        const Barriers& barriers = planned.barriers[before];
+        return (barriers.from_stages & from) == from && (barriers.to_stages & to_stage) != 0 &&
+               (barriers.to_access & access) == access;
+    };
+    CHECK(has(1, compute, build, VK_ACCESS_2_SHADER_READ_BIT));
+    CHECK(has(1, fragment, build, 0));
+    CHECK(has(2, build, fragment, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR));
+    CHECK(to_string(Use::FragmentTraced) == "traced by fragments");
+}
+
 TEST_CASE("a frame as the renderer draws it: the same barriers as by hand") {
     enum : u32 { screen, depth, shadows, sky, pixels };
     std::vector<ResourceInfo> resources{imported("screen"), transient("depth"), imported("shadows"),

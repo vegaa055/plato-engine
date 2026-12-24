@@ -3,6 +3,7 @@
 #include <plato/core/log.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -59,7 +60,8 @@ Result<GpuMaterialEntry> make_material(const MaterialDef& def, std::string_view 
     entry.gpu = {.base_color = vec4(def.base_color, 1.0F),
                  .emissive = vec4(def.emissive, 0.0F),
                  .params = vec4(def.roughness, def.metallic, def.specular, def.shininess),
-                 .mapping = vec4(def.uv_scale, def.normal_strength, 0.0F)};
+                 .mapping = vec4(def.uv_scale, def.normal_strength,
+                                 static_cast<f32>(static_cast<u32>(entry.key.model)))};
     entry.textures = textures;
     entry.name = std::string(name);
     return entry;
@@ -131,17 +133,54 @@ GpuMesh describe_mesh(const MeshData& mesh, const geometry::MeshDetail& detail,
                 .radius = geometry::bounds(mesh).radius,
                 .name = std::string(name)};
     if (gpu.levels.empty()) {
-        gpu.levels.push_back({.meshlet_count = static_cast<u32>(detail.meshlets.size())});
+        gpu.levels.push_back({.index_count = static_cast<u32>(mesh.indices.size()),
+                              .meshlet_count = static_cast<u32>(detail.meshlets.size())});
     }
+    const geometry::MeshLevel& finest = gpu.levels.front();
+    gpu.vertices = static_cast<u32>(mesh.vertices.size());
+    gpu.triangles = range.address + packed.bytes.size() -
+                    (mesh.indices.size() - finest.first_index) * sizeof(u32);
+    gpu.triangle_count = finest.index_count / 3;
+    gpu.bulge =
+        bulge_of(mesh, std::span(mesh.indices).subspan(finest.first_index, finest.index_count));
     if (!mesh.skin.empty()) {
         gpu.skin = range.address + packed.skin;
         gpu.indices = range.address - range.offset;
-        gpu.vertices = static_cast<u32>(mesh.vertices.size());
         for (const geometry::SkinVertex& v : mesh.skin) {
             gpu.joints = std::max(gpu.joints, u32{std::ranges::max(v.joints)} + 1);
         }
     }
     return gpu;
+}
+
+f32 bulge_of(const MeshData& mesh, std::span<const u32> triangles) noexcept {
+    // The smooth surface as Phong tessellation has it (T. Boubekeur and M. Alexa): a point goes
+    // to between where it is on the planes that the corners' normals stand on.
+    constexpr std::array shares{vec3(1.0F / 3.0F), vec3(0.5F, 0.5F, 0.0F), vec3(0.0F, 0.5F, 0.5F),
+                                vec3(0.5F, 0.0F, 0.5F)};
+    f32 most = 0.0F;
+    for (usize t = 0; t + 2 < triangles.size(); t += 3) {
+        const std::array corners{&mesh.vertices[triangles[t]], &mesh.vertices[triangles[t + 1]],
+                                 &mesh.vertices[triangles[t + 2]]};
+        for (const vec3& share : shares) {
+            vec3 point(0.0F);
+            vec3 normal(0.0F);
+            for (int c = 0; c < 3; ++c) {
+                point += corners[static_cast<usize>(c)]->position * share[c];
+                normal += corners[static_cast<usize>(c)]->normal * share[c];
+            }
+            vec3 out(0.0F);
+            for (int c = 0; c < 3; ++c) {
+                const Vertex& v = *corners[static_cast<usize>(c)];
+                out += v.normal * (glm::dot(v.position - point, v.normal) * share[c]);
+            }
+            const f32 length = glm::length(normal);
+            if (length > 1e-6F) {
+                most = std::max(most, glm::dot(out, normal) / length);
+            }
+        }
+    }
+    return most;
 }
 
 u32 level_for(const GpuMesh& mesh, f32 distance, f32 scale, f32 focal, f32 pixels) noexcept {
@@ -180,6 +219,32 @@ void set_sky_light(GpuFrame& frame, const FrameView& view) noexcept {
     frame.sky_y = vec4(rows[1], 0.0F);
     frame.sky_z = vec4(rows[2], 0.0F);
     frame.sky_light = vec4(view.sky.background_color, 1.0F) * view.lighting.sky_light;
+}
+
+GpuFrame make_frame(const FrameView& view, VkExtent2D extent, const FrameLight& light) noexcept {
+    GpuFrame frame = make_frame(view.lighting, light.cascades, light.shadow_map_size);
+    set_sky_light(frame, view);
+    const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
+    frame.clip_from_world = view.camera.projection(aspect) * view.camera.view_rotation();
+    frame.space = light.space;
+    frame.in_space = light.space != 0 ? 1 : 0;
+    frame.rays = light.rays;
+    return frame;
+}
+
+void write_materials(const MeshAssets& assets, std::byte* to) {
+    const auto number_of = [&assets](TextureHandle handle) {
+        const GpuTexture* texture = assets.textures.get(handle);
+        return texture != nullptr ? texture->number : no_texture;
+    };
+    for (const GpuMaterialEntry& material : assets.materials.values()) {
+        GpuMaterial gpu = material.gpu;
+        gpu.textures = {number_of(material.textures.base_color),
+                        number_of(material.textures.normal), number_of(material.textures.surface),
+                        number_of(material.textures.emissive)};
+        std::memcpy(to, &gpu, sizeof(gpu));
+        to += sizeof(gpu);
+    }
 }
 
 void MeshletList::clear() {
@@ -268,9 +333,49 @@ Result<> MeshPass::ensure_pipeline(const MaterialKey& key, VkFormat color, VkFor
     return {};
 }
 
+bool MeshPass::ensure_ray_pipeline(u32 key) {
+    if (pipelines_.contains(key | with_rays)) {
+        return true;
+    }
+    if (refused_.contains(key)) {
+        return false;
+    }
+    const auto twin = pipelines_.find(key);
+    if (twin == pipelines_.end()) {
+        return false;
+    }
+    ShaderPipelineConfig config = twin->second.config();
+    config.shader = "mesh_rays";
+    config.name += ", rays";
+    ShaderPipelineConfig depth = config;
+    depth.name += ", depth";
+    depth.fragment_entry = "";
+    depth.blend = rhi::BlendMode::Keep;
+    const VkFormat color_format = twin->second.color_format();
+    const VkFormat depth_format = twin->second.depth_format();
+    auto pipeline =
+        ShaderPipeline::create(*device_, *shaders_, std::move(config), color_format, depth_format);
+    if (pipeline && !is_blended(key)) {
+        auto first = ShaderPipeline::create(*device_, *shaders_, std::move(depth), color_format,
+                                            depth_format);
+        if (first) {
+            pipelines_.emplace(key | with_rays | depth_first, std::move(*first));
+        } else {
+            pipeline = std::unexpected(std::move(first.error()));
+        }
+    }
+    if (!pipeline) {
+        PLATO_LOG_ERROR("Drawn without rays: {}", pipeline.error());
+        refused_.insert(key);
+        return false;
+    }
+    pipelines_.emplace(key | with_rays, std::move(*pipeline));
+    return true;
+}
+
 Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshAssets& assets,
-                           const CascadeSet& cascades, u32 shadow_map_size, const CullViews& views,
-                           VkDeviceAddress space, rhi::Buffer& frame_buffer) {
+                           const FrameLight& light, const CullViews& views,
+                           rhi::Buffer& frame_buffer) {
     const MeshStore& meshes = assets.meshes;
     const MaterialStore& materials = assets.materials;
     items_.clear();
@@ -297,8 +402,13 @@ Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshA
         if (mesh == nullptr || material == nullptr) {
             continue;
         }
-        const u32 key = material->key.packed();
-        items_.push_back({.pipeline = pipelines_.contains(key) ? key : default_key.packed(),
+        u32 key = material->key.packed();
+        key = pipelines_.contains(key) ? key : default_key.packed();
+        if (light.rays != 0 && material->key.model != ShadingModel::Unlit &&
+            ensure_ray_pipeline(key)) {
+            key |= with_rays;
+        }
+        items_.push_back({.pipeline = key,
                           .mesh = instance.mesh.index(),
                           .source = static_cast<u32>(i),
                           .page = mesh->range.page});
@@ -364,11 +474,11 @@ Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshA
         // Mirrored, its triangles wind the other way: the cones would have it the wrong way
         // round.
         const bool mirrored = instance.scale.x * instance.scale.y * instance.scale.z <= 0.0;
-        const bool blended = item.pipeline >= static_cast<u32>(MaterialBlend::Additive) << 8U;
-        (blended ? blended_ : opaque_)
+        (is_blended(item.pipeline) ? blended_ : opaque_)
             .add(item.pipeline, item.page, index, level.meshlet_count,
                  key.double_sided || mirrored || moves, first_meshlet);
-        if (instance.cast_shadows && key.blend == MaterialBlend::Opaque && cascades.count > 0) {
+        if (instance.cast_shadows && key.blend == MaterialBlend::Opaque &&
+            light.cascades.count > 0) {
             casters_.add(0, item.page, index, level.meshlet_count, true, first_meshlet);
         }
     }
@@ -425,30 +535,20 @@ Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshA
             std::memcpy(bytes + at, from.data(), from.size() * sizeof(T));
         }
     };
-    GpuFrame frame = make_frame(view.lighting, cascades, shadow_map_size);
-    set_sky_light(frame, view);
-    frame.clip_from_world = projection * view.camera.view_rotation();
-    frame.space = space;
-    frame.in_space = space != 0 ? 1 : 0;
+    const GpuFrame frame = make_frame(view, extent, light);
     std::memcpy(bytes + frame_at, &frame, sizeof(frame));
     std::memcpy(bytes + views_at, &views, sizeof(views));
     const auto table = materials.values();
-    const auto number_of = [&assets](TextureHandle handle) {
-        const GpuTexture* texture = assets.textures.get(handle);
-        return texture != nullptr ? texture->number : no_texture;
-    };
-    for (usize m = 0; m < table.size(); ++m) {
-        GpuMaterial gpu = table[m].gpu;
-        const MaterialTextures& textures = table[m].textures;
-        gpu.textures = {number_of(textures.base_color), number_of(textures.normal),
-                        number_of(textures.surface), number_of(textures.emissive)};
-        std::memcpy(bytes + materials_at + m * sizeof(gpu), &gpu, sizeof(gpu));
-    }
+    write_materials(assets, bytes + materials_at);
     for (usize d = 0; d < items_.size(); ++d) {
         const MeshInstance& instance = view.meshes[items_[d].source];
         GpuInstance gpu = make_instance(instance, view.camera);
         gpu.material = static_cast<u32>(material_of(instance) - table.data());
         gpu.mesh = record_of_[d];
+        if (const GpuMesh* mesh = meshes.get(instance.mesh)) {
+            const dvec3 scale = glm::abs(instance.scale);
+            gpu.bulge = mesh->bulge * static_cast<f32>(std::max({scale.x, scale.y, scale.z}));
+        }
         std::memcpy(bytes + instances_at + d * sizeof(GpuInstance), &gpu, sizeof(gpu));
     }
     copy(records_at, records_);
@@ -491,12 +591,23 @@ Result<> MeshPass::prepare(VkExtent2D extent, const FrameView& view, const MeshA
 u32 MeshPass::record(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
                      const IndirectDraws& written, const rhi::BufferHeap& heap,
                      const MeshSets& sets) const {
+    return record_as(cmd, batches, written, heap, sets, true) +
+           record_as(cmd, batches, written, heap, sets, false);
+}
+
+u32 MeshPass::record_as(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
+                        const IndirectDraws& written, const rhi::BufferHeap& heap,
+                        const MeshSets& sets, bool only_depth) const {
     u32 bound = 0;
     u32 last_page = ~0U;
     const rhi::GraphicsPipeline* last_pipeline = nullptr;
     for (usize b = 0; b < batches.size(); ++b) {
         const DrawBatch& batch = batches[b];
-        const rhi::GraphicsPipeline& pipeline = pipelines_.at(batch.pipeline).pipeline();
+        if (only_depth && ((batch.pipeline & with_rays) == 0 || is_blended(batch.pipeline))) {
+            continue;
+        }
+        const rhi::GraphicsPipeline& pipeline =
+            pipelines_.at(batch.pipeline | (only_depth ? depth_first : 0U)).pipeline();
         if (&pipeline != last_pipeline) {
             last_pipeline = &pipeline;
             ++bound;

@@ -7,10 +7,22 @@
 #include <format>
 #include <utility>
 
-#include "mesh_pass.hpp"
 #include "space_data.hpp"
 
 namespace plato::render {
+
+namespace {
+
+ShaderPipelineConfig config(bool with_rays) {
+    return {.shader = with_rays ? "terrain_rays" : "terrain",
+            .name = with_rays ? "Terrain, rays" : "Terrain",
+            .push_constant_size = sizeof(TerrainConstants),
+            .depth_test = true,
+            .depth_write = true,
+            .cull_mode = VK_CULL_MODE_BACK_BIT};
+}
+
+} // namespace
 
 Result<TerrainPatchHandle> TerrainStore::create(const rhi::Device& device,
                                                 rhi::StagingUploader& uploader,
@@ -104,14 +116,7 @@ GpuTerrainPatch make_terrain_patch(const TerrainPatchView& patch,
 Result<TerrainPass> TerrainPass::create(const rhi::Device& device, ShaderLibrary& shaders,
                                         rhi::StagingUploader& uploader, VkFormat color,
                                         VkFormat depth) {
-    auto pipeline = ShaderPipeline::create(device, shaders,
-                                           {.shader = "terrain",
-                                            .name = "Terrain",
-                                            .push_constant_size = sizeof(TerrainConstants),
-                                            .depth_test = true,
-                                            .depth_write = true,
-                                            .cull_mode = VK_CULL_MODE_BACK_BIT},
-                                           color, depth);
+    auto pipeline = ShaderPipeline::create(device, shaders, config(false), color, depth);
     if (!pipeline) {
         return std::unexpected(std::move(pipeline.error()));
     }
@@ -128,14 +133,21 @@ Result<TerrainPass> TerrainPass::create(const rhi::Device& device, ShaderLibrary
     if (auto uploaded = uploader.upload(*indices, bytes); !uploaded) {
         return std::unexpected(std::move(uploaded.error()));
     }
-    return TerrainPass(device, std::move(*pipeline), std::move(*indices));
+    return TerrainPass(device, shaders, std::move(*pipeline), std::move(*indices));
+}
+
+std::vector<ShaderPipeline*> TerrainPass::pipelines() {
+    std::vector<ShaderPipeline*> result{&pipeline_};
+    if (rays_) {
+        result.push_back(&*rays_);
+    }
+    return result;
 }
 
 Result<TerrainPassStats> TerrainPass::record(VkCommandBuffer cmd, VkExtent2D extent,
                                              const FrameView& view, const TerrainStore& store,
-                                             const CascadeSet& cascades, u32 shadow_map_size,
-                                             VkDescriptorSet lit, const SpaceData& space,
-                                             rhi::Buffer& frame_buffer) const {
+                                             const FrameLight& light, VkDescriptorSet lit,
+                                             const SpaceData& space, rhi::Buffer& frame_buffer) {
     TerrainPassStats stats;
     usize most = 0;
     for (const TerrainView& terrain : view.terrain) {
@@ -143,6 +155,14 @@ Result<TerrainPassStats> TerrainPass::record(VkCommandBuffer cmd, VkExtent2D ext
     }
     if (most == 0) {
         return stats;
+    }
+    if (light.rays != 0 && !rays_) {
+        auto made = ShaderPipeline::create(*device_, *shaders_, config(true),
+                                           pipeline_.color_format(), pipeline_.depth_format());
+        if (!made) {
+            return std::unexpected(std::move(made.error()));
+        }
+        rays_.emplace(std::move(*made));
     }
     // The lights, then a GpuTerrain each, then every patch.
     const u64 terrains_at = sizeof(GpuFrame);
@@ -162,13 +182,10 @@ Result<TerrainPassStats> TerrainPass::record(VkCommandBuffer cmd, VkExtent2D ext
     }
     std::byte* bytes = frame_buffer.mapped().data();
     const VkDeviceAddress base = frame_buffer.device_address();
-    GpuFrame frame = make_frame(view.lighting, cascades, shadow_map_size);
-    set_sky_light(frame, view);
-    frame.space = space.space();
-    frame.in_space = frame.space != 0 ? 1 : 0;
+    const GpuFrame frame = make_frame(view, extent, light);
     std::memcpy(bytes, &frame, sizeof(frame));
 
-    const rhi::GraphicsPipeline& pipeline = pipeline_.pipeline();
+    const rhi::GraphicsPipeline& pipeline = (light.rays != 0 ? *rays_ : pipeline_).pipeline();
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
     pipeline.bind_set(cmd, 0, lit);
     vkCmdBindIndexBuffer(cmd, indices_.handle(), 0, VK_INDEX_TYPE_UINT16);

@@ -58,6 +58,8 @@ struct DeviceDesc {
     /// heavy scenes; turn it off if a validated build gets too slow.
     bool synchronization_validation = true;
     GpuPreference gpu{};
+    /// Trace rays if the GPU can (Device::ray_query). False: as if it could not.
+    bool ray_query = true;
 };
 
 struct QueueInfo {
@@ -98,6 +100,13 @@ public:
     [[nodiscard]] const GpuInfo& gpu() const noexcept;
     /// Whether images may have BC formats (BC5 and BC7 among them).
     [[nodiscard]] bool block_compression() const noexcept;
+    /// Whether shaders may trace rays (VK_KHR_ray_query), through acceleration structures
+    /// (acceleration_structure.hpp). Shaders that do cannot be used without it.
+    [[nodiscard]] bool ray_query() const noexcept;
+    /// The usage of buffers that acceleration structures are built from; 0 without ray_query().
+    [[nodiscard]] VkBufferUsageFlags build_input_usage() const noexcept;
+    /// Of the memory that acceleration structures are built with; 1 without ray_query().
+    [[nodiscard]] u32 scratch_alignment() const noexcept;
 
     [[nodiscard]] bool validation_enabled() const noexcept;
     [[nodiscard]] bool debug_utils_enabled() const noexcept;

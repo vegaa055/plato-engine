@@ -51,6 +51,7 @@ public:
                                        rhi::DeletionQueue& deletions, u64 safe_after);
 
     [[nodiscard]] const rhi::GraphicsPipeline& pipeline() const noexcept { return pipeline_; }
+    [[nodiscard]] const ShaderPipelineConfig& config() const noexcept { return config_; }
     [[nodiscard]] const std::string& shader_name() const noexcept { return config_.shader; }
     [[nodiscard]] VkFormat color_format() const noexcept { return color_format_; }
     [[nodiscard]] VkFormat depth_format() const noexcept { return depth_format_; }

@@ -18,6 +18,9 @@
 // texture's axes come from how position and texture coordinates change across the pixel, so
 // vertices need no tangents.
 //
+// With PLATO_RAYS (mesh_rays.slang) the sun's shadows and what surfaces mirror may be found with
+// rays (lib/rays.slang, ADR 0045).
+//
 // The sun casts shadows through cascaded shadow maps (shadow_cascades.hpp): vs_shadow
 // draws an instance into one cascade (the push constants name it), and the lit fragment
 // shaders dim the sun by how much of it a point sees (lib/frame.slang).
@@ -25,17 +28,10 @@
 import frame;
 import geometry;
 import lighting;
-
-/// Must match render::GpuMaterial.
-struct GpuMaterial {
-    float4 base_color; // rgb
-    float4 emissive;   // rgb
-    float4 params;     // x: roughness, y: metallic, z: specular, w: shininess
-    uint4 textures;    // numbers in the table, or none: base colour; normals; occlusion,
-                       // roughness and metalness; emitted light
-    float4 mapping;    // xy: the textures' repeats, z: strength of the normals
-};
-static const uint none = 0xFFFFFFFF;
+import materials;
+#ifdef PLATO_RAYS
+import rays;
+#endif
 
 /// Must match render::DrawConstants (40 bytes, checked through reflection).
 struct DrawConstants {
@@ -54,14 +50,6 @@ struct DrawConstants {
 /// The sky's light, by roughness (sky_light.slang). Must match LitSet.
 [[vk::binding(1, 0)]] SamplerCube sky_light;
 
-/// Every texture there is (rhi::TextureTable). A material has the numbers of its own.
-[[vk::binding(0, 1)]] Texture2D<float4> textures[];
-[[vk::binding(1, 1)]] SamplerState texture_sampler;
-
-float4 sample(uint number, float2 uv) {
-    return textures[NonUniformResourceIndex(number)].Sample(texture_sampler, uv);
-}
-
 struct VertexOutput {
     float4 position : SV_Position;
     float3 world_position : POSITION; // camera-relative
@@ -69,6 +57,9 @@ struct VertexOutput {
     float3 color : COLOR;
     float2 uv : TEXCOORD;
     nointerpolation uint material : MATERIAL;
+#ifdef PLATO_RAYS
+    nointerpolation float bulge : BULGE;
+#endif
 };
 
 [shader("vertex")]
@@ -83,6 +74,9 @@ VertexOutput vs_main(uint vertex_id : SV_VertexID, uint instance_id : SV_VulkanI
     output.color = float3(input.r, input.g, input.b) * instance.tint.rgb;
     output.uv = float2(input.u, input.v);
     output.material = instance.material;
+#ifdef PLATO_RAYS
+    output.bulge = instance.bulge;
+#endif
     return output;
 }
 
@@ -156,20 +150,20 @@ Look look_of(VertexOutput input, GpuMaterial material, bool front_face) {
     look.emissive = material.emissive.rgb;
 
     const float2 uv = input.uv * material.mapping.xy;
-    if (material.textures.x != none) {
-        look.surface.albedo *= sample(material.textures.x, uv).rgb;
+    if (material.textures.x != no_texture) {
+        look.surface.albedo *= sample_texture(material.textures.x, uv).rgb;
     }
-    if (material.textures.y != none) {
-        const float2 mapped = (sample(material.textures.y, uv).xy * 2.0 - 1.0) * material.mapping.z;
+    if (material.textures.y != no_texture) {
+        const float2 mapped = (sample_texture(material.textures.y, uv).xy * 2.0 - 1.0) * material.mapping.z;
         look.surface.normal = turned(look.facing, mapped, input.world_position, uv);
     }
-    if (material.textures.z != none) {
-        const float3 packed = sample(material.textures.z, uv).rgb;
+    if (material.textures.z != no_texture) {
+        const float3 packed = sample_texture(material.textures.z, uv).rgb;
         look.occlusion = packed.r;
         look.roughness *= packed.g;
         look.metallic *= packed.b;
     }
-    if (material.textures.y != none) {
+    if (material.textures.y != no_texture) {
         // Normals that change within a pixel scatter light as roughness does; as sharp as they
         // are, their highlights would flicker (Kaplanyan et al., "Filtering Distributions of
         // Normals for Shading Antialiasing").
@@ -179,8 +173,8 @@ Look look_of(VertexOutput input, GpuMaterial material, bool front_face) {
         const float alpha = look.roughness * look.roughness;
         look.roughness = sqrt(sqrt(saturate(alpha * alpha + spread)));
     }
-    if (material.textures.w != none) {
-        look.emissive *= sample(material.textures.w, uv).rgb;
+    if (material.textures.w != no_texture) {
+        look.emissive *= sample_texture(material.textures.w, uv).rgb;
     }
     return look;
 }
@@ -189,12 +183,36 @@ Look look_of(VertexOutput input, GpuMaterial material, bool front_face) {
 Lights lights_at(VertexOutput input, Look look, inout float3 tint) {
     Lights lights =
         frame_lights(constants.frame, sky_light, input.world_position, look.surface.normal);
-    lights.sun_color *=
-        sun_visibility(constants.frame, shadow_map, input.world_position, look.facing, tint);
+#ifdef PLATO_RAYS
+    GpuRays* rays = constants.frame->rays;
+    if ((rays->flags & rays_shadows) != 0) {
+        float3 flat = normalize(cross(ddx(input.world_position), ddy(input.world_position)));
+        flat = dot(flat, look.facing) < 0.0 ? -flat : flat;
+        lights.sun_color *= sun_traced(rays, input.world_position, look.facing, flat, input.bulge,
+                                       lights.sun_direction, input.position.xy);
+    } else
+#endif
+    {
+        lights.sun_color *=
+            sun_visibility(constants.frame, shadow_map, input.world_position, look.facing, tint);
+    }
     lights.ambient *= look.occlusion;
     lights.fill_color *= look.occlusion;
     lights.sky *= look.occlusion;
     return lights;
+}
+
+/// What the surface mirrors.
+float3 reflected_at(VertexOutput input, Look look) {
+#ifdef PLATO_RAYS
+    if ((constants.frame->rays->flags & rays_reflections) != 0) {
+        return scene_reflected(constants.frame, sky_light, input.world_position,
+                               look.surface.normal, look.facing, look.surface.view, look.roughness,
+                               input.position.xy, true);
+    }
+#endif
+    return sky_reflected(constants.frame, sky_light, input.world_position, look.surface.normal,
+                         look.surface.view, look.roughness);
 }
 
 [shader("fragment")]
@@ -226,9 +244,7 @@ float4 fs_pbr(VertexOutput input, bool front_face : SV_IsFrontFace) : SV_Target 
     const GpuMaterial material = constants.materials[input.material];
     const Look look = look_of(input, material, front_face);
     float3 tint = 1.0;
-    const float3 reflected =
-        sky_reflected(constants.frame, sky_light, input.world_position, look.surface.normal,
-                      look.surface.view, look.roughness) * look.occlusion;
+    const float3 reflected = reflected_at(input, look) * look.occlusion;
     const float3 color = shade_pbr(look.surface, lights_at(input, look, tint), reflected,
                                    look.roughness, look.metallic, material.params.z);
     return float4(color * tint + look.emissive, 1.0);

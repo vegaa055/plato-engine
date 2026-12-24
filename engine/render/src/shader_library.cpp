@@ -194,6 +194,7 @@ struct ShaderLibrary::Impl {
     std::map<std::string, std::set<std::string>> dependents;
     Stopwatch since_poll;
     std::set<std::string> queued; ///< Shaders to recompile once the worker is free.
+    std::set<std::string> ready;  ///< Compiled again before they were first loaded.
     std::future<std::vector<CompileResult>> compiling;
     u32 reloads = 0;
     u32 failed_reloads = 0;
@@ -330,8 +331,8 @@ struct ShaderLibrary::Impl {
                 learn_dependencies(result.name, shader->source, result.depfile);
             }
             if (!modules.contains(result.name)) {
-                PLATO_LOG_DEBUG("Shader '{}' compiled; not in use, nothing to replace",
-                                result.name);
+                PLATO_LOG_DEBUG("Shader '{}' compiled; not in use yet", result.name);
+                ready.insert(result.name);
                 continue;
             }
             if (replace(result.name, result.output)) {
@@ -425,7 +426,8 @@ Result<const rhi::ShaderModule*> ShaderLibrary::load(std::string_view name) {
         return it->second.get();
     }
     const std::string key(name);
-    auto code = rhi::load_spirv(lib.spirv_path(name));
+    auto code =
+        rhi::load_spirv(lib.ready.contains(key) ? lib.hot_path(name) : lib.spirv_path(name));
     if (!code) {
         return std::unexpected(code.error());
     }

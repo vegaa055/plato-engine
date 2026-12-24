@@ -51,7 +51,7 @@ plato-engine/
 │  ├─ assets/     asset registry, handles, loaders, cooking, hot reload
 │  ├─ ecs/        EnTT wrapper, scheduling, scene/world serialization
 │  ├─ geometry/   CPU meshes: primitives, asteroids, shapes as definitions, optimising,
-│  │              levels of detail, joints and clips, cooked .pmesh files
+│  │              levels of detail, joints and clips, cooked .pmesh files, octrees of voxels
 │  ├─ texture/    textures as definitions, cooked .ktx2 files (ADR 0044)
 │  ├─ cook/       asset import (glTF) and the cooker: source files into cooked files
 │  ├─ sim/        reference frames, integrators, N-body gravity (direct and Barnes–Hut),
@@ -64,12 +64,14 @@ plato-engine/
 │  │              thrusters, fuel, reaction wheels, flight assist; voxel bodies
 │  │              (chunks as boxes, rebuilt on edit), solid ground (ADR 0039), impact
 │  │              events
-│  ├─ voxel/      chunk storage, meshing, generation, chunks as boxes for colliders
+│  ├─ voxel/      chunk storage, meshing, octrees (ADR 0045), generation, chunks as boxes
+│  │              for colliders
 │  ├─ terrain/    planets' ground: heights from definitions, patches of a cube-sphere
 │  │              made on worker threads, choosing which to draw (ADR 0035)
 │  ├─ rhi/        thin Vulkan layer: device, memory (VMA), pipelines, sync, descriptors
 │  ├─ render/     render graph (ADR 0040), passes, materials, culling on the GPU (ADR 0042),
 │  │              HDR and film (ADR 0041), air, rings, nebulae and plumes (ADR 0043),
+│  │              traced shadows and reflections, voxels as octrees (ADR 0045),
 │  │              camera, debug draw
 │  │  └─ shaders/ Slang sources (lib/ for shared modules), compiled at build time
 │  ├─ particles/  particle clouds moved by Vulkan compute (ADR 0034)
@@ -399,7 +401,7 @@ tours (`sandbox.Tour`) are files that use it.
 | GPU particle buffers (ADR 0034) | 10⁵–10⁶ particles, stepped and drawn without leaving the GPU | 6 |
 | Spatial hash grid | Particle neighbor search (SPH, collisions) | 6–8 |
 | Quadtree on a cube-sphere (`terrain::PatchTree`, ADR 0035) | Planet terrain LOD | 6 |
-| Sparse voxel octree | Voxel LOD, ray marching | 7+ |
+| Sparse voxel octree (`geometry::Octree`) | Voxel bodies drawn without triangles, with their levels of detail (ADR 0045) | 7 |
 
 ---
 

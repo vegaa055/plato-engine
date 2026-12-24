@@ -25,7 +25,9 @@ add_library(plato_render
     src/media_pass.cpp
     src/mesh_pass.cpp
     src/nebula_volume.cpp
+    src/octree_pass.cpp
     src/particle_pass.cpp
+    src/ray_scene.cpp
     src/render_graph.cpp
     src/renderer.cpp
     src/rings.cpp
@@ -62,7 +64,8 @@ plato_add_shaders(plato_render_shaders
 # cracks open between patches of terrain, if the compiler changed it. (41012: "profile
 # implicitly upgraded", which it says of any shader that takes derivatives.)
 plato_add_shaders(plato_precise_shaders
-    SOURCES      shaders/mesh.slang shaders/terrain.slang
+    SOURCES      shaders/mesh.slang shaders/mesh_rays.slang shaders/terrain.slang
+                 shaders/terrain_rays.slang shaders/voxels.slang shaders/voxels_rays.slang
     INCLUDE_DIRS shaders/lib
     FLAGS        -fp-mode precise -Wno-41012
 )

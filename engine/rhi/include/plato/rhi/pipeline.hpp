@@ -54,6 +54,7 @@ enum class BlendMode : u8 {
     /// The fragment shader's second output (index 1 at location 0) says how much of each
     /// colour of what is there stays; its first is added. For air, and coloured glass.
     Filter,
+    Keep, ///< Nothing: only depth is written (no fragment shader is needed).
 };
 
 struct GraphicsPipelineDesc {

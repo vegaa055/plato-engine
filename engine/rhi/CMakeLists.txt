@@ -3,6 +3,7 @@
 # VMA implementation are private.
 
 add_library(plato_rhi
+    src/acceleration_structure.cpp
     src/buffer.cpp
     src/buffer_heap.cpp
     src/deletion_queue.cpp

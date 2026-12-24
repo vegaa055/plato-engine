@@ -15,6 +15,8 @@
 //     came back (newest wins: see MeshingQueue), and destroys those of chunks that are
 //     now empty and of bodies that are gone;
 //   - adds an instance per chunk mesh to the RenderList, after "Collect meshes".
+// Or, with VoxelRendering::octrees, it makes no meshes: each body is one sparse octree
+// (voxel::OctreeBuilder, ADR 0045), of which an edit makes only the chunks it touched again.
 // It runs alone: it uses the renderer, which is not thread-safe.
 //
 // Edits are not saved: a world file keeps the sandbox.Voxels component, and loading it
@@ -27,6 +29,7 @@
 #include <plato/ecs/schedule.hpp>
 #include <plato/render/renderer.hpp>
 #include <plato/voxel/meshing_queue.hpp>
+#include <plato/voxel/octree_builder.hpp>
 #include <plato/voxel/voxel_body.hpp>
 
 #include <memory>
@@ -90,12 +93,25 @@ struct VoxelRendering {
     };
     using ChunkMeshes = std::unordered_map<ivec3, Shown, voxel::ChunkHash>;
 
+    /// A body's voxels as one octree.
+    struct ShownOctree {
+        voxel::OctreeBuilder builder;
+        render::OctreeHandle octree;
+        ivec3 origin{0}; ///< the voxel at its first corner
+        u32 levels = 0;
+        usize nodes = 0;
+    };
+
+    bool octrees = false;                        ///< draw bodies as octrees; may change at any time
+    std::unordered_map<u64, ShownOctree> trees;  ///< by VoxelBody::id, if so
     std::unique_ptr<voxel::MeshingQueue> queue;  ///< made on first use, on the job system
     std::unordered_map<u64, ChunkMeshes> bodies; ///< by VoxelBody::id
     u64 next_body = 1;
     std::optional<VoxelHover> hover;
 
     // For the stats panel.
+    u64 trees_made = 0;
+    f64 tree_ms = 0.0; ///< summed over trees_made
     u64 meshes_made = 0;
     f64 mesh_ms = 0.0;     ///< summed over meshes_made, on the workers
     f64 generate_ms = 0.0; ///< the last body generated

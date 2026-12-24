@@ -227,6 +227,11 @@ go to `bin/shaders/hot/`; the next build brings `bin/shaders/` up to date.
 - **Levels of detail:** far meshes are drawn with fewer triangles, off by no more than a pixel
   (ADR 0044). The stats panel has a slider for how many pixels, and counts the instances that are
   drawn coarser; `--no-lods` draws everything in full.
+- **Rays:** on a GPU with ray queries, the stats panel's Lighting and sky section switches the
+  sun's shadows and reflections to traced rays, and sets how many each pixel gets (ADR 0045).
+  `--rays all` starts with both.
+- **Voxels as octrees:** the voxel section's "draw as octrees" draws the voxel bodies without
+  triangles (ADR 0045); they can be carved all the same. `--voxels octrees` starts that way.
 - **Space effects:** air, rings, nebulae and plumes are definitions (`assets/atmospheres/`,
   `assets/rings/`, `assets/nebulae/`, `assets/sandbox/craft/*.plume.json`; ADR 0043): edit one
   while the sandbox runs. The stats panel has a switch for all of them.
@@ -362,15 +367,15 @@ engine/ecs/       entities and components (EnTT): transforms with parent-child h
 engine/geometry/  meshes as CPU data: box, UV sphere, icosphere, cylinder, noise-displaced
                   asteroids, flat or smooth shading; plato.Shape definitions generate them;
                   optimising, simplifying, levels of detail and meshlets (meshoptimizer);
-                  joints and animation clips; the cooked .pmesh file
+                  joints and animation clips; the cooked .pmesh file; octrees of voxels
 engine/texture/   textures: plato.Texture definitions, and cooked .ktx2 files made ready for the
                   GPU (Basis Universal)
 engine/cook/      asset import and cooking: glTF files (fastgltf) into meshes, cook keys,
                   plato.ImportedMesh definitions cooked into .pmesh files, and plato.Texture
                   ones into .ktx2 files
 engine/voxel/     voxel bodies: palette-compressed 32^3 chunks in a hash map, edits and ray
-                  casts, greedy meshing on worker threads, FastNoise2 generation from
-                  plato.VoxelBody definitions
+                  casts, greedy meshing and octrees on worker threads, FastNoise2
+                  generation from plato.VoxelBody definitions
 engine/terrain/   planets' ground: plato.Terrain definitions (noise, ridges, craters, a
                   heightmap, colours by height), a cube-sphere's patches made on worker
                   threads, and the quadtree that chooses which to draw, without cracks;
@@ -386,7 +391,8 @@ engine/render/    renderer: frames in flight, swapchain rebuilds, shader library
                   draws only what is seen (ADR 0042), reverse-Z depth,
                   camera and free-fly controller, procedural sky that lights the scene, HDR with
                   exposure, tone curves and bloom (ADR 0041), planet terrain, air, rings,
-                  eclipses, nebulae and plumes (ADR 0043), debug drawing (lines, arrows,
+                  eclipses, nebulae and plumes (ADR 0043), traced shadows and
+                  reflections, voxels as octrees (ADR 0045), debug drawing (lines, arrows,
                   spheres, grids, trails), GPU pass timings, overlay pass; a frame is a render graph, whose passes say what they use and get
                   their barriers from that (ADR 0040)
 engine/particles/ particle clouds of 10^5 to 10^6 (rings, galaxies: plato.ParticleSystem), moved
@@ -413,6 +419,8 @@ apps/sandbox/  interactive test-bed (the scene's components and systems in scene
                `--near M` (nothing nearer is drawn), `--no-debug-draw`,
                `--no-bloom` (for comparing pictures by the pixel), `--no-culling`,
                `--no-lods` (every mesh in full detail),
+               `--rays shadows|reflections|all`, `--voxels meshes|octrees`,
+               `--no-ray-query` (as if the GPU could not trace rays), `--switch-stress`,
                `--no-effects` (without air, rings, nebulae, plumes and eclipses),
                `--show-levels` (tint each level of its detail),
                `--pilot NAME` (fly a craft, followed);

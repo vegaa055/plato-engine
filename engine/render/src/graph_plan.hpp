@@ -35,9 +35,12 @@ enum class Use : u8 {
     VertexRead,   ///< vertex and index data, or read by a vertex shader
     FragmentRead, ///< read by a fragment shader
     ComputeRead,
-    ComputeWrite, ///< read and written by a compute shader
-    IndirectRead, ///< the draws or dispatches in it are run
-    HostRead,     ///< the CPU reads it once the submission is done (only as a last use)
+    ComputeWrite,   ///< read and written by a compute shader
+    IndirectRead,   ///< the draws or dispatches in it are run
+    BuildRead,      ///< acceleration structures are built from it
+    BuildWrite,     ///< acceleration structures are built in it, some from others in it
+    FragmentTraced, ///< fragment shaders trace rays through the structures in it
+    HostRead,       ///< the CPU reads it once the submission is done (only as a last use)
 };
 
 /// A use in Vulkan's words.

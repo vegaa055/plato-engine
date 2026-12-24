@@ -18,6 +18,7 @@ VkPipelineColorBlendAttachmentState blend_state(BlendMode mode) noexcept {
                            VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     switch (mode) {
     case BlendMode::Opaque: break;
+    case BlendMode::Keep: state.colorWriteMask = 0; break;
     case BlendMode::Alpha:
         state.blendEnable = VK_TRUE;
         state.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;

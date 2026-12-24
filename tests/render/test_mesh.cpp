@@ -261,6 +261,25 @@ TEST_CASE("draws sort by pipeline, then page, then mesh, then view order") {
     CHECK(order == std::vector<u32>{2, 4, 1, 5, 3, 0});
 }
 
+TEST_CASE("how far a smooth surface is outside of its triangles") {
+    const MeshData smooth =
+        geometry::make_icosphere(vec3(1.0F), 3, vec3(1.0F), geometry::Shading::Smooth);
+    // The middles of the triangles are this far inside of the ball.
+    f32 inside = 0.0F;
+    for (usize t = 0; t < smooth.indices.size(); t += 3) {
+        const vec3 middle = (smooth.vertices[smooth.indices[t]].position +
+                             smooth.vertices[smooth.indices[t + 1]].position +
+                             smooth.vertices[smooth.indices[t + 2]].position) /
+                            3.0F;
+        inside = std::max(inside, glm::length(smooth.vertices[0].position) - glm::length(middle));
+    }
+    const f32 bulge = bulge_of(smooth, smooth.indices);
+    CHECK(bulge > 0.5F * inside);
+    CHECK(bulge < 2.5F * inside);
+    const MeshData flat = geometry::make_box(vec3(2.0F), vec3(1.0F));
+    CHECK(bulge_of(flat, flat.indices) == doctest::Approx(0.0F));
+}
+
 TEST_CASE("lights reach the shaders normalized") {
     const GpuFrame frame = make_frame({.sun_direction = vec3(0.0F, 0.0F, 3.0F),
                                        .sun_color = vec3(2.0F),

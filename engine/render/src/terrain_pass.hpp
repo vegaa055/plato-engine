@@ -16,11 +16,12 @@
 #include <plato/rhi/upload.hpp>
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
+#include "mesh_pass.hpp"
 #include "shader_pipeline.hpp"
-#include "shadow_cascades.hpp"
 
 namespace plato::render {
 
@@ -112,20 +113,24 @@ public:
     /// `lit` as descriptor set 0. `space`: prepared for this view.
     [[nodiscard]] Result<TerrainPassStats> record(VkCommandBuffer cmd, VkExtent2D extent,
                                                   const FrameView& view, const TerrainStore& store,
-                                                  const CascadeSet& cascades, u32 shadow_map_size,
-                                                  VkDescriptorSet lit, const SpaceData& space,
-                                                  rhi::Buffer& frame_buffer) const;
+                                                  const FrameLight& light, VkDescriptorSet lit,
+                                                  const SpaceData& space,
+                                                  rhi::Buffer& frame_buffer);
 
-    [[nodiscard]] ShaderPipeline& pipeline() noexcept { return pipeline_; }
+    [[nodiscard]] std::vector<ShaderPipeline*> pipelines();
 
 private:
-    TerrainPass(const rhi::Device& device, ShaderPipeline pipeline, rhi::Buffer indices) noexcept
+    TerrainPass(const rhi::Device& device, ShaderLibrary& shaders, ShaderPipeline pipeline,
+                rhi::Buffer indices) noexcept
         : device_(&device)
+        , shaders_(&shaders)
         , pipeline_(std::move(pipeline))
         , indices_(std::move(indices)) {}
 
     const rhi::Device* device_;
+    ShaderLibrary* shaders_;
     ShaderPipeline pipeline_;
+    std::optional<ShaderPipeline> rays_; ///< the same with rays, made when first needed
     rhi::Buffer indices_;
 };
 

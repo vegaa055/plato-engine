@@ -42,5 +42,18 @@ public struct GpuInstance {
     public float4 tint;     // rgb: multiplies the vertex colour
     public uint material;   // index into the frame's material table
     public uint mesh;       // index into the frame's meshes
-    public uint2 reserved;
+    public float bulge;     // how far inside of the surface that it stands for the mesh is, m
+    public uint reserved;
 };
+
+/// Must match render::GpuMaterial.
+public struct GpuMaterial {
+    public float4 base_color; // rgb
+    public float4 emissive;   // rgb
+    public float4 params;     // x: roughness, y: metallic, z: specular, w: shininess
+    public uint4 textures;    // numbers in the table, or no_texture: base colour; normals;
+                              // occlusion, roughness and metalness; emitted light
+    public float4 mapping;    // xy: the textures' repeats, z: strength of the normals, w: the
+                              // shading model
+};
+public static const uint no_texture = 0xFFFFFFFF;

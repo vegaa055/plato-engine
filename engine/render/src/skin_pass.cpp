@@ -42,12 +42,13 @@ void SkinPass::begin(rhi::DeletionQueue& deletions, u64 in_use_until) noexcept {
 
 Result<VkDeviceAddress> SkinPass::reserve(u64 size) {
     if (moved_.size() < size) {
-        auto grown =
-            rhi::Buffer::create(*device_, {.name = "Moved vertices",
-                                           .size = std::max<u64>(size + size / 2, 64 * 1024),
-                                           .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                                    VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-                                           .memory = rhi::MemoryUsage::GpuOnly});
+        const VkBufferUsageFlags rays = device_->build_input_usage();
+        auto grown = rhi::Buffer::create(*device_,
+                                         {.name = "Moved vertices",
+                                          .size = std::max<u64>(size + size / 2, 64 * 1024),
+                                          .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                                   VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | rays,
+                                          .memory = rhi::MemoryUsage::GpuOnly});
         if (!grown) {
             return std::unexpected(std::move(grown.error()));
         }

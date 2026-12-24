@@ -14,6 +14,9 @@
 // Compiled with -fp-mode precise: the same sums must give the same bits in every patch.
 import frame;
 import lighting;
+#ifdef PLATO_RAYS
+import rays;
+#endif
 
 static const uint cells = 32; // geometry::patch_cells
 static const uint row = cells + 1;
@@ -169,8 +172,18 @@ float4 fs_main(VertexOutput input) : SV_Target {
 
     float3 tint = 1.0;
     Lights lights = frame_lights(terrain->frame, sky_light, input.world_position, s.normal);
-    lights.sun_color *=
-        sun_visibility(terrain->frame, shadow_map, input.world_position, s.normal, tint);
+#ifdef PLATO_RAYS
+    GpuRays* rays = terrain->frame->rays;
+    if ((rays->flags & rays_shadows) != 0) {
+        // It is not in what rays go through: it cannot be in its own way.
+        lights.sun_color *= sun_traced(rays, input.world_position, s.normal, s.normal, 0.0,
+                                       lights.sun_direction, input.position.xy);
+    } else
+#endif
+    {
+        lights.sun_color *=
+            sun_visibility(terrain->frame, shadow_map, input.world_position, s.normal, tint);
+    }
     // The planet's own shadow: once the sun is below the horizon, no slope faces it. (The frame
     // has it already, if it knows of the planet.)
     if (terrain->steep.z == 0.0) {

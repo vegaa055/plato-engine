@@ -2,10 +2,38 @@
 // (shadow_cascades.hpp), and how much of the sun a point sees through them.
 module frame;
 
+import geometry;
 import lighting;
+import octree;
 import space;
 
 public static const uint max_cascades = 4;
+
+/// What rays may hit, by the number it has in the scene. Must match render::GpuRayInstance.
+public struct RayInstance {
+    public GpuInstance* instance;
+    public Vertex* vertices;  // a mesh's
+    public uint* indices;     // null: it is an octree
+    public OctreeNode* nodes;
+    public uint levels;
+    public float voxels_per_metre;
+    public uint2 reserved;
+};
+
+/// What rays are traced through and how (lib/rays.slang). Must match render::GpuRays.
+public struct GpuRays {
+    public uint2 scene; // the address of the acceleration structure
+    public RayInstance* instances;
+    public GpuMaterial* materials;
+    public uint flags;  // rays_*
+    public uint reserved;
+    public float4 shadow;     // x: rays to the sun for a pixel, y: how far they go (metres),
+                              // z: the angle of the sun's radius, w: that of a pixel
+    public float4 reflection; // x: rays for a pixel, y: the roughness from which on there are none
+};
+public static const uint rays_shadows = 1;     // the sun's shadows are found with rays
+public static const uint rays_reflections = 2;
+public static const uint rays_sun_blocked = 4; // things cast shadows at all
 
 /// Must match render::GpuFrame in mesh_pass.hpp.
 public struct GpuFrame {
@@ -27,6 +55,8 @@ public struct GpuFrame {
     public GpuSpace* space;  // what the sunlight comes past and through; null: nothing
     public uint in_space; // whether there is one
     public uint reserved;
+    public GpuRays* rays; // null: none are traced
+    public uint2 reserved2;
 };
 
 /// Tints for show_cascades: red, green, blue, yellow.

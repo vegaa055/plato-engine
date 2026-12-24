@@ -75,6 +75,9 @@ std::string_view to_string(Use use) noexcept {
     case Use::ComputeRead: return "read by compute";
     case Use::ComputeWrite: return "written by compute";
     case Use::IndirectRead: return "indirect draws";
+    case Use::BuildRead: return "read by builds";
+    case Use::BuildWrite: return "built";
+    case Use::FragmentTraced: return "traced by fragments";
     case Use::HostRead: return "read by the CPU";
     }
     return "?";
@@ -154,6 +157,18 @@ Access access_of(Use use, VkImageAspectFlags aspect) noexcept {
     case Use::IndirectRead:
         return {.stages = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
                 .access = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT};
+    case Use::BuildRead:
+        return {.stages = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                .access = VK_ACCESS_2_SHADER_READ_BIT};
+    case Use::BuildWrite:
+        return {.stages = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                .access = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
+                          VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                .layout = VK_IMAGE_LAYOUT_UNDEFINED,
+                .writes = true};
+    case Use::FragmentTraced:
+        return {.stages = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                .access = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR};
     case Use::HostRead:
         return {.stages = VK_PIPELINE_STAGE_2_HOST_BIT, .access = VK_ACCESS_2_HOST_READ_BIT};
     }

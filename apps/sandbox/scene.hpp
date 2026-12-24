@@ -255,6 +255,7 @@ struct InputFocus {
 struct RenderList {
     std::vector<render::MeshInstance> instances;
     std::vector<mat4> joints; ///< those of all of them that move
+    std::vector<render::OctreeInstance> octrees;
 };
 
 /// The frame everything is drawn in: the camera's (ADR 0019). The app rebuilds it each
@@ -356,6 +357,7 @@ struct DebugView {
     bool cascades = false;       ///< tint each shadow cascade's region
     bool terrain_levels = false; ///< tint each level of a planet's terrain
     render::Culling culling{};   ///< what the GPU leaves out of meshes
+    render::Rays rays{};         ///< what is found by tracing rays, if the GPU can
     f32 detail_pixels = 1.0F;    ///< how far off a coarser level of a mesh may be (0: none is)
     bool effects = true;         ///< air, rings, nebulae, plumes, eclipses (effects.hpp)
 };

@@ -115,6 +115,8 @@ struct Device::Impl {
     bool validation = false;
     bool debug_utils = false;
     bool block_compression = false;
+    bool ray_query = false;
+    u32 scratch_alignment = 1;
     MessageCounters messages;
 
     Impl() = default;
@@ -141,6 +143,7 @@ struct Device::Impl {
 
     Result<void> create_instance(const DeviceDesc& desc);
     Result<void> choose_physical_device(const DeviceDesc& desc);
+    void choose_ray_query();
     Result<void> create_device();
     Result<void> create_allocator();
 };
@@ -214,8 +217,9 @@ Result<void> Device::Impl::choose_physical_device(const DeviceDesc& desc) {
     // desktop GPU from the last several years.
     VkPhysicalDeviceVulkan13Features features13{};
     features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    features13.dynamicRendering = VK_TRUE; // render without VkRenderPass objects
-    features13.synchronization2 = VK_TRUE; // simpler, more precise barriers
+    features13.dynamicRendering = VK_TRUE;               // render without VkRenderPass objects
+    features13.synchronization2 = VK_TRUE;               // simpler, more precise barriers
+    features13.shaderDemoteToHelperInvocation = VK_TRUE; // what Slang makes of discard
 
     VkPhysicalDeviceVulkan12Features features12{};
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -330,9 +334,42 @@ Result<void> Device::Impl::choose_physical_device(const DeviceDesc& desc) {
     VkPhysicalDeviceFeatures compression{};
     compression.textureCompressionBC = VK_TRUE;
     block_compression = physical.enable_features_if_present(compression);
+    if (desc.ray_query) {
+        choose_ray_query();
+    }
     // For the GPU-memory readout (Phase 1.5); harmless where unsupported.
     physical.enable_extension_if_present(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     return {};
+}
+
+void Device::Impl::choose_ray_query() {
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR structures{};
+    structures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
+    structures.accelerationStructure = VK_TRUE;
+    VkPhysicalDeviceRayQueryFeaturesKHR queries{};
+    queries.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
+    queries.rayQuery = VK_TRUE;
+    VkPhysicalDeviceFeatures integers{};
+    integers.shaderInt64 = VK_TRUE; // shaders make a structure from its address, a 64-bit number
+    // The extensions first: a feature of one that is not there must not be asked about. In that
+    // case, none is enabled.
+    const std::vector<const char*> extensions{VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+                                              VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+                                              VK_KHR_RAY_QUERY_EXTENSION_NAME};
+    ray_query = physical.enable_extensions_if_present(extensions) &&
+                physical.enable_extension_features_if_present(structures) &&
+                physical.enable_extension_features_if_present(queries) &&
+                physical.enable_features_if_present(integers);
+    if (!ray_query) {
+        return;
+    }
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR limits{};
+    limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
+    VkPhysicalDeviceProperties2 properties{};
+    properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    properties.pNext = &limits;
+    vkGetPhysicalDeviceProperties2(physical.physical_device, &properties);
+    scratch_alignment = std::max(limits.minAccelerationStructureScratchOffsetAlignment, 1U);
 }
 
 Result<void> Device::Impl::create_device() {
@@ -414,9 +451,10 @@ Result<Device> Device::create(const DeviceDesc& desc) {
     Device result(std::move(impl));
     result.set_debug_name(result.device(), "Plato device");
     result.set_debug_name(result.graphics_queue().queue, "Graphics queue");
-    PLATO_LOG_INFO("Vulkan device ready on {} (driver Vulkan {}, graphics queue family {})",
+    PLATO_LOG_INFO("Vulkan device ready on {} (driver Vulkan {}, graphics queue family {}, {})",
                    result.gpu().name, format_api_version(result.properties().apiVersion),
-                   result.graphics_queue().family);
+                   result.graphics_queue().family,
+                   result.ray_query() ? "traces rays" : "no ray queries");
     return result;
 }
 
@@ -455,6 +493,18 @@ std::span<const GpuInfo> Device::gpus() const noexcept {
 }
 bool Device::block_compression() const noexcept {
     return impl_->block_compression;
+}
+bool Device::ray_query() const noexcept {
+    return impl_->ray_query;
+}
+VkBufferUsageFlags Device::build_input_usage() const noexcept {
+    if (!impl_->ray_query) {
+        return 0;
+    }
+    return VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+}
+u32 Device::scratch_alignment() const noexcept {
+    return impl_->scratch_alignment;
 }
 const GpuInfo& Device::gpu() const noexcept {
     return impl_->gpus[impl_->gpu_index];

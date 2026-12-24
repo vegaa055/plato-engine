@@ -62,6 +62,8 @@
 //                                            the camera
 //                                            every few frames, aiming from the camera,
 //                                            to test edits, meshing and uploads
+//   --switch-stress                          turn rays on and off, and draw voxel bodies from
+//                                            meshes and octrees in turn, every few frames
 //   --screenshot FILE                        save a frame as a PNG: near the end of a
 //                                            --frames N run, else at frame 120 (F12
 //                                            saves one any time, to screenshots/)
@@ -97,6 +99,9 @@
 //   --no-culling                             the GPU draws all of every mesh, seen or not: the
 //                                            picture is to be the same
 //   --no-lods                                every mesh in full detail, however far off
+//   --rays shadows|reflections|all           find those by tracing rays, if the GPU can
+//   --no-ray-query                           as on a GPU that traces no rays
+//   --voxels meshes|octrees                  what voxel bodies are drawn from
 //   --no-effects                             without air, rings, nebulae, plumes and eclipses
 //   --show-levels                            tint each level of a planet's terrain
 //   --pilot NAME                             fly the craft named NAME (as Tab does) with
@@ -217,10 +222,12 @@ struct Options {
     u64 frames = 0;
     bool validation = validation_by_default;
     bool sync_validation = true;
+    bool ray_query = true;
     bool vsync = true;
     u32 frames_in_flight = 2;
     bool resize_stress = false;
     bool voxel_stress = false;
+    bool switch_stress = false;
     std::string screenshot; ///< save a frame there (with --frames N, near the end)
     bool hot_reload = true;
     bool cooked_only = false; ///< load cooked meshes as they are; never cook
@@ -240,6 +247,8 @@ struct Options {
     bool bloom = true;
     bool culling = true;
     bool lods = true;
+    render::Rays rays;
+    bool octrees = false; ///< voxel bodies are drawn from octrees
     bool effects = true;
     bool show_levels = false; ///< tint each level of terrain
     std::string gpu;
@@ -363,6 +372,8 @@ Options parse_options(std::span<char*> args) {
             options.validation = arg == "--validation";
         } else if (arg == "--no-sync-validation") {
             options.sync_validation = false;
+        } else if (arg == "--no-ray-query") {
+            options.ray_query = false;
         } else if (arg == "--no-vsync") {
             options.vsync = false;
         } else if (arg == "--gpu" && has_value) {
@@ -379,6 +390,8 @@ Options parse_options(std::span<char*> args) {
             options.resize_stress = true;
         } else if (arg == "--voxel-stress") {
             options.voxel_stress = true;
+        } else if (arg == "--switch-stress") {
+            options.switch_stress = true;
         } else if (arg == "--screenshot" && has_value) {
             options.screenshot = args[++i];
         } else if (arg == "--no-hot-reload") {
@@ -399,6 +412,19 @@ Options parse_options(std::span<char*> args) {
             options.culling = false;
         } else if (arg == "--no-lods") {
             options.lods = false;
+        } else if (arg == "--rays" && has_value) {
+            const std::string_view what = args[++i];
+            options.rays.shadows = what == "shadows" || what == "all";
+            options.rays.reflections = what == "reflections" || what == "all";
+            if (!options.rays.any()) {
+                PLATO_LOG_WARN("--rays {}: neither shadows, reflections nor all", what);
+            }
+        } else if (arg == "--voxels" && has_value) {
+            const std::string_view what = args[++i];
+            options.octrees = what == "octrees";
+            if (!options.octrees && what != "meshes") {
+                PLATO_LOG_WARN("--voxels {}: neither meshes nor octrees", what);
+            }
         } else if (arg == "--no-effects") {
             options.effects = false;
         } else if (arg == "--no-debug-draw") {
@@ -932,6 +958,8 @@ public:
     /// Carve and build on the voxel body nearest the camera every few frames
     /// (--voxel-stress).
     void set_voxel_stress(bool on) noexcept { voxel_stress_ = on; }
+    /// Turn rays and octrees on and off all the time (--switch-stress).
+    void set_switch_stress(bool on) noexcept { switch_stress_ = on; }
     /// Save frame `frame` to `path` (--screenshot).
     void schedule_screenshot(std::filesystem::path path, u64 frame) {
         screenshot_path_ = std::move(path);
@@ -995,6 +1023,13 @@ public:
             .outside = false, .facing_away = false, .hidden = false};
     }
     void turn_off_lods() { world_.resources().get<DebugView>().detail_pixels = 0.0F; }
+    void set_rays(const render::Rays& rays) {
+        world_.resources().get<DebugView>().rays = rays;
+        if (rays.any() && renderer_ != nullptr && !renderer_->traces_rays()) {
+            PLATO_LOG_WARN("This GPU traces no rays: shadow maps and the sky are used instead");
+        }
+    }
+    void draw_octrees() { world_.resources().get<VoxelRendering>().octrees = true; }
     void turn_off_effects() { world_.resources().get<DebugView>().effects = false; }
     void show_terrain_levels() { world_.resources().get<DebugView>().terrain_levels = true; }
 
@@ -1340,6 +1375,27 @@ private:
             ImGui::SetItemTooltip("How far off a mesh's coarser levels may be; 0: none is drawn");
             ImGui::Text("%u in less than full detail, %u moved by joints", stats.coarser_instances,
                         stats.moved_instances);
+            if (renderer_->traces_rays()) {
+                ImGui::TextUnformatted("Rays:");
+                ImGui::SameLine();
+                ImGui::Checkbox("shadows##rays", &view.rays.shadows);
+                ImGui::SameLine();
+                ImGui::Checkbox("reflections##rays", &view.rays.reflections);
+                if (view.rays.any()) {
+                    constexpr u32 fewest = 1;
+                    constexpr u32 most = 16;
+                    ImGui::SliderScalar("shadow rays", ImGuiDataType_U32, &view.rays.shadow_samples,
+                                        &fewest, &most);
+                    ImGui::SliderScalar("reflection rays", ImGuiDataType_U32,
+                                        &view.rays.reflection_samples, &fewest, &most);
+                    ImGui::Text("%u things in their way; %zu structures, %.1f MiB; %u built",
+                                stats.ray_instances, stats.ray_structures,
+                                static_cast<f64>(stats.ray_bytes) / (1024.0 * 1024.0),
+                                stats.ray_builds);
+                }
+            } else {
+                ImGui::TextDisabled("This GPU traces no rays");
+            }
             ImGui::Checkbox("space effects", &view.effects);
             ImGui::SetItemTooltip("Air, rings, nebulae, plumes, and what comes before the sun");
             ImGui::Text("%u stars; sky baked %u times", stats.stars, stats.sky_bakes);
@@ -1885,6 +1941,13 @@ private:
         VoxelCursor& cursor = world_.resources().get<VoxelCursor>();
         cursor.carve = actions().pressed(voxel_carve_action);
         cursor.build = actions().pressed(voxel_build_action);
+        if (switch_stress_) {
+            // At different paces, so that each happens with and without the others.
+            DebugView& view = world_.resources().get<DebugView>();
+            view.rays.shadows = frame / 7 % 2 == 1;
+            view.rays.reflections = frame / 11 % 2 == 1;
+            world_.resources().get<VoxelRendering>().octrees = frame / 31 % 2 == 1;
+        }
         if (voxel_stress_) {
             // From the camera toward a random point near the centre of the voxel body
             // nearest it: carve every 12th frame, build 6 frames later.
@@ -2009,6 +2072,7 @@ private:
     bool scripted_;
     std::optional<ResizeStress> stress_;
     bool voxel_stress_ = false;
+    bool switch_stress_ = false;
     Pcg32 voxel_stress_random_{2026, 3};
     ecs::World world_;
     ecs::Schedule schedule_;
@@ -2166,7 +2230,8 @@ int main(int argc, char** argv) {
             *window, {.device = {.app_name = "Plato sandbox",
                                  .validation = options.validation,
                                  .synchronization_validation = options.sync_validation,
-                                 .gpu = rhi::parse_gpu_preference(options.gpu)},
+                                 .gpu = rhi::parse_gpu_preference(options.gpu),
+                                 .ray_query = options.ray_query},
                       .vsync = options.vsync,
                       .frames_in_flight = options.frames_in_flight,
                       .shader_directory = {},
@@ -2268,6 +2333,7 @@ int main(int argc, char** argv) {
                        options.pilot);
     }
     app.set_voxel_stress(options.voxel_stress);
+    app.set_switch_stress(options.switch_stress);
     if (options.over) {
         app.start_over(*options.over);
     }
@@ -2300,6 +2366,12 @@ int main(int argc, char** argv) {
     }
     if (!options.lods) {
         app.turn_off_lods();
+    }
+    if (options.rays.any()) {
+        app.set_rays(options.rays);
+    }
+    if (options.octrees) {
+        app.draw_octrees();
     }
     if (!options.effects) {
         app.turn_off_effects();
@@ -2366,7 +2438,14 @@ int main(int argc, char** argv) {
                        stats.transient_bytes);
         app.report_particles();
         app.report_terrain();
+        PLATO_LOG_INFO("Rays: {} instances, {} structures in {} bytes, {} built in the last frame",
+                       stats.ray_instances, stats.ray_structures, stats.ray_bytes,
+                       stats.ray_builds);
         const VoxelRendering& voxels = app.voxels();
+        PLATO_LOG_INFO("Octrees: {} drawn, {} bytes; {} made ({:.2f} ms each on average)",
+                       stats.octree_instances, stats.octree_bytes, voxels.trees_made,
+                       voxels.trees_made > 0 ? voxels.tree_ms / static_cast<f64>(voxels.trees_made)
+                                             : 0.0);
         PLATO_LOG_INFO(
             "Voxels: {} edits, {} chunk meshes made ({:.2f} ms each on average)", voxels.edits,
             voxels.meshes_made,

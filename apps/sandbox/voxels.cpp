@@ -7,6 +7,7 @@
 #include <plato/render/debug_draw.hpp>
 #include <plato/voxel/generator.hpp>
 
+#include <cmath>
 #include <format>
 #include <unordered_set>
 
@@ -163,9 +164,21 @@ void update_meshes(ecs::World& world, VoxelRendering& rendering, render::Rendere
         if (body.id == 0) {
             continue;
         }
+        if (rendering.octrees) {
+            continue; // the meshes there are go below
+        }
         alive.insert(body.id);
+        const bool fresh = !rendering.bodies.contains(body.id);
         VoxelRendering::ChunkMeshes& shown = rendering.bodies[body.id];
-        for (const ivec3 chunk : body.volume->take_dirty()) {
+        std::vector<ivec3> changed = body.volume->take_dirty();
+        if (fresh) {
+            // All of them: some may have been taken for the octree.
+            changed.clear();
+            for (const auto& [chunk, entry] : body.volume->chunks()) {
+                changed.push_back(chunk);
+            }
+        }
+        for (const ivec3 chunk : changed) {
             // A neighbour that never held voxels has nothing to mesh or take down.
             if (body.volume->find(chunk) != nullptr || shown.contains(chunk)) {
                 rendering.queue->submit(body.id, *body.volume, chunk, body.colors);
@@ -218,32 +231,98 @@ void update_meshes(ecs::World& world, VoxelRendering& rendering, render::Rendere
     });
 }
 
-/// An instance per chunk mesh, and the debug outlines.
+/// Makes the octrees of bodies that are new or have changed, and forgets those of bodies that
+/// are gone.
+void update_octrees(ecs::World& world, VoxelRendering& rendering, render::Renderer& renderer,
+                    JobSystem* jobs) {
+    std::unordered_set<u64> alive;
+    if (rendering.octrees) {
+        for (auto [entity, body] : world.registry().view<VoxelBody>().each()) {
+            if (body.id == 0) {
+                continue;
+            }
+            alive.insert(body.id);
+            const bool fresh = !rendering.trees.contains(body.id);
+            const std::vector<ivec3> changed = body.volume->take_dirty();
+            if (!fresh && changed.empty()) {
+                continue;
+            }
+            const Stopwatch timer;
+            VoxelRendering::ShownOctree& shown = rendering.trees[body.id];
+            shown.builder.update(*body.volume, changed, *body.colors, jobs);
+            renderer.destroy_octree(shown.octree);
+            shown.octree = {};
+            auto tree = shown.builder.assemble();
+            if (!tree) {
+                PLATO_LOG_ERROR("Voxel body {}: {}", body.name, tree.error());
+                continue;
+            }
+            rendering.tree_ms += timer.elapsed_seconds() * 1000.0;
+            ++rendering.trees_made;
+            shown.origin = tree->origin;
+            shown.levels = tree->octree.levels;
+            shown.nodes = tree->octree.nodes.size();
+            if (shown.nodes == 0) {
+                continue;
+            }
+            if (auto octree = renderer.create_octree(tree->octree, body.name)) {
+                shown.octree = *octree;
+            } else {
+                PLATO_LOG_ERROR("Voxel body {} not uploaded: {}", body.name, octree.error());
+            }
+        }
+    }
+    std::erase_if(rendering.trees, [&](const auto& item) {
+        if (alive.contains(item.first)) {
+            return false;
+        }
+        renderer.destroy_octree(item.second.octree);
+        return true;
+    });
+}
+
+/// An instance per chunk mesh or octree, and the debug outlines.
 void show_bodies(ecs::World& world, const VoxelRendering& rendering, f64 alpha) {
     const ecs::Registry& registry = world.registry();
-    auto& instances = world.resources().get<RenderList>().instances;
+    RenderList& list = world.resources().get<RenderList>();
     const RenderLibrary& library = world.resources().get<RenderLibrary>();
     const DebugView& view = world.resources().get<DebugView>();
     render::DebugDraw& draw = world.resources().get<render::DebugDraw>();
     for (auto [entity, voxels, body] : registry.view<Voxels, VoxelBody>().each()) {
+        const BodyFrame frame = frame_of(world, entity, body, alpha);
+        const render::MaterialHandle material = library.find_material(voxels.material);
+        if (const auto tree = rendering.trees.find(body.id);
+            tree != rendering.trees.end() && !tree->second.octree.is_null()) {
+            const VoxelRendering::ShownOctree& shown = tree->second;
+            list.octrees.push_back({.octree = shown.octree,
+                                    .material = material,
+                                    .position = frame.to_world(dvec3(shown.origin)),
+                                    .orientation = frame.at.rotation,
+                                    .scale = frame.at.scale * frame.voxel_size,
+                                    .tint = voxels.tint});
+            if (view.enabled && view.chunks) {
+                const f64 half = std::ldexp(0.5, static_cast<int>(shown.levels));
+                draw.box(frame.to_world(dvec3(shown.origin) + half),
+                         dvec3(half * frame.voxel_size) * frame.at.scale, frame.at.rotation,
+                         render::debug_colors::bounds);
+            }
+        }
         const auto meshes = rendering.bodies.find(body.id);
         if (meshes == rendering.bodies.end()) {
             continue;
         }
-        const BodyFrame frame = frame_of(world, entity, body, alpha);
-        const render::MaterialHandle material = library.find_material(voxels.material);
         const f64 chunk_half = 0.5 * voxel::chunk_size;
         for (const auto& [chunk, shown] : meshes->second) {
             if (shown.mesh.is_null()) {
                 continue;
             }
             const dvec3 corner(voxel::chunk_origin(chunk));
-            instances.push_back({.mesh = shown.mesh,
-                                 .material = material,
-                                 .position = frame.to_world(corner),
-                                 .orientation = frame.at.rotation,
-                                 .scale = frame.at.scale,
-                                 .tint = voxels.tint});
+            list.instances.push_back({.mesh = shown.mesh,
+                                      .material = material,
+                                      .position = frame.to_world(corner),
+                                      .orientation = frame.at.rotation,
+                                      .scale = frame.at.scale,
+                                      .tint = voxels.tint});
             if (view.enabled && view.chunks) {
                 draw.box(frame.to_world(corner + chunk_half),
                          dvec3(chunk_half * body.volume->voxel_size()) * frame.at.scale,
@@ -279,6 +358,7 @@ void voxel_bodies(ecs::World& world, const ecs::SystemContext& context) {
     }
     use_cursor(world, rendering, context.alpha);
     update_meshes(world, rendering, *request.renderer);
+    update_octrees(world, rendering, *request.renderer, context.jobs);
     show_bodies(world, rendering, context.alpha);
 }
 
@@ -346,6 +426,20 @@ void voxel_stats_ui(ecs::World& world) {
                      static_cast<f64>(chunks * voxel::chunk_voxels * 2) / 1024.0));
     text(std::format("{} chunk meshes, {} triangles; {} meshing", meshes, triangles,
                      rendering.queue ? rendering.queue->pending() : 0));
+    ImGui::Checkbox("draw as octrees", &rendering.octrees);
+    ImGui::SetItemTooltip("A sparse octree for each body, and no triangles");
+    if (rendering.octrees) {
+        usize nodes = 0;
+        for (const auto& [id, shown] : rendering.trees) {
+            nodes += shown.nodes;
+        }
+        text(std::format(
+            "{} octrees, {} nodes ({:.0f} KiB), {:.2f} ms each ({} made)", rendering.trees.size(),
+            nodes, static_cast<f64>(nodes * sizeof(geometry::OctreeNode)) / 1024.0,
+            rendering.trees_made > 0 ? rendering.tree_ms / static_cast<f64>(rendering.trees_made)
+                                     : 0.0,
+            rendering.trees_made));
+    }
     if (rendering.meshes_made > 0) {
         text(std::format("{:.2f} ms a chunk ({} meshed), generated in {:.0f} ms",
                          rendering.mesh_ms / static_cast<f64>(rendering.meshes_made),

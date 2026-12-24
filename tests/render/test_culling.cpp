@@ -8,10 +8,8 @@
 #include <plato/render/camera.hpp>
 #include <plato/render/renderer.hpp>
 #include <plato/render/shader_library.hpp>
-#include <plato/rhi/buffer_heap.hpp>
 #include <plato/rhi/deletion_queue.hpp>
 #include <plato/rhi/descriptors.hpp>
-#include <plato/rhi/texture_table.hpp>
 #include <plato/rhi/upload.hpp>
 
 #include <doctest/doctest.h>
@@ -26,6 +24,7 @@
 #include "cull_pass.hpp" // engine/render/src: internal to plato::render
 #include "gpu.hpp"
 #include "mesh_pass.hpp"
+#include "stage.hpp"
 
 using namespace plato;
 using namespace plato::render;
@@ -173,60 +172,6 @@ constexpr VkExtent2D picture{.width = 320, .height = 180};
 constexpr u64 picture_bytes = u64{picture.width} * picture.height * 4;
 constexpr u32 frames = 8;
 
-/// Things to draw, without lights.
-struct Stage {
-    const rhi::Device* device;
-    rhi::StagingUploader* uploader;
-    rhi::BufferHeap heap;
-    MeshStore meshes;
-    rhi::TextureTable table;
-    TextureStore textures;
-    MaterialStore materials;
-    MaterialHandle plain;
-    std::vector<MeshInstance> instances;
-
-    Stage(const rhi::Device& on, rhi::StagingUploader& with)
-        : device(&on)
-        , uploader(&with)
-        , heap(on, {.name = "Meshes", .usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT})
-        , table(std::move(rhi::TextureTable::create(on).value())) {
-        plain = add_material({});
-    }
-
-    /// In up to `levels` levels of detail.
-    MeshHandle add_mesh(MeshData mesh, u32 levels = 1) {
-        const geometry::MeshDetail detail = geometry::build_detail(mesh, levels);
-        const auto range =
-            heap.allocate(packed_size(mesh, detail.meshlets.size()), PackedMesh::alignment);
-        REQUIRE(range);
-        const PackedMesh packed = pack_mesh(mesh, detail.meshlets, range->offset);
-        REQUIRE(uploader->upload(heap.page(range->page), packed.bytes, range->offset));
-        return meshes.emplace(describe_mesh(mesh, detail, *range, packed, "Mesh"));
-    }
-    MaterialHandle add_material(MaterialDef def, const MaterialTextures& with = {}) {
-        def.shading = "unlit";
-        auto entry = make_material(def, "Material", with);
-        REQUIRE(entry);
-        return materials.emplace(std::move(*entry));
-    }
-    /// Two texels wide and high, linear.
-    TextureHandle add_texture(const std::array<std::array<u8, 4>, 4>& texels) {
-        auto image = rhi::Image::create(
-            *device, {.name = "Texture",
-                      .extent = {.width = 2, .height = 2},
-                      .format = VK_FORMAT_R8G8B8A8_UNORM,
-                      .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
-        REQUIRE(image);
-        const rhi::StagingUploader::ImagePart part{
-            .mip = 0, .extent = {.width = 2, .height = 2}, .offset = 0};
-        REQUIRE(uploader->upload(*image, std::as_bytes(std::span(texels)), std::span(&part, 1)));
-        const auto number = table.add(image->view());
-        REQUIRE(number);
-        return textures.emplace(
-            GpuTexture{.image = std::move(*image), .number = *number, .bytes = 16, .name = "T"});
-    }
-};
-
 /// A long egg along y from -1 to 1, its lower end held by the first joint and its upper end by the
 /// second.
 MeshData make_post() {
@@ -366,7 +311,8 @@ Drawn draw(const rhi::Device& device, ShaderLibrary& shaders, const Stage& crowd
                                     .textures = crowd.textures,
                                     .default_material = crowd.plain,
                                     .skins = &*skins},
-                                   cascades, 512, *views, 0, frame_buffer));
+                                   {.cascades = cascades, .shadow_map_size = 512}, *views,
+                                   frame_buffer));
         const VkCommandBuffer cmd = commands.begin();
         if (!uploader.empty()) {
             uploader.record(cmd, deletions, 1);

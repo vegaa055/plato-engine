@@ -28,7 +28,9 @@
 #include "lit_set.hpp"
 #include "media_pass.hpp"
 #include "mesh_pass.hpp"
+#include "octree_pass.hpp"
 #include "particle_pass.hpp"
+#include "ray_scene.hpp"
 #include "render_graph.hpp"
 #include "shadow_cascades.hpp"
 #include "shadow_pass.hpp"
@@ -70,6 +72,8 @@ struct FrameSlot {
     rhi::Buffer debug_data;   ///< this frame's debug line vertices
     rhi::Buffer terrain_data; ///< this frame's terrain: which patches, seen from where
     rhi::Buffer space_data;   ///< and what is in space, and its particle clouds
+    rhi::Buffer octree_data;  ///< this frame's octrees
+    rhi::Buffer ray_data;     ///< what rays need to know of what they meet
     /// A capture's pixels, copied from the swapchain image by this slot's last frame.
     rhi::Buffer capture;
     bool capture_pending = false;
@@ -83,6 +87,12 @@ struct FrameSlot {
 /// The images a frame's passes read, with room to spare: bloom's, twice, the film's, and the
 /// depth for each planet's air and each nebula.
 constexpr u32 max_pass_sets = 64;
+
+/// Meshes' and octrees' data, read by shaders, drawn from, and made into what rays go through.
+VkBufferUsageFlags mesh_usage(const rhi::Device& device) noexcept {
+    return VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+           device.build_input_usage();
+}
 
 /// Whether a swapchain format can be captured, and whether it is BGRA (else RGBA).
 std::optional<bool> capture_bgra(VkFormat format) noexcept {
@@ -114,6 +124,8 @@ struct Renderer::Impl {
     std::optional<CullPass> cull_pass; ///< if and only if there is a mesh pass
     std::optional<SkinPass> skin_pass;
     std::optional<TerrainPass> terrain_pass;
+    std::optional<OctreePass> octree_pass;
+    std::optional<RayScene> ray_scene; ///< only if the GPU traces rays
     std::optional<ParticlePass> particle_pass;
     std::optional<DebugPass> debug_pass;
     std::optional<FilmPass> film; ///< without it a frame is a plain clear
@@ -122,6 +134,7 @@ struct Renderer::Impl {
     ExposureControl exposure;
     rhi::BufferHeap mesh_heap; ///< the meshes' vertices, meshlets and indices
     MeshStore meshes;
+    OctreeStore octrees;
     TerrainStore terrain;
     std::optional<rhi::TextureTable> texture_table;
     TextureStore textures;
@@ -149,9 +162,7 @@ struct Renderer::Impl {
         : device(std::move(created))
         , uploader(device)
         , space(device)
-        , mesh_heap(device, {.name = "Meshes",
-                             .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                      VK_BUFFER_USAGE_INDEX_BUFFER_BIT}) {}
+        , mesh_heap(device, {.name = "Meshes", .usage = mesh_usage(device)}) {}
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
     Impl(Impl&&) = delete;
@@ -165,7 +176,9 @@ struct Renderer::Impl {
         device.wait_idle();
         deletions.flush();
         uploader.clear();
+        ray_scene.reset();
         meshes.clear();
+        octrees.clear();
         mesh_heap.clear();
         textures.clear();
         texture_table.reset();
@@ -175,6 +188,8 @@ struct Renderer::Impl {
             frame.debug_data = {};
             frame.terrain_data = {};
             frame.space_data = {};
+            frame.octree_data = {};
+            frame.ray_data = {};
             frame.capture = {};
             frame.meter = {};
             frame.cull_counts = {};
@@ -188,6 +203,7 @@ struct Renderer::Impl {
         space.clear();
         particle_pass.reset();
         terrain_pass.reset();
+        octree_pass.reset();
         skin_pass.reset();
         cull_pass.reset();
         mesh_pass.reset();
@@ -216,9 +232,12 @@ struct Renderer::Impl {
     void reload_shaders();
     [[nodiscard]] Result<void> record(FrameSlot& frame, u32 slot, u32 image_index,
                                       const FrameView& view);
-    /// The sky and terrain.
+    /// The sky, terrain and octrees.
     void draw_scene(FrameSlot& frame, const PassContext& pass, const FrameView& view,
-                    const CascadeSet& cascades, u32 map_size);
+                    const FrameLight& light);
+    /// Puts what is drawn in the way of rays, once all of that is prepared. False if there is
+    /// nothing to trace after all.
+    [[nodiscard]] bool add_rays(const FrameView& view, bool meshes_drawn, const SkinPass* skins);
     void draw_particles(const PassContext& pass, const FrameView& view);
     void draw_meshes(VkCommandBuffer cmd, std::span<const DrawBatch> batches,
                      const IndirectDraws& written);
@@ -343,7 +362,14 @@ void Renderer::Impl::reload_shaders() {
         }
     }
     if (terrain_pass) {
-        fixed(terrain_pass->pipeline());
+        for (ShaderPipeline* pipeline : terrain_pass->pipelines()) {
+            fixed(*pipeline);
+        }
+    }
+    if (octree_pass) {
+        for (ShaderPipeline* pipeline : octree_pass->pipelines()) {
+            fixed(*pipeline);
+        }
     }
     if (particle_pass) {
         fixed(particle_pass->pipeline());
@@ -477,13 +503,32 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
     // The frame's mesh data, then the sun's shadow map from it.
     const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
     const u32 map_size = shadow_pass ? shadow_pass->map_size() : 0;
+    const u64 in_use_until = timeline->last_submitted();
+    // Rays need not be prepared for if there is nothing for them to meet.
+    VkDeviceAddress rays = 0;
+    if (ray_scene && mesh_pass && view.rays.any() &&
+        !(view.meshes.empty() && view.octrees.empty())) {
+        if (const auto begun =
+                ray_scene->begin(view, extent, frame.ray_data, deletions, in_use_until)) {
+            rays = *begun;
+        } else {
+            PLATO_LOG_ERROR("No rays: {}", begun.error());
+        }
+    } else if (ray_scene && !view.rays.any() && ray_scene->bytes() > 0) {
+        ray_scene->release(deletions, in_use_until);
+    }
+    const bool cascaded = shadow_size > 0 && !(rays != 0 && view.rays.shadows);
     const CascadeSet cascades =
-        shadow_size > 0 ? fit_cascades(view.camera, aspect, view.lighting, map_size) : CascadeSet{};
+        cascaded ? fit_cascades(view.camera, aspect, view.lighting, map_size) : CascadeSet{};
+    const FrameLight light_of_frame{.cascades = cascades,
+                                    .shadow_map_size = cascades.count > 0 ? map_size : 0,
+                                    .space = space.space(),
+                                    .rays = rays};
     std::optional<GraphImage> shadow_map;
     stats.shadow_cascades = cascades.count;
+    bool traced = false; // there is something for rays to go through
     bool culled = false; // there are meshes, and the GPU chooses which of them are drawn
     if (mesh_pass) {
-        const u64 in_use_until = timeline->last_submitted();
         SkinPass* skins = skin_pass ? &*skin_pass : nullptr;
         if (skins != nullptr) {
             skins->begin(deletions, in_use_until);
@@ -496,9 +541,8 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
         auto ready =
             cull_pass->begin(view, extent, cascades, deletions, in_use_until)
                 .and_then([&](const CullViews& views) {
-                    return mesh_pass->prepare(extent, view, assets, cascades,
-                                              cascades.count > 0 ? map_size : 0, views,
-                                              space.space(), frame.mesh_data);
+                    return mesh_pass->prepare(extent, view, assets, light_of_frame, views,
+                                              frame.mesh_data);
                 })
                 .and_then([&]() -> Result<> {
                     if (mesh_pass->meshlets() == 0) {
@@ -515,9 +559,22 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
             culled = false;
             PLATO_LOG_ERROR("Meshes not drawn: {}", ready.error());
         }
-        shadow_map = shadow_pass->add_to(*graph, cascades, *mesh_pass,
-                                         culled ? &*cull_pass : nullptr, mesh_heap, skins);
+        if (octree_pass) {
+            if (auto done = octree_pass->prepare(extent, view, octrees, assets,
+                                                 make_frame(view, extent, light_of_frame),
+                                                 frame.octree_data);
+                !done) {
+                PLATO_LOG_ERROR("Octrees not drawn: {}", done.error());
+            }
+        }
+        traced = rays != 0 && add_rays(view, culled, skins);
+        shadow_map =
+            shadow_pass->add_to(*graph, cascades, *mesh_pass, culled ? &*cull_pass : nullptr,
+                                mesh_heap, skins, octree_pass ? &*octree_pass : nullptr);
     }
+    stats.octree_instances = octree_pass ? static_cast<u32>(octree_pass->instances().size()) : 0;
+    stats.ray_instances = traced ? ray_scene->instances() : 0;
+    stats.ray_builds = traced ? ray_scene->builds() : 0;
     stats.instances = culled ? mesh_pass->instances() : 0;
     stats.meshlets = culled ? mesh_pass->meshlets() : 0;
     stats.coarser_instances = culled ? mesh_pass->coarser() : 0;
@@ -548,6 +605,9 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
         if (shadow_map) {
             pass.uses(*shadow_map, Use::FragmentSampled);
         }
+        if (traced) {
+            ray_scene->read_by(pass);
+        }
         if (culled) {
             pass.uses(cull_pass->draws(), Use::IndirectRead);
             if (skin_pass) {
@@ -560,7 +620,7 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
                             .depth(depth, 0.0F); // reverse-Z: far
     reads(scene);
     scene.record([&, culled, last = !twice && !media](const PassContext& pass) {
-        draw_scene(frame, pass, view, cascades, cascades.count > 0 ? map_size : 0);
+        draw_scene(frame, pass, view, light_of_frame);
         if (culled) {
             const rhi::GpuScope scope = pass.part("Meshes");
             draw_meshes(pass.cmd, mesh_pass->opaque(), cull_pass->first());
@@ -653,8 +713,27 @@ Result<void> Renderer::Impl::record(FrameSlot& frame, u32 slot, u32 image_index,
     return {};
 }
 
+bool Renderer::Impl::add_rays(const FrameView& view, bool meshes_drawn, const SkinPass* skins) {
+    Result<> added{};
+    if (meshes_drawn) {
+        added = ray_scene->add(view, *mesh_pass, meshes);
+    }
+    if (added && octree_pass) {
+        added = ray_scene->add(*octree_pass);
+    }
+    if (added) {
+        added = ray_scene->add_to(*graph, skins);
+    }
+    if (!added) {
+        PLATO_LOG_ERROR("No rays: {}", added.error());
+        // What was to be built has not been: next time it all is, anew.
+        ray_scene->release(deletions, timeline->last_submitted());
+    }
+    return added.has_value();
+}
+
 void Renderer::Impl::draw_scene(FrameSlot& frame, const PassContext& pass, const FrameView& view,
-                                const CascadeSet& cascades, u32 map_size) {
+                                const FrameLight& light) {
     const VkCommandBuffer cmd = pass.cmd;
     const VkExtent2D extent = pass.extent;
     if (sky) {
@@ -666,13 +745,17 @@ void Renderer::Impl::draw_scene(FrameSlot& frame, const PassContext& pass, const
     stats.terrain_triangles = 0;
     if (terrain_pass && !view.terrain.empty()) {
         const rhi::GpuScope scope = pass.part("Terrain");
-        if (auto patches = terrain_pass->record(cmd, extent, view, terrain, cascades, map_size,
-                                                lit->handle(), space, frame.terrain_data)) {
+        if (auto patches = terrain_pass->record(cmd, extent, view, terrain, light, lit->handle(),
+                                                space, frame.terrain_data)) {
             stats.terrain_patches = patches->patches;
             stats.terrain_triangles = patches->triangles;
         } else {
             PLATO_LOG_ERROR("Terrain not drawn: {}", patches.error());
         }
+    }
+    if (octree_pass && !octree_pass->instances().empty()) {
+        const rhi::GpuScope scope = pass.part("Octrees");
+        octree_pass->record(cmd, {.lit = lit->handle(), .textures = texture_table->set()});
     }
 }
 
@@ -905,6 +988,18 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
                            terrain_pass.error());
         }
     }
+    if (impl->mesh_pass) {
+        if (auto octree_pass = OctreePass::create(impl->device, *impl->shaders, light_format,
+                                                  depth_format, ShadowPass::format)) {
+            impl->octree_pass.emplace(std::move(*octree_pass));
+        } else {
+            PLATO_LOG_WARN("No octree pipelines ({}); octrees will not be drawn",
+                           octree_pass.error());
+        }
+        if (impl->device.ray_query()) {
+            impl->ray_scene.emplace(impl->device);
+        }
+    }
     if (auto particle_pass =
             ParticlePass::create(impl->device, *impl->shaders, light_format, depth_format)) {
         impl->particle_pass.emplace(std::move(*particle_pass));
@@ -1011,11 +1106,58 @@ void Renderer::destroy_mesh(MeshHandle mesh) {
     // ordered) before any later frame, so retiring after the next one covers both.
     r.deletions.push(r.timeline->last_submitted() + 1,
                      [heap = &r.mesh_heap, range = gpu->range] { heap->free(range); });
+    if (r.ray_scene) {
+        r.ray_scene->forget(mesh, r.deletions, r.timeline->last_submitted() + 1);
+    }
     r.meshes.erase(mesh);
 }
 
 bool Renderer::has_mesh(MeshHandle mesh) const noexcept {
     return impl_->meshes.contains(mesh);
+}
+
+Result<OctreeHandle> Renderer::create_octree(const geometry::Octree& octree,
+                                             std::string_view name) {
+    if (octree.nodes.empty() || octree.levels > geometry::Octree::most_levels) {
+        return fail(ErrorCode::InvalidArgument,
+                    "octree '{}' has {} nodes and {} levels: it needs at least one, and at most {}",
+                    name, octree.nodes.size(), octree.levels, geometry::Octree::most_levels);
+    }
+    Impl& r = *impl_;
+    const auto bytes = std::as_bytes(std::span(octree.nodes));
+    const auto range = r.mesh_heap.allocate(bytes.size(), PackedMesh::alignment);
+    if (!range) {
+        return fail(range.error().code, "octree '{}': {}", name, range.error().message);
+    }
+    if (auto uploaded = r.uploader.upload(r.mesh_heap.page(range->page), bytes, range->offset);
+        !uploaded) {
+        r.mesh_heap.free(*range);
+        return std::unexpected(uploaded.error());
+    }
+    r.stats.octree_bytes += range->size;
+    return r.octrees.emplace(
+        GpuOctree{.range = *range, .levels = octree.levels, .name = std::string(name)});
+}
+
+void Renderer::destroy_octree(OctreeHandle octree) {
+    Impl& r = *impl_;
+    const GpuOctree* gpu = r.octrees.get(octree);
+    if (gpu == nullptr) {
+        return;
+    }
+    r.stats.octree_bytes -= gpu->range.size;
+    // As for meshes: a pending upload into it is recorded before any later frame.
+    r.deletions.push(r.timeline->last_submitted() + 1,
+                     [heap = &r.mesh_heap, range = gpu->range] { heap->free(range); });
+    r.octrees.erase(octree);
+}
+
+bool Renderer::has_octree(OctreeHandle octree) const noexcept {
+    return impl_->octrees.contains(octree);
+}
+
+bool Renderer::traces_rays() const noexcept {
+    return impl_->ray_scene.has_value();
 }
 
 Result<TerrainPatchHandle>
@@ -1282,6 +1424,11 @@ RendererStats Renderer::stats() const noexcept {
     stats.meshes = impl_->meshes.size();
     stats.mesh_bytes = impl_->mesh_heap.bytes();
     stats.mesh_bytes_used = impl_->mesh_heap.used_bytes();
+    stats.octrees = impl_->octrees.size();
+    if (impl_->ray_scene) {
+        stats.ray_structures = impl_->ray_scene->structures();
+        stats.ray_bytes = impl_->ray_scene->bytes();
+    }
     stats.terrain_patches_alive = impl_->terrain.size();
     stats.terrain_bytes = impl_->terrain.bytes();
     stats.materials = impl_->materials.size();

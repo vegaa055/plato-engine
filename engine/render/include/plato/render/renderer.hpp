@@ -85,6 +85,10 @@
 // High-resolution assets (Phase 7.5, ADR 0044): create_texture() puts a texture in the one
 // table that all shaders read; meshes with joints are moved by a compute pass before anything
 // looks at them; and each instance is drawn in the coarsest level of detail that looks the same.
+//
+// Rays and octrees (Phase 7.6, ADR 0045): where the GPU can, and FrameView::rays asks for it, the
+// sun's shadows and reflections are found by tracing rays through all that is drawn.
+// create_octree() takes voxels, which are drawn (and seen by rays) without making triangles.
 #pragma once
 
 #include <plato/core/math.hpp>
@@ -96,6 +100,7 @@
 #include <plato/render/environment.hpp>
 #include <plato/render/material.hpp>
 #include <plato/render/mesh.hpp>
+#include <plato/render/octree.hpp>
 #include <plato/render/overlay.hpp>
 #include <plato/render/particles.hpp>
 #include <plato/render/space.hpp>
@@ -141,11 +146,30 @@ struct Culling {
     bool hidden = true;      ///< those behind something nearer
 };
 
+/// What is found by tracing rays (ADR 0045), on GPUs that can (Renderer::traces_rays); on others
+/// all of this counts for nothing. Terrain and glows are not in rays' way.
+struct Rays {
+    /// The sun's shadows: as sharp as they are, however far from the camera, softer the further
+    /// what casts them is. Instead of the shadow map's; Shadows::enabled and caster_reach go on
+    /// to count.
+    bool shadows = false;
+    /// What is around in smooth surfaces (shading "pbr"), before the sky.
+    bool reflections = false;
+    u32 shadow_samples = 4; ///< rays for each pixel, 1-64
+    u32 reflection_samples = 4;
+    /// Surfaces rougher than this reflect only the sky.
+    f32 max_roughness = 0.6F;
+
+    [[nodiscard]] bool any() const noexcept { return shadows || reflections; }
+};
+
 /// What to draw this frame. The renderer only reads it.
 struct FrameView {
     Camera camera{};
     /// What to draw. Instances of destroyed meshes are skipped.
     std::span<const MeshInstance> meshes{};
+    /// Voxels (octree.hpp). The same goes for them.
+    std::span<const OctreeInstance> octrees{};
     /// The sun (and its shadows), fill and ambient light.
     Lighting lighting{};
     /// Deep space, the nebula, the stars and the sun's disc.
@@ -170,8 +194,9 @@ struct FrameView {
     /// Lines, arrows and trails to draw over the scene. Null: none.
     const DebugDraw* debug = nullptr;
     Culling culling{};
+    Rays rays{};
     /// Meshes are drawn in a coarser level of detail where that is off by no more than this many
-    /// pixels. 0: always in full.
+    /// pixels, and octrees down to voxels that are this large. 0: always in full.
     f32 detail_pixels = 1.0F;
     /// From light to picture: exposure, tone curve, bloom.
     Film film{};
@@ -217,6 +242,13 @@ struct RendererStats {
     u32 outside = 0;
     u32 facing_away = 0;
     u32 hidden = 0;
+    u32 octree_instances = 0;
+    /// With rays: what is in their way, the acceleration structures built for the last frame
+    /// (the scene's own not counted), and those kept for meshes with the GPU memory they take.
+    u32 ray_instances = 0;
+    u32 ray_builds = 0;
+    usize ray_structures = 0;
+    u64 ray_bytes = 0;
     u32 shadow_draws = 0; ///< casters' meshlets drawn into the shadow cascades
     u64 shadow_triangles = 0;
     u32 debug_lines = 0;
@@ -233,6 +265,9 @@ struct RendererStats {
     u64 mesh_bytes = 0;
     u64 mesh_bytes_used = 0;
     u64 uploaded_bytes = 0;
+    /// Octrees alive, and the GPU memory of their nodes (which is in mesh_bytes_used).
+    usize octrees = 0;
+    u64 octree_bytes = 0;
     /// Textures alive, and the GPU memory of their pixels.
     usize textures = 0;
     u64 texture_bytes = 0;
@@ -295,6 +330,16 @@ public:
     /// Free a mesh once the GPU has finished with it. Its handle goes stale at once.
     void destroy_mesh(MeshHandle mesh);
     [[nodiscard]] bool has_mesh(MeshHandle mesh) const noexcept;
+
+    /// Upload an octree of voxels (copied now; drawn from the next frame on).
+    [[nodiscard]] Result<OctreeHandle> create_octree(const geometry::Octree& octree,
+                                                     std::string_view name);
+    /// Free an octree once the GPU has finished with it.
+    void destroy_octree(OctreeHandle octree);
+    [[nodiscard]] bool has_octree(OctreeHandle octree) const noexcept;
+
+    /// Whether this GPU does what FrameView::rays asks for.
+    [[nodiscard]] bool traces_rays() const noexcept;
 
     /// Upload a terrain patch: geometry::patch_vertices vertices, copied now, drawn from
     /// the next frame on.
