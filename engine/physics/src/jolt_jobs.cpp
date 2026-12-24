@@ -7,6 +7,11 @@
 
 namespace plato::physics {
 
+namespace {
+/// While this thread is queuing a job: where to say that it was to run it itself.
+thread_local bool* refused_here = nullptr;
+} // namespace
+
 JoltJobs::JoltJobs(::plato::JobSystem& jobs, JPH::uint max_jobs, JPH::uint max_barriers)
     : JPH::JobSystemWithBarrier(max_barriers)
     , jobs_(&jobs) {
@@ -52,13 +57,30 @@ void JoltJobs::CreateJobs(const char* name, JPH::ColorArg color, const JobFuncti
 void JoltJobs::QueueJob(Job* job) {
     job->AddRef(); // released once it has run
     running_.fetch_add(1, std::memory_order_relaxed);
-    jobs_->submit(
-        [this, job] {
-            job->Execute(); // nothing if the waiting thread ran it first
-            job->Release();
-            running_.fetch_sub(1, std::memory_order_release);
-        },
-        JobPriority::High);
+    // A job system whose queue has no room runs the job at once, on this thread. Jolt queues jobs
+    // from within others, which must not have one run inside of them (each says what it may
+    // touch, for its thread). So such a job is left alone, and queued again when others have
+    // taken some.
+    bool refused = true;
+    while (refused) {
+        refused = false;
+        refused_here = &refused;
+        jobs_->submit(
+            [this, job] {
+                if (refused_here != nullptr) {
+                    *refused_here = true;
+                    return;
+                }
+                job->Execute(); // nothing if the waiting thread ran it first
+                job->Release();
+                running_.fetch_sub(1, std::memory_order_release);
+            },
+            JobPriority::High);
+        refused_here = nullptr;
+        if (refused) {
+            std::this_thread::yield();
+        }
+    }
 }
 
 void JoltJobs::QueueJobs(Job** jobs, JPH::uint count) {

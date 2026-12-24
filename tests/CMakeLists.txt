@@ -222,6 +222,7 @@ plato_set_compile_options(plato_particles_tests)
 add_test(NAME plato_particles_tests COMMAND plato_particles_tests)
 
 # --- physics: rigid bodies through Jolt -----------------------------------------
+# Links Jolt directly as well: one test is of what runs its jobs, which is internal.
 add_executable(plato_physics_tests
     main.cpp
     physics/test_collision.cpp
@@ -229,11 +230,14 @@ add_executable(plato_physics_tests
     physics/test_crossing.cpp
     physics/test_gravity.cpp
     physics/test_ground.cpp
+    physics/test_jolt_jobs.cpp
     physics/test_joints.cpp
     physics/test_physics.cpp
     physics/test_rails.cpp
 )
-target_link_libraries(plato_physics_tests PRIVATE plato::physics doctest::doctest)
+target_include_directories(plato_physics_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/engine/physics/src) # internal headers under test
+target_link_libraries(plato_physics_tests PRIVATE plato::physics Jolt doctest::doctest)
 plato_set_compile_options(plato_physics_tests)
 add_test(NAME plato_physics_tests COMMAND plato_physics_tests)
 
