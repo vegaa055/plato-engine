@@ -114,6 +114,9 @@ struct Renderer::Impl {
     std::optional<rhi::Swapchain> swapchain;
     std::optional<rhi::Timeline> timeline;
     rhi::DeletionQueue deletions;
+    /// Swapchains that were replaced, and their semaphores: apart from the rest, as these may
+    /// have to go early (rebuild_swapchain).
+    rhi::DeletionQueue old_swapchains;
     rhi::StagingUploader uploader;
     std::optional<ShaderLibrary> shaders;
     /// Empty when their shaders are missing: frames are then a plain clear.
@@ -151,6 +154,7 @@ struct Renderer::Impl {
     std::vector<VkSemaphore> render_finished;
 
     bool vsync = true;
+    bool swapchain_vsync = true; ///< what the last swapchain was made for
     bool swapchain_stale = false;
     u32 shadow_size = 0; ///< RendererDesc::shadow_map_size: 0 means no shadows
     bool capture_requested = false;
@@ -175,6 +179,7 @@ struct Renderer::Impl {
         }
         device.wait_idle();
         deletions.flush();
+        old_swapchains.flush();
         uploader.clear();
         ray_scene.reset();
         meshes.clear();
@@ -309,12 +314,21 @@ Result<void> Renderer::Impl::create_present_semaphores() {
 }
 
 Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
+    // Swapchains older than the one that is replaced go first when the way of presenting changes,
+    // at the price of a wait. NVIDIA's driver (610.88, Windows) refuses otherwise, with
+    // VK_ERROR_OUT_OF_DEVICE_MEMORY: in a window that began with mailbox, the first time that it
+    // goes back to it from FIFO. While only the size changes, any number may be left.
+    if (vsync != swapchain_vsync && !old_swapchains.empty()) {
+        device.wait_idle();
+        old_swapchains.flush();
+    }
+
     // Anything submitted so far may still use the old swapchain and its semaphores.
     // The extra frames of margin cover presentation, which the timeline does not track.
     const u64 safe_after = timeline->last_submitted() + u64{stats.frames_in_flight};
 
     const VkDevice vk = device.device();
-    deletions.push(safe_after, [vk, semaphores = std::move(render_finished)] {
+    old_swapchains.push(safe_after, [vk, semaphores = std::move(render_finished)] {
         for (const VkSemaphore semaphore : semaphores) {
             vkDestroySemaphore(vk, semaphore, nullptr);
         }
@@ -323,7 +337,7 @@ Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
 
     auto rebuilt = swapchain->recreate(
         {.width = static_cast<u32>(pixels.x), .height = static_cast<u32>(pixels.y), .vsync = vsync},
-        deletions, safe_after);
+        old_swapchains, safe_after);
     if (!rebuilt) {
         return rebuilt;
     }
@@ -331,6 +345,7 @@ Result<void> Renderer::Impl::rebuild_swapchain(ivec2 pixels) {
         return {}; // the surface has no area after all; the next frame tries again
     }
     ++stats.swapchain_rebuilds;
+    swapchain_vsync = vsync;
     swapchain_stale = false;
 
     return create_present_semaphores();
@@ -902,6 +917,7 @@ Result<Renderer> Renderer::create(const Window& window, RendererDesc desc) {
         return std::unexpected(swapchain.error());
     }
     impl->swapchain.emplace(std::move(*swapchain));
+    impl->swapchain_vsync = desc.vsync;
 
     if (auto created = impl->create_frame_slots(desc.frames_in_flight); !created) {
         return std::unexpected(created.error());
@@ -1328,6 +1344,7 @@ Result<FrameStatus> Renderer::draw(const FrameView& view) {
         return std::unexpected(completed.error());
     }
     r.deletions.collect(*completed);
+    r.old_swapchains.collect(*completed);
     {
         PLATO_PROFILE_ZONE("Shader hot reload");
         r.reload_shaders();
@@ -1418,7 +1435,7 @@ VkFormat Renderer::color_format() const noexcept {
 
 RendererStats Renderer::stats() const noexcept {
     RendererStats stats = impl_->stats;
-    stats.pending_deletions = impl_->deletions.size();
+    stats.pending_deletions = impl_->deletions.size() + impl_->old_swapchains.size();
     // Compile errors are counted by the library; pipeline rejections here.
     stats.failed_shader_reloads += impl_->shaders->failed_reloads();
     stats.meshes = impl_->meshes.size();

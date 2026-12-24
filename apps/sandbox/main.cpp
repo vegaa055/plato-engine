@@ -623,17 +623,23 @@ ActionMap make_actions() {
 class ResizeStress {
 public:
     void step(Window& window, render::Renderer& renderer, u64 frame) {
+        const u64 k = frame / frames_per_step;
         if (frame % frames_per_step != 0) {
+            // Before vsync changes, every frame, as when an edge is dragged: swapchains that
+            // were replaced then are still there when it does.
+            if (toggles_vsync(k + 1) && !window.minimized()) {
+                window.set_size(sizes[frame % sizes.size()]);
+                ++resizes_;
+            }
             return;
         }
-        const u64 k = frame / frames_per_step;
         if (window.minimized()) {
             window.restore();
             ++restores_;
         } else if (k % 8 == 7) {
             window.minimize();
             ++minimizes_;
-        } else if (k % 13 == 6) {
+        } else if (toggles_vsync(k)) {
             renderer.set_vsync(!renderer.vsync());
             ++vsync_toggles_;
         } else {
@@ -649,6 +655,7 @@ public:
 
 private:
     static constexpr u64 frames_per_step = 4;
+    static constexpr bool toggles_vsync(u64 step) { return step % 13 == 6 && step % 8 != 7; }
     static constexpr std::array sizes{ivec2(1280, 720), ivec2(640, 360),  ivec2(1600, 900),
                                       ivec2(320, 200),  ivec2(1024, 768), ivec2(800, 800),
                                       ivec2(1920, 400), ivec2(400, 1000)};
